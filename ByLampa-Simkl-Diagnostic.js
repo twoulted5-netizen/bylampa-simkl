@@ -1,18 +1,18 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика плеера ByLampa и отправка прогресса в Simkl.
- * @version 0.2.5
+ * @version 0.2.6
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.5';
-    var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
+    var VERSION = '0.2.6';
+    var READY_FLAG = '__bylampa_simkl_diag_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
     var TIMEUPDATE_INTERVAL_MS = 15000;
     var APP_COMPONENT = 'bylampa_simkl_diag';
-    var PLUGIN_NAME = 'ByLampa ↔ Simkl';
+    var PLUGIN_NAME = 'ByLampa ↔ Simkl v' + VERSION;
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-simkl-diagnostic.js';
     var SIMKL_API_BASE = 'https://api.simkl.com';
@@ -22,8 +22,9 @@
     var SIMKL_SCROBBLE_ENABLED_KEY = 'bylampa_simkl_scrobble_enabled';
     var SIMKL_MIN_PROGRESS_KEY = 'bylampa_simkl_min_progress';
 
-    if (window[READY_FLAG]) return;
-    window[READY_FLAG] = true;
+    var existingInstance = window[READY_FLAG];
+    if (existingInstance && existingInstance.version === VERSION) return;
+    window[READY_FLAG] = { version: VERSION, state: 'loading' };
 
     var logs = [];
     var currentSession = null;
@@ -1263,6 +1264,33 @@
         notify(message);
     }
 
+    function resetSettingsComponent() {
+        try {
+            if (Lampa.SettingsApi && typeof Lampa.SettingsApi.removeComponent === 'function') {
+                var existingParams = typeof Lampa.SettingsApi.getParam === 'function'
+                    ? Lampa.SettingsApi.getParam(APP_COMPONENT)
+                    : null;
+                var removedCount = Array.isArray(existingParams) ? existingParams.length : 0;
+                Lampa.SettingsApi.removeComponent(APP_COMPONENT);
+                appendLog('INFO', 'settings.previous_registration_removed', {
+                    removed_params: removedCount
+                });
+                return true;
+            }
+
+            if (Lampa.SettingsApi && typeof Lampa.SettingsApi.removeParams === 'function') {
+                Lampa.SettingsApi.removeParams(APP_COMPONENT);
+                return true;
+            }
+
+            throw new Error('SettingsApi.removeComponent/removeParams unavailable');
+        }
+        catch (error) {
+            captureRuntimeError('settings.reset', error);
+            return false;
+        }
+    }
+
     function init() {
         installRuntimeErrorCapture();
         migrateLegacySimklAuth();
@@ -1273,11 +1301,12 @@
         if (logs.length > MAX_LOG_ENTRIES) logs = logs.slice(-MAX_LOG_ENTRIES);
         persist();
 
+        resetSettingsComponent();
         setInstalledPluginName();
 
         Lampa.SettingsApi.addComponent({
             component: APP_COMPONENT,
-            name: 'ByLampa ↔ Simkl',
+            name: 'ByLampa ↔ Simkl v' + VERSION,
             icon: ''
         });
 
@@ -1412,8 +1441,26 @@
         };
     }
 
-    if (window.appready) init();
+    function safeInit() {
+        try {
+            init();
+            window[READY_FLAG] = { version: VERSION, state: 'initialized' };
+        }
+        catch (error) {
+            window[READY_FLAG] = { version: VERSION, state: 'failed' };
+            captureRuntimeError('plugin.init', error);
+            notify('Не удалось инициализировать ByLampa ↔ Simkl v' + VERSION + ': ' + cleanString(error && error.message, 220));
+        }
+    }
+
+    function scheduleInit() {
+        // Let all synchronously loaded older copies register first; init() then
+        // removes their stale SettingsApi component and installs one clean copy.
+        setTimeout(safeInit, 750);
+    }
+
+    if (window.appready) scheduleInit();
     else Lampa.Listener.follow('app', function (event) {
-        if (event.type === 'ready') init();
+        if (event.type === 'ready') scheduleInit();
     });
 })();
