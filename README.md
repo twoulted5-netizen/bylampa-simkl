@@ -7,19 +7,23 @@ The intended end state is a portable public plugin with bidirectional synchroniz
 - Simkl watched history and resumable progress → ByLampa;
 - a user-configurable watched-completion threshold (default: 80%).
 
-Development is incremental. The repository currently contains only the diagnostic plugin used to inspect real ByLampa player events and metadata. It does **not** synchronize with Simkl and does not request Simkl credentials.
+Development is incremental. The repository contains the ByLampa plugin with diagnostic capture and the first working integration stage, ByLampa → Simkl scrobbling. Simkl AUTH V2 Device/PIN authentication is implemented; no client secret is required. The reverse direction (Simkl → ByLampa) is not implemented yet.
 
 ## Current status
 
 | Component | Status |
 |---|---|
-| Diagnostic plugin | v0.1.6; metadata and runtime version aligned |
-| ByLampa → Simkl scrobbling | Not implemented |
+| ByLampa plugin | v0.2.0; diagnostics + AUTH V2 scrobbling |
+| ByLampa → Simkl scrobbling | Implemented; awaiting runtime test |
 | Simkl → ByLampa history/progress | Not implemented |
-| Simkl authentication | Not implemented |
-| Configurable completion threshold | Planned; default 80% |
+| Simkl AUTH V2 Device/PIN authentication | Implemented; requires a V2 client_id |
+| Configurable completion threshold | Implemented; default 80% |
 
-The v0.1.1/v0.1.2 builds were exercised in a real ByLampa installation. v0.1.2 confirmed HTML5 playback position tracking and URL redaction. v0.1.3 adds safe metadata from the active Lampa activity/movie card and a final video-state snapshot at `player.destroy`. Runtime logs then showed that ByLampa may reset the HTML5 video element before the destroy callback reads it (`currentTime: 0`, `readyState: 0`). v0.1.4 retained the latest valid position observed from video events, but review identified an edge case where a reset `currentTime: 0` with a still-valid `readyState` could overwrite that value during destroy. v0.1.5 no longer promotes the destroy-time read into the last-observed state and also captures `seeking`/`seeked` events. v0.1.6 aligns the `@version` metadata with the runtime `VERSION` constant (both are 0.1.6). `final_video_state` remains the instantaneous read at destroy and can be reset. `last_observed_video_state` is the latest valid position received from actual video events. `last_known_playdata.timeline` is only a snapshot taken at player start/ready; it is not updated from every `video.timeupdate` and must not be treated as the final playback position. v0.1.6 needs a runtime re-test.
+Runtime testing confirmed correct series identification, HTML5 playback position capture and automatic episode transition. v0.1.6 demonstrated that ByLampa resets the video element before `player.destroy`, while the plugin retains the last valid position in `last_observed_video_state`. A full S02E17 → S02E18 transition was captured; the previous episode reached 100%, and the next episode was identified separately.
+
+v0.2.0 adds the first outbound integration stage. It uses Simkl AUTH V2 Device/PIN authorization (`media:read media:write`), stores the user access/refresh tokens locally in Lampa Storage, refreshes the 7-day access token using the 180-day refresh token, and sends `/scrobble/start`, `/pause` and `/stop` on player events. It does not send heartbeat requests. Play/pause/stop calls are serialized to avoid overlapping scrobble requests during automatic episode transitions. The Simkl completion threshold is configurable (default 80%). The plugin never logs the device code or user tokens.
+
+The `final_video_state` remains the instantaneous read at destroy and can be reset. `last_observed_video_state` is the latest valid position received from actual video events. `last_known_playdata.timeline` is only a snapshot taken at player start/ready; it is not updated from every `video.timeupdate` and must not be treated as the final playback position. v0.2.0 needs a runtime re-test.
 
 ## Stable installation URL
 
@@ -46,11 +50,15 @@ The URL tracks the `main` branch. New plugin versions are published to the same 
 
 Logs are stored locally using Lampa storage, with a maximum of 600 entries. Frequent `timeupdate` events are sampled at 15-second intervals.
 
-The diagnostic plugin does not send data to any server. It makes no Simkl API calls and needs no Simkl Client ID or token. Stream URLs are not collected from quality maps; strings containing URLs and common token/authorization fields are redacted. On upgrade, previously stored log entries are sanitized before being retained or exported.
+The plugin sends playback events directly to `api.simkl.com` only when the user has connected Simkl AUTH V2 and enabled scrobbling. No intermediary server is used. Register a new AUTH V2 app at [Simkl Developer Settings](https://simkl.com/settings/developer/) and enter its public `client_id` in plugin settings. Choose `TV, devices & command line` if using the Device/PIN flow exclusively. AUTH V1 client IDs are not accepted by AUTH V2. The app does not need a client secret. The plugin requests `media:read media:write`; the user approves the connection at `simkl.com/pin`.
+
+Access and refresh tokens are stored locally using Lampa Storage. They are not written to GitHub or diagnostic logs. The public `client_id` is not a secret; access and refresh tokens are. The plugin sends scrobble events only on actual `play`, `pause`, `player.destroy`/close and valid `ended` events. It does not send periodic progress heartbeats. Seek events only update the local position used by the next player action. Simkl marks an item watched when `/scrobble/stop` reaches the configured threshold (80% by default); below that, it saves a resumable position.
+
+Stream URLs are not collected from quality maps; strings containing URLs and common token/authorization fields are redacted. On upgrade, previously stored log entries are sanitized before being retained or exported.
 
 ## Repository layout
 
-- `ByLampa-Simkl-Diagnostic.js` — current diagnostic plugin.
-- `README.md` — project overview and installation instructions.
+- `ByLampa-Simkl-Diagnostic.js` — plugin source: diagnostic capture, Simkl AUTH V2 and outbound scrobbling.
+- `README.md` — project overview, status, installation and API behaviour.
 
 Architecture and implementation notes will be added as the integration is developed and validated.
