@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
- * @description Диагностика событий и метаданных плеера ByLampa.
- * @version 0.2.2
+ * @description Диагностика плеера ByLampa и отправка прогресса в Simkl.
+ * @version 0.2.3
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.2';
+    var VERSION = '0.2.3';
     var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
@@ -524,7 +524,7 @@
         return refreshSimklAccessToken();
     }
 
-    function simklApiPost(action, body) {
+    function simklApiPost(action, body, onSend) {
         var clientId = simklClientId();
         if (!clientId) return Promise.reject(new Error('Не задан Simkl AUTH V2 Client ID'));
 
@@ -537,6 +537,7 @@
 
             if (action === 'start' || action === 'stop') query.push('min_progress=' + simklMinProgress());
 
+            if (typeof onSend === 'function') onSend();
             return fetch(SIMKL_API_BASE + '/scrobble/' + action + '?' + query.join('&'), {
                 method: 'POST',
                 headers: {
@@ -569,21 +570,24 @@
         if (!auth) {
             simklAuthMemory = null;
             Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
+            Lampa.Storage.set(SIMKL_SCROBBLE_ENABLED_KEY, false);
             notify('Подключение Simkl удалено из памяти приложения.');
             return;
         }
 
+        Lampa.Storage.set(SIMKL_SCROBBLE_ENABLED_KEY, false);
         simklOAuthPost('/oauth2/revoke', {
             client_id: auth.client_id,
             token: auth.refresh_token
         }).then(function () {
             simklAuthMemory = null;
             Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
-            notify('Simkl отключён.');
+            notify('Подключение Simkl отключено; токен отозван.');
         }).catch(function (error) {
             // Drop the in-memory grant even if the revoke endpoint is unavailable.
             simklAuthMemory = null;
             Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
+            Lampa.Storage.set(SIMKL_SCROBBLE_ENABLED_KEY, false);
             appendLog('WARN', 'simkl.auth.revoke_failed', {
                 status: error.status || 0,
                 code: error.apiCode || '',
@@ -754,9 +758,10 @@
         // Simkl applies a 20-second per-user scrobble write lock. Start requests
         // from the same player, pauses, final stops and next-episode starts must
         // therefore be spaced. 21 seconds gives a small margin over the lock.
-        simklLastScrobbleRequestAt = Date.now();
-
-        simklApiPost(item.action, body).then(function (response) {
+        simklApiPost(item.action, body, function () {
+            // Start the cooldown at the actual HTTP attempt, after any token refresh.
+            simklLastScrobbleRequestAt = Date.now();
+        }).then(function (response) {
             item.session.last_simkl_action = item.action;
             appendLog('INFO', 'simkl.scrobble.' + item.action, {
                 playback_session_id: item.session.id,
@@ -1267,7 +1272,7 @@
             param: { name: 'bylampa_simkl_diag_export', type: 'trigger', default: false },
             field: {
                 name: 'Экспортировать журнал',
-                description: 'Диагностика плеера v' + VERSION + '. URL потоков и авторизационные данные исключаются из журнала.'
+                description: 'Диагностика плеера и Simkl v' + VERSION + '. URL потоков и авторизационные данные исключаются из журнала.'
             },
             onChange: function (value) {
                 if (value) exportLogs();
