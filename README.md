@@ -13,7 +13,7 @@ Development is incremental. The repository contains the ByLampa plugin with diag
 
 | Component | Status |
 |---|---|
-| ByLampa plugin | v0.2.2; memory-only tokens and rate-safe scrobbling |
+| ByLampa plugin | v0.2.3; disconnect and cooldown handling refined |
 | ByLampa → Simkl scrobbling | Implemented; awaiting runtime test |
 | Simkl → ByLampa history/progress | Not implemented |
 | Simkl AUTH V2 Device/PIN authentication | Implemented; requires a V2 client_id |
@@ -23,7 +23,7 @@ Runtime testing confirmed correct series identification, HTML5 playback position
 
 v0.2.1 added the first outbound integration stage with Simkl AUTH V2 Device/PIN authorization (`media:read media:write`), token refresh, and `/scrobble/start`, `/pause` and `/stop` on player events. v0.2.2 changes token handling to match Simkl's browser-client security guidance: access and refresh tokens now exist only in JavaScript memory, never in Lampa Storage. The access token is refreshed while the application remains open; after a full ByLampa restart the user must approve a new Device/PIN connection. If upgrading from v0.2.1, any old token record is migrated into memory once and removed from Lampa Storage.
 
-v0.2.2 also enforces a 21-second minimum between scrobble writes to avoid Simkl's 20-second per-user lock. Pending actions for the same playback session are coalesced to the latest state; a confirmed pause is not followed by a redundant stop unless the watched threshold has been reached. A rate-limit response is retried once after the cooldown. There are no heartbeat requests. The Simkl completion threshold is configurable (default 80%). The plugin never logs the device code or user tokens.
+v0.2.2 also enforces a 21-second minimum between scrobble writes to avoid Simkl's 20-second per-user lock. v0.2.3 starts that cooldown when the HTTP scrobble request is actually sent, including after token refresh; disconnecting Simkl also disables scrobbling so no new calls are attempted. Pending actions for the same playback session are coalesced to the latest state; a confirmed pause is not followed by a redundant stop unless the watched threshold has been reached. A rate-limit response is retried once after the cooldown. There are no heartbeat requests. The Simkl completion threshold is configurable (default 80%). The plugin never logs the device code or user tokens.
 
 The `final_video_state` remains the instantaneous read at destroy and can be reset. `last_observed_video_state` is the latest valid position received from actual video events. `last_known_playdata.timeline` is only a snapshot taken at player start/ready; it is not updated from every `video.timeupdate` and must not be treated as the final playback position. v0.2.0 needs a runtime re-test.
 
