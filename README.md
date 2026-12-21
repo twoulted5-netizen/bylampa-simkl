@@ -13,13 +13,13 @@ Development is incremental. The repository currently contains only the diagnosti
 
 | Component | Status |
 |---|---|
-| Diagnostic plugin | v0.1.1; ready for runtime testing |
+| Diagnostic plugin | v0.1.2; runtime fix pending re-test |
 | ByLampa → Simkl scrobbling | Not implemented |
 | Simkl → ByLampa history/progress | Not implemented |
 | Simkl authentication | Not implemented |
 | Configurable completion threshold | Planned; default 80% |
 
-The diagnostic plugin v0.1.0 passed JavaScript syntax validation and a mocked Lampa event/storage test. v0.1.1 adds explicit plugin naming; real ByLampa runtime validation is still pending. It has not yet been validated in a real ByLampa installation.
+The v0.1.1 diagnostic build was loaded and exercised in a real ByLampa installation: player lifecycle events, HTML5 video state, current position, pause, and destroy were captured. v0.1.2 adds a real installed-extension name (the Lampa list does not read the JavaScript `@name` comment), and removes stream URLs from captured quality metadata. Existing stored log entries are sanitized during upgrade. v0.1.2 still needs a runtime re-test.
 
 ## Install the diagnostic plugin
 
@@ -27,7 +27,7 @@ The diagnostic plugin v0.1.0 passed JavaScript syntax validation and a mocked La
 2. In ByLampa/Lampa, open **Settings → Extensions → Add plugin** (wording may differ between builds).
 3. Paste the URL and confirm.
 4. Restart the application.
-5. Open settings and find **ByLampa ↔ Simkl — диагностика**.
+5. The plugin writes **ByLampa ↔ Simkl** into its installed-extension record. The diagnostic settings section is **ByLampa ↔ Simkl**.
 
 ## Collect diagnostic logs
 
@@ -38,7 +38,7 @@ The diagnostic plugin v0.1.0 passed JavaScript syntax validation and a mocked La
 
 Logs are stored locally using Lampa storage, with a maximum of 600 entries. Frequent `timeupdate` events are sampled at 15-second intervals.
 
-The diagnostic plugin does not send data to any server. It makes no Simkl API calls and needs no Simkl Client ID or token. Stream URLs and common token/authorization fields are deliberately excluded or redacted from diagnostic output.
+The diagnostic plugin does not send data to any server. It makes no Simkl API calls and needs no Simkl Client ID or token. Stream URLs are not collected from quality maps; strings containing URLs and common token/authorization fields are redacted. On upgrade, previously stored log entries are sanitized before being retained or exported.
 
 ## Repository layout
 
