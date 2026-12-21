@@ -13,13 +13,13 @@ Development is incremental. The repository currently contains only the diagnosti
 
 | Component | Status |
 |---|---|
-| Diagnostic plugin | v0.1.3; awaiting metadata capture re-test |
+| Diagnostic plugin | v0.1.4; awaiting final-position capture re-test |
 | ByLampa → Simkl scrobbling | Not implemented |
 | Simkl → ByLampa history/progress | Not implemented |
 | Simkl authentication | Not implemented |
 | Configurable completion threshold | Planned; default 80% |
 
-The v0.1.1/v0.1.2 builds were exercised in a real ByLampa installation. v0.1.2 confirmed HTML5 playback position tracking and URL redaction. v0.1.3 adds safe metadata from the active Lampa activity/movie card and captures final HTML5 video state on `player.destroy`, allowing the project to verify series identity and final progress at episode transitions. v0.1.3 needs a runtime re-test.
+The v0.1.1/v0.1.2 builds were exercised in a real ByLampa installation. v0.1.2 confirmed HTML5 playback position tracking and URL redaction. v0.1.3 adds safe metadata from the active Lampa activity/movie card and a final video-state snapshot at `player.destroy`. Runtime logs then showed that ByLampa may reset the HTML5 video element before the destroy callback reads it (`currentTime: 0`, `readyState: 0`). v0.1.4 therefore retains the latest valid position observed from video events and writes it to `last_observed_video_state` at destroy. `final_video_state` remains the instantaneous read at destroy and can be reset. `last_known_playdata.timeline` is only a snapshot taken at player start/ready; it is not updated from every `video.timeupdate` and must not be treated as the final playback position. v0.1.4 needs a runtime re-test.
 
 ## Stable installation URL
 
