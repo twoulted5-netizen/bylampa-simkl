@@ -13,17 +13,17 @@ Development is incremental. The repository currently contains only the diagnosti
 
 | Component | Status |
 |---|---|
-| Diagnostic plugin | v0.1.0; ready for runtime testing |
+| Diagnostic plugin | v0.1.1; ready for runtime testing |
 | ByLampa → Simkl scrobbling | Not implemented |
 | Simkl → ByLampa history/progress | Not implemented |
 | Simkl authentication | Not implemented |
 | Configurable completion threshold | Planned; default 80% |
 
-The diagnostic plugin passed JavaScript syntax validation and a mocked Lampa event/storage test. It has not yet been validated in a real ByLampa installation.
+The diagnostic plugin v0.1.0 passed JavaScript syntax validation and a mocked Lampa event/storage test. v0.1.1 adds explicit plugin naming; real ByLampa runtime validation is still pending. It has not yet been validated in a real ByLampa installation.
 
 ## Install the diagnostic plugin
 
-1. Copy this raw URL: https://raw.githubusercontent.com/twoulted5-netizen/bylampa-simkl/main/ByLampa-Simkl-Diagnostic.js
+1. Copy this plugin URL (CDN): https://cdn.jsdelivr.net/gh/twoulted5-netizen/bylampa-simkl@main/ByLampa-Simkl-Diagnostic.js
 2. In ByLampa/Lampa, open **Settings → Extensions → Add plugin** (wording may differ between builds).
 3. Paste the URL and confirm.
 4. Restart the application.
