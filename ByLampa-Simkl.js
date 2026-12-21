@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Интеграция ByLampa с Simkl: отправка прогресса воспроизведения.
- * @version 0.2.13
+ * @version 0.2.14
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.13';
+    var VERSION = '0.2.14';
     var READY_FLAG = '__bylampa_simkl_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var DEBUG_LOGGING_KEY = 'bylampa_simkl_debug_enabled';
@@ -14,7 +14,7 @@
     var TIMEUPDATE_INTERVAL_MS = 15000;
     var APP_COMPONENT = 'bylampa_simkl_v0213';
     var PLUGIN_NAME = 'ByLampa ↔ Simkl';
-    var PLUGIN_REPO_MARKER = 'twoulted5-netizen/bylampa-simkl';
+    var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-simkl.js';
     var SIMKL_API_BASE = 'https://api.simkl.com';
     var SIMKL_APP_NAME = 'bylampa-simkl';
@@ -1290,27 +1290,45 @@
     // Записываем имя в штатную запись установленного плагина через Lampa.Plugins API.
     function setInstalledPluginName() {
         try {
-            if (!Lampa.Plugins ||
-                typeof Lampa.Plugins.get !== 'function' ||
-                typeof Lampa.Plugins.save !== 'function') return false;
+            var installed = Lampa.Plugins && typeof Lampa.Plugins.get === 'function'
+                ? Lampa.Plugins.get()
+                : Lampa.Storage && typeof Lampa.Storage.get === 'function'
+                    ? Lampa.Storage.get('plugins', [])
+                    : [];
 
-            var installed = Lampa.Plugins.get();
             if (!Array.isArray(installed)) return false;
 
-            var ownPlugin = installed.find(function (item) {
+            var matched = false;
+            var changed = false;
+
+            installed.forEach(function (item) {
                 var url = String(item && (item.url || item.link) || '').toLowerCase();
-                return url.indexOf(PLUGIN_REPO_MARKER) >= 0 &&
+                var ownPlugin = url.indexOf(PLUGIN_REPO_MARKER) >= 0 &&
                     url.indexOf(PLUGIN_FILE_MARKER) >= 0;
+
+                if (!ownPlugin || !isObject(item)) return;
+
+                matched = true;
+                if (item.name !== PLUGIN_NAME) {
+                    item.name = PLUGIN_NAME;
+                    changed = true;
+                }
             });
 
-            if (!ownPlugin) return false;
+            if (changed) {
+                var saved = false;
 
-            if (ownPlugin.name !== PLUGIN_NAME) {
-                ownPlugin.name = PLUGIN_NAME;
-                Lampa.Plugins.save();
+                if (Lampa.Plugins && typeof Lampa.Plugins.save === 'function') {
+                    Lampa.Plugins.save();
+                    saved = true;
+                }
+
+                if (!saved && Lampa.Storage && typeof Lampa.Storage.set === 'function') {
+                    Lampa.Storage.set('plugins', installed);
+                }
             }
 
-            return true;
+            return matched;
         }
         catch (error) {
             return false;
