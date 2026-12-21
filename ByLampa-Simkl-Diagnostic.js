@@ -1,17 +1,17 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика плеера ByLampa и отправка прогресса в Simkl.
- * @version 0.2.9
+ * @version 0.2.10
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.9';
+    var VERSION = '0.2.10';
     var READY_FLAG = '__bylampa_simkl_diag_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
     var TIMEUPDATE_INTERVAL_MS = 15000;
-    var APP_COMPONENT = 'bylampa_simkl_diag_v029';
+    var APP_COMPONENT = 'bylampa_simkl_diag_v0210';
     var PLUGIN_NAME = 'ByLampa ↔ Simkl v' + VERSION;
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-simkl-diagnostic.js';
@@ -32,6 +32,7 @@
     var storageAvailable = Boolean(window.Lampa && Lampa.Storage);
     var simklDevicePollTimer = null;
     var simklDevicePollState = null;
+    var simklAuthModalState = null;
     var simklRefreshPromise = null;
     var simklAuthMemory = null;
     var simklLegacyStorageMigrated = false;
@@ -416,6 +417,146 @@
         simklDevicePollState = null;
     }
 
+    function closeSimklAuthModal() {
+        var modalState = simklAuthModalState;
+        if (!modalState) return;
+        simklAuthModalState = null;
+
+        try {
+            if (Lampa.Modal && typeof Lampa.Modal.close === 'function' &&
+                (typeof Lampa.Modal.opened !== 'function' || Lampa.Modal.opened())) {
+                Lampa.Modal.close();
+            }
+        }
+        catch (error) {}
+
+        try {
+            if (modalState.previousController && Lampa.Controller && typeof Lampa.Controller.toggle === 'function') {
+                Lampa.Controller.toggle(modalState.previousController);
+            }
+        }
+        catch (error) {}
+    }
+
+    function copySimklAuthValue(value, successMessage, failureMessage) {
+        var copied = false;
+
+        try {
+            if (Lampa.Utils && typeof Lampa.Utils.copyTextToClipboard === 'function') {
+                Lampa.Utils.copyTextToClipboard(value, function () {
+                    notify(successMessage);
+                }, function () {
+                    notify(failureMessage);
+                });
+                copied = true;
+            }
+        }
+        catch (error) {}
+
+        if (!copied) {
+            try {
+                if (window.navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    navigator.clipboard.writeText(value).then(function () {
+                        notify(successMessage);
+                    }).catch(function () {
+                        notify(failureMessage);
+                    });
+                    copied = true;
+                }
+            }
+            catch (error) {}
+        }
+
+        if (!copied) notify(failureMessage);
+    }
+
+    function showSimklAuthModal(userCode, verificationUrl, expiresAt) {
+        if (!Lampa.Modal || typeof Lampa.Modal.open !== 'function') {
+            throw new Error('В этой сборке ByLampa недоступно модальное окно авторизации');
+        }
+
+        var previousController = 'settings_component';
+        try {
+            var activeController = Lampa.Controller && typeof Lampa.Controller.enabled === 'function'
+                ? Lampa.Controller.enabled()
+                : null;
+            if (activeController && activeController.name) previousController = activeController.name;
+        }
+        catch (error) {}
+
+        var minutesLeft = Math.max(1, Math.ceil((expiresAt - Date.now()) / 60000));
+        var $content = $('<div style="text-align:center; padding:0.5em 0.2em;"></div>');
+        var $intro = $('<div style="line-height:1.5; margin-bottom:0.8em;"></div>')
+            .text('Откройте Simkl на этом или другом устройстве и подтвердите подключение.');
+        var $url = $('<div style="font-size:1em; opacity:0.9; overflow-wrap:anywhere; margin:0.5em 0 1em;"></div>')
+            .text(verificationUrl);
+        var $codeLabel = $('<div style="font-size:0.9em; opacity:0.75; margin-bottom:0.35em;"></div>')
+            .text('Код подключения');
+        var $code = $('<div style="font-size:2em; font-weight:bold; letter-spacing:0.18em; line-height:1.5; padding:0.35em 0.5em; background:rgba(128,128,128,0.18); border-radius:0.35em; user-select:text;"></div>')
+            .text(userCode);
+        var $hint = $('<div style="font-size:0.9em; opacity:0.7; line-height:1.5; margin-top:0.9em;"></div>')
+            .text('Код действует примерно ' + minutesLeft + ' мин. Окно останется открытым, пока вы вводите код.');
+        $content.append($intro, $url, $codeLabel, $code, $hint);
+
+        simklAuthModalState = {
+            previousController: previousController,
+            user_code: userCode,
+            verification_url: verificationUrl
+        };
+
+        try {
+            Lampa.Modal.open({
+                title: 'Подключение Simkl',
+                html: $content,
+                size: 'medium',
+                mask: true,
+                buttons: [
+                    {
+                        name: 'Скопировать код',
+                        onSelect: function () {
+                            copySimklAuthValue(userCode, 'Код Simkl скопирован.', 'Не удалось скопировать код. Он остаётся на экране.');
+                        }
+                    },
+                    {
+                        name: 'Скопировать ссылку',
+                        onSelect: function () {
+                            copySimklAuthValue(verificationUrl, 'Ссылка Simkl скопирована.', 'Не удалось скопировать ссылку.');
+                        }
+                    },
+                    {
+                        name: 'Открыть Simkl',
+                        onSelect: function () {
+                            try {
+                                var opened = window.open(verificationUrl, '_blank');
+                                if (!opened) notify('Не удалось открыть браузер. Ссылка остаётся в окне авторизации.');
+                            }
+                            catch (error) {
+                                notify('Не удалось открыть браузер. Ссылка остаётся в окне авторизации.');
+                            }
+                        }
+                    },
+                    {
+                        name: 'Отмена',
+                        onSelect: function () {
+                            cancelSimklDevicePoll();
+                            closeSimklAuthModal();
+                            notify('Подключение Simkl отменено.');
+                        }
+                    }
+                ],
+                onBack: function () {
+                    cancelSimklDevicePoll();
+                    closeSimklAuthModal();
+                    notify('Подключение Simkl отменено.');
+                }
+            });
+        }
+        catch (error) {
+            simklAuthModalState = null;
+            throw error;
+        }
+    }
+
     function startSimklDeviceAuthorization() {
         var clientId = simklClientId();
         if (!clientId) {
@@ -424,6 +565,7 @@
         }
 
         cancelSimklDevicePoll();
+        closeSimklAuthModal();
         notify('Запрашиваю код подключения Simkl…');
 
         simklOAuthPost('/oauth2/device', {
@@ -434,19 +576,22 @@
 
             var interval = Math.max(5, Number(data.interval) || 5) * 1000;
             var expiresIn = Math.max(1, Number(data.expires_in) || 900);
+            var expiresAt = Date.now() + expiresIn * 1000;
+            var verificationUrl = String(data.verification_uri_complete || data.verification_uri || 'https://simkl.com/pin');
 
             simklDevicePollState = {
                 device_code: String(data.device_code),
                 client_id: clientId,
-                expires_at: Date.now() + expiresIn * 1000,
+                expires_at: expiresAt,
                 interval_ms: interval
             };
 
-            var link = data.verification_uri_complete || data.verification_uri || 'https://simkl.com/pin';
-            notify('Подключение Simkl: откройте ' + link + ' и подтвердите доступ. Код: ' + data.user_code);
+            showSimklAuthModal(String(data.user_code), verificationUrl, expiresAt);
             // The first token poll must wait the server-provided interval (5s by default).
             simklDevicePollTimer = setTimeout(pollSimklDeviceAuthorization, interval);
         }).catch(function (error) {
+            cancelSimklDevicePoll();
+            closeSimklAuthModal();
             appendLog('ERROR', 'simkl.auth.device_failed', {
                 status: error.status || 0,
                 code: error.apiCode || '',
@@ -462,6 +607,7 @@
 
         if (Date.now() >= state.expires_at) {
             cancelSimklDevicePoll();
+            closeSimklAuthModal();
             notify('Код Simkl истёк. Запустите подключение повторно.');
             return;
         }
@@ -473,6 +619,7 @@
         }).then(function (tokenData) {
             var auth = storeSimklTokenResponse(tokenData, state.client_id);
             cancelSimklDevicePoll();
+            closeSimklAuthModal();
             appendLog('INFO', 'simkl.auth.connected', {
                 auth_version: 'v2',
                 scope: auth.scope,
@@ -494,6 +641,7 @@
             }
 
             cancelSimklDevicePoll();
+            closeSimklAuthModal();
             appendLog('ERROR', 'simkl.auth.poll_failed', {
                 status: error.status || 0,
                 code: error.apiCode || '',
@@ -1274,7 +1422,7 @@
             // Use a fresh component ID to isolate this registration from any
             // older copy still present in the current Lampa runtime. Remove the
             // legacy component as well as a previous run of this diagnostic ID.
-            var componentIds = ['bylampa_simkl_diag', APP_COMPONENT];
+            var componentIds = ['bylampa_simkl_diag', 'bylampa_simkl_diag_v029', APP_COMPONENT];
             componentIds.forEach(function (componentId) {
                 api.removeComponent(componentId);
             });
