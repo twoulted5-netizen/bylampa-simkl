@@ -8,12 +8,12 @@ The project is being developed incrementally. The current implementation sends p
 
 | Component | Status |
 |---|---|
-| Main plugin | v0.2.13; **ByLampa ↔ Simkl**, with a persistent DEBUG switch |
+| Main plugin | v0.2.14; **ByLampa ↔ Simkl**, with a persistent DEBUG switch |
 | ByLampa → Simkl | Outbound scrobbling confirmed on a real ByLampa build and Simkl account |
 | AUTH V2 Device/PIN | Implemented; a public AUTH V2 `client_id` is required |
 | Remember authorization | Optional refresh-token persistence; off by default |
 | Simkl → ByLampa | Not implemented; first step is to inspect the real Lampa history data model |
-| Separate Timeline Diagnostics | v0.1.0 read-only collector; needs runtime verification on the target ByLampa build |
+| Separate Timeline Diagnostics | v0.1.1 read-only collector; needs runtime verification on the target ByLampa build |
 | Token broker | Possible future architecture direction only; not implemented |
 
 ## Verified behavior
