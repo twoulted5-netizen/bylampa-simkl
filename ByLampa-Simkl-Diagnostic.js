@@ -1,0 +1,357 @@
+(function () {
+    'use strict';
+
+    var VERSION = '0.1.0';
+    var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
+    var STORAGE_KEY = 'bylampa_simkl_diag_logs';
+    var MAX_LOG_ENTRIES = 600;
+    var TIMEUPDATE_INTERVAL_MS = 15000;
+    var APP_COMPONENT = 'bylampa_simkl_diag';
+
+    if (window[READY_FLAG]) return;
+    window[READY_FLAG] = true;
+
+    var logs = [];
+    var currentSession = null;
+    var playerListenersAttached = false;
+    var storageAvailable = Boolean(window.Lampa && Lampa.Storage);
+
+    function nowIso() {
+        return new Date().toISOString();
+    }
+
+    function isObject(value) {
+        return value !== null && typeof value === 'object' && !Array.isArray(value);
+    }
+
+    function cleanString(value, maxLength) {
+        if (value === null || typeof value === 'undefined') return value;
+        var result = String(value);
+        result = result.replace(/https?:\/\/\S+/gi, '[URL_REDACTED]');
+        result = result.replace(/(Bearer\s+)[A-Za-z0-9._~+\/-]+=*/gi, '$1[REDACTED]');
+        result = result.replace(/(access_token|refresh_token|client_secret|authorization)(\s*[:=]\s*)[^,;\s]+/gi, '$1$2[REDACTED]');
+        if (maxLength && result.length > maxLength) result = result.slice(0, maxLength) + '…';
+        return result;
+    }
+
+    function pick(source, keys) {
+        if (!isObject(source)) return undefined;
+        var result = {};
+        keys.forEach(function (key) {
+            if (typeof source[key] !== 'undefined' && source[key] !== null && typeof source[key] !== 'function') {
+                result[key] = source[key];
+            }
+        });
+        return Object.keys(result).length ? result : undefined;
+    }
+
+    function safeIds(ids) {
+        if (!isObject(ids)) return undefined;
+        return pick(ids, ['tmdb', 'imdb', 'tvdb', 'simkl', 'anidb', 'mal', 'kitsu']);
+    }
+
+    function safeCard(data) {
+        if (!isObject(data)) return undefined;
+        var card = data.card || data.movie || data.object || data;
+        if (!isObject(card)) return undefined;
+
+        var result = pick(card, [
+            'id', 'source', 'type', 'media_type', 'title', 'name', 'original_title',
+            'original_name', 'year', 'release_date', 'first_air_date',
+            'number_of_seasons', 'season', 'episode', 'original_language'
+        ]) || {};
+
+        var ids = safeIds(card.ids);
+        if (ids) result.ids = ids;
+
+        // Некоторые каталоги кладут внешние ID непосредственно в поля карточки.
+        var directIds = pick(card, ['tmdb_id', 'imdb_id', 'tvdb_id']);
+        if (directIds) result.direct_ids = directIds;
+
+        return Object.keys(result).length ? result : undefined;
+    }
+
+    function safeTimeline(data) {
+        if (!isObject(data)) return undefined;
+        var timeline = data.timeline;
+        if (!isObject(timeline)) return undefined;
+        return pick(timeline, ['hash', 'percent', 'time', 'duration', 'updated', 'card', 'season', 'episode']);
+    }
+
+    function safePlayData(data) {
+        if (!isObject(data)) return { available: false };
+
+        var result = {
+            available: true,
+            keys: Object.keys(data).filter(function (key) {
+                return !/url|path|token|secret|authorization|torrent_hash|hash/i.test(key);
+            }).sort()
+        };
+
+        var scalar = pick(data, [
+            'title', 'name', 'first_title', 'type', 'media_type', 'season', 'episode',
+            'year', 'id', 'source', 'quality', 'iptv'
+        ]);
+        if (scalar) result.fields = scalar;
+
+        var card = safeCard(data);
+        if (card) result.card = card;
+
+        var timeline = safeTimeline(data);
+        if (timeline) result.timeline = timeline;
+
+        if (Array.isArray(data.playlist)) {
+            result.playlist = {
+                length: data.playlist.length,
+                selected: data.playlist.filter(function (item) { return item && item.selected; }).length
+            };
+        }
+
+        return result;
+    }
+
+    function safeVideoEvent(event) {
+        var result = {};
+        if (isObject(event)) {
+            var values = pick(event, ['current', 'duration', 'percent', 'down', 'width', 'height', 'fatal']);
+            if (values) result = values;
+            if (event.error) result.error = cleanString(event.error, 300);
+            if (event.code) result.error_code = cleanString(event.code, 80);
+        }
+
+        var video = Lampa.PlayerVideo && typeof Lampa.PlayerVideo.video === 'function' ? Lampa.PlayerVideo.video() : null;
+        if (video) {
+            if (typeof video.currentTime === 'number' && isFinite(video.currentTime)) result.currentTime = Math.round(video.currentTime * 10) / 10;
+            if (typeof video.duration === 'number' && isFinite(video.duration)) result.videoDuration = Math.round(video.duration * 10) / 10;
+            if (typeof video.paused === 'boolean') result.paused = video.paused;
+            if (typeof video.ended === 'boolean') result.ended = video.ended;
+            if (typeof video.readyState === 'number') result.readyState = video.readyState;
+        }
+        return result;
+    }
+
+    function persist() {
+        if (!storageAvailable) return false;
+        try {
+            Lampa.Storage.set(STORAGE_KEY, logs);
+            return true;
+        }
+        catch (error) {
+            storageAvailable = false;
+            return false;
+        }
+    }
+
+    function appendLog(level, eventName, details) {
+        var entry = {
+            timestamp: nowIso(),
+            epoch_ms: Date.now(),
+            level: level,
+            event: eventName,
+            session_id: currentSession ? currentSession.id : null,
+            details: details || {}
+        };
+
+        logs.push(entry);
+        if (logs.length > MAX_LOG_ENTRIES) logs = logs.slice(-MAX_LOG_ENTRIES);
+        persist();
+
+        if (window.console && typeof console.log === 'function') {
+            console.log('[ByLampa-Simkl-Diag]', level, eventName, entry.details);
+        }
+    }
+
+    function getCurrentPlayData() {
+        try {
+            return Lampa.Player && typeof Lampa.Player.playdata === 'function' ? Lampa.Player.playdata() : null;
+        }
+        catch (error) {
+            return null;
+        }
+    }
+
+    function makeSession(data) {
+        currentSession = {
+            id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+            started_at: nowIso(),
+            last_timeupdate_log: 0,
+            playdata: safePlayData(data)
+        };
+    }
+
+    function onVideoEvent(eventName, event) {
+        var details = safeVideoEvent(event);
+
+        if (eventName === 'timeupdate') {
+            var now = Date.now();
+            if (currentSession && now - currentSession.last_timeupdate_log < TIMEUPDATE_INTERVAL_MS) return;
+            if (currentSession) currentSession.last_timeupdate_log = now;
+            appendLog('DEBUG', 'video.timeupdate', details);
+            return;
+        }
+
+        var level = eventName === 'error' ? 'ERROR' : 'INFO';
+        appendLog(level, 'video.' + eventName, details);
+    }
+
+    function detachVideoListeners() {
+        if (!playerListenersAttached || !Lampa.PlayerVideo || !Lampa.PlayerVideo.listener) return;
+        ['play', 'pause', 'timeupdate', 'ended', 'error', 'loadeddata', 'canplay'].forEach(function (eventName) {
+            Lampa.PlayerVideo.listener.remove(eventName, videoHandlers[eventName]);
+        });
+        playerListenersAttached = false;
+    }
+
+    var videoHandlers = {
+        play: function (event) { onVideoEvent('play', event); },
+        pause: function (event) { onVideoEvent('pause', event); },
+        timeupdate: function (event) { onVideoEvent('timeupdate', event); },
+        ended: function (event) { onVideoEvent('ended', event); },
+        error: function (event) { onVideoEvent('error', event); },
+        loadeddata: function (event) { onVideoEvent('loadeddata', event); },
+        canplay: function (event) { onVideoEvent('canplay', event); }
+    };
+
+    function attachVideoListeners() {
+        if (playerListenersAttached || !Lampa.PlayerVideo || !Lampa.PlayerVideo.listener) return;
+        Object.keys(videoHandlers).forEach(function (eventName) {
+            Lampa.PlayerVideo.listener.follow(eventName, videoHandlers[eventName]);
+        });
+        playerListenersAttached = true;
+    }
+
+    function onPlayerStart(data) {
+        detachVideoListeners();
+        makeSession(data);
+        appendLog('INFO', 'player.start', { playdata: safePlayData(data) });
+        attachVideoListeners();
+    }
+
+    function onPlayerReady(data) {
+        var playData = data || getCurrentPlayData();
+        if (currentSession) currentSession.playdata = safePlayData(playData);
+        appendLog('INFO', 'player.ready', { playdata: safePlayData(playData) });
+    }
+
+    function onPlayerDestroy() {
+        appendLog('INFO', 'player.destroy', {
+            playdata: safePlayData(getCurrentPlayData()),
+            last_known_playdata: currentSession ? currentSession.playdata : null
+        });
+        detachVideoListeners();
+        currentSession = null;
+    }
+
+    function onPlayerClose(event) {
+        var data = event && event.data ? event.data : null;
+        appendLog('INFO', 'player.close', { playdata: safePlayData(data) });
+    }
+
+    function onExternalPlayer(data) {
+        appendLog('WARN', 'player.external', {
+            playdata: safePlayData(data),
+            note: 'Воспроизведение передано внешнему плееру; внутренние video events недоступны.'
+        });
+    }
+
+    function exportLogs() {
+        var payload = {
+            plugin: 'ByLampa-Simkl-Diagnostic',
+            version: VERSION,
+            exported_at: nowIso(),
+            entries: logs
+        };
+
+        try {
+            var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+            var url = URL.createObjectURL(blob);
+            var link = document.createElement('a');
+            var stamp = nowIso().replace(/[:.]/g, '-');
+            link.href = url;
+            link.download = 'bylampa-simkl-diagnostic-' + stamp + '.json';
+            link.style.display = 'none';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+            appendLog('INFO', 'diagnostic.export', { entries_exported: payload.entries.length });
+            if (Lampa.Noty && Lampa.Noty.show) Lampa.Noty.show('Диагностический журнал экспортирован');
+        }
+        catch (error) {
+            appendLog('ERROR', 'diagnostic.export_failed', { error: cleanString(error && error.message, 300) });
+            if (Lampa.Noty && Lampa.Noty.show) Lampa.Noty.show('Не удалось экспортировать журнал. Проверьте поддержку загрузки файлов.');
+        }
+    }
+
+    function clearLogs() {
+        logs = [];
+        persist();
+        appendLog('INFO', 'diagnostic.cleared', { message: 'Журнал очищен пользователем' });
+        if (Lampa.Noty && Lampa.Noty.show) Lampa.Noty.show('Диагностический журнал очищен');
+    }
+
+    function init() {
+        logs = Lampa.Storage.get(STORAGE_KEY, []);
+        if (!Array.isArray(logs)) logs = [];
+        if (logs.length > MAX_LOG_ENTRIES) logs = logs.slice(-MAX_LOG_ENTRIES);
+        persist();
+
+        Lampa.SettingsApi.addComponent({
+            component: APP_COMPONENT,
+            name: 'ByLampa ↔ Simkl — диагностика',
+            icon: ''
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: APP_COMPONENT,
+            param: { name: 'bylampa_simkl_diag_export', type: 'trigger', default: false },
+            field: {
+                name: 'Экспортировать журнал',
+                description: 'Сохранить JSON-файл с диагностикой для передачи разработчику. URL потоков и токены не записываются.'
+            },
+            onChange: function (value) {
+                if (value) exportLogs();
+                Lampa.Storage.set('bylampa_simkl_diag_export', false);
+            }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: APP_COMPONENT,
+            param: { name: 'bylampa_simkl_diag_clear', type: 'trigger', default: false },
+            field: {
+                name: 'Очистить журнал',
+                description: 'Удалить накопленные диагностические записи.'
+            },
+            onChange: function (value) {
+                if (value) clearLogs();
+                Lampa.Storage.set('bylampa_simkl_diag_clear', false);
+            }
+        });
+
+        Lampa.Player.listener.follow('start', onPlayerStart);
+        Lampa.Player.listener.follow('ready', onPlayerReady);
+        Lampa.Player.listener.follow('destroy', onPlayerDestroy);
+        Lampa.Player.listener.follow('close', onPlayerClose);
+        Lampa.Player.listener.follow('external', onExternalPlayer);
+
+        appendLog('INFO', 'diagnostic.initialized', {
+            plugin_version: VERSION,
+            max_entries: MAX_LOG_ENTRIES,
+            timeupdate_interval_ms: TIMEUPDATE_INTERVAL_MS,
+            persistent_storage: storageAvailable,
+            note: 'Диагностический режим активен; сетевые запросы к Simkl не выполняются.'
+        });
+
+        window.__bylampaSimklDiag = {
+            version: VERSION,
+            getLogs: function () { return logs.slice(); },
+            exportLogs: exportLogs,
+            clearLogs: clearLogs
+        };
+    }
+
+    if (window.appready) init();
+    else Lampa.Listener.follow('app', function (event) {
+        if (event.type === 'ready') init();
+    });
+})();
