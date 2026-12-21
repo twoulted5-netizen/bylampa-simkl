@@ -1,17 +1,20 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика событий и метаданных плеера ByLampa.
- * @version 0.1.1
+ * @version 0.1.2
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.1';
+    var VERSION = '0.1.2';
     var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
     var TIMEUPDATE_INTERVAL_MS = 15000;
     var APP_COMPONENT = 'bylampa_simkl_diag';
+    var PLUGIN_NAME = 'ByLampa ↔ Simkl';
+    var PLUGIN_REPO_MARKER = 'twoulted5-netizen/bylampa-simkl';
+    var PLUGIN_FILE_MARKER = 'bylampa-simkl-diagnostic.js';
 
     if (window[READY_FLAG]) return;
     window[READY_FLAG] = true;
@@ -43,11 +46,36 @@
         if (!isObject(source)) return undefined;
         var result = {};
         keys.forEach(function (key) {
-            if (typeof source[key] !== 'undefined' && source[key] !== null && typeof source[key] !== 'function') {
-                result[key] = source[key];
-            }
+            var value = source[key];
+            if (typeof value === 'string') result[key] = cleanString(value, 500);
+            else if (typeof value === 'number' && isFinite(value)) result[key] = value;
+            else if (typeof value === 'boolean') result[key] = value;
         });
         return Object.keys(result).length ? result : undefined;
+    }
+
+    // Защита ранее сохранённых записей: при обновлении старые URL и токены
+    // также очищаются перед повторной записью или экспортом.
+    function sanitizeStoredValue(value, depth) {
+        if (depth > 12) return '[MAX_DEPTH]';
+        if (typeof value === 'string') return cleanString(value, 2000);
+        if (value === null || typeof value === 'number' || typeof value === 'boolean') return value;
+        if (Array.isArray(value)) {
+            return value.map(function (item) { return sanitizeStoredValue(item, depth + 1); });
+        }
+        if (isObject(value)) {
+            var result = {};
+            Object.keys(value).forEach(function (key) {
+                if (/^(access_token|refresh_token|client_secret|authorization)$/i.test(key)) {
+                    result[key] = '[REDACTED]';
+                }
+                else {
+                    result[key] = sanitizeStoredValue(value[key], depth + 1);
+                }
+            });
+            return result;
+        }
+        return undefined;
     }
 
     function safeIds(ids) {
@@ -95,9 +123,17 @@
 
         var scalar = pick(data, [
             'title', 'name', 'first_title', 'type', 'media_type', 'season', 'episode',
-            'year', 'id', 'source', 'quality', 'iptv'
+            'year', 'id', 'source', 'iptv'
         ]);
         if (scalar) result.fields = scalar;
+
+        // quality в ряде источников — объект {720p: URL, 480p: URL}.
+        // Сохраняем только названия вариантов качества, никогда их значения.
+        if (isObject(data.quality)) {
+            result.quality_options = Object.keys(data.quality).map(function (key) {
+                return cleanString(key, 40);
+            }).sort();
+        }
 
         var card = safeCard(data);
         if (card) result.card = card;
@@ -172,6 +208,38 @@
         }
         catch (error) {
             return null;
+        }
+    }
+
+    // Lampa при ручном добавлении URL создаёт запись только с url/status,
+    // поэтому стандартный список показывает "Untitled". Имя из @name не читается.
+    // Записываем имя в штатную запись установленного плагина через Lampa.Plugins API.
+    function setInstalledPluginName() {
+        try {
+            if (!Lampa.Plugins ||
+                typeof Lampa.Plugins.get !== 'function' ||
+                typeof Lampa.Plugins.save !== 'function') return false;
+
+            var installed = Lampa.Plugins.get();
+            if (!Array.isArray(installed)) return false;
+
+            var ownPlugin = installed.find(function (item) {
+                var url = String(item && (item.url || item.link) || '').toLowerCase();
+                return url.indexOf(PLUGIN_REPO_MARKER) >= 0 &&
+                    url.indexOf(PLUGIN_FILE_MARKER) >= 0;
+            });
+
+            if (!ownPlugin) return false;
+
+            if (ownPlugin.name !== PLUGIN_NAME) {
+                ownPlugin.name = PLUGIN_NAME;
+                Lampa.Plugins.save();
+            }
+
+            return true;
+        }
+        catch (error) {
+            return false;
         }
     }
 
@@ -296,10 +364,14 @@
     }
 
     function init() {
-        logs = Lampa.Storage.get(STORAGE_KEY, []);
-        if (!Array.isArray(logs)) logs = [];
+        var storedLogs = Lampa.Storage.get(STORAGE_KEY, []);
+        logs = Array.isArray(storedLogs) ? storedLogs.map(function (entry) {
+            return sanitizeStoredValue(entry, 0);
+        }) : [];
         if (logs.length > MAX_LOG_ENTRIES) logs = logs.slice(-MAX_LOG_ENTRIES);
         persist();
+
+        setInstalledPluginName();
 
         Lampa.SettingsApi.addComponent({
             component: APP_COMPONENT,
@@ -312,7 +384,7 @@
             param: { name: 'bylampa_simkl_diag_export', type: 'trigger', default: false },
             field: {
                 name: 'Экспортировать журнал',
-                description: 'Диагностика плеера v' + VERSION + '. Экспорт JSON; URL потоков и токены не записываются.'
+                description: 'Диагностика плеера v' + VERSION + '. URL потоков и авторизационные данные исключаются из журнала.'
             },
             onChange: function (value) {
                 if (value) exportLogs();
