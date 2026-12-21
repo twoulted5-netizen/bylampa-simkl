@@ -29,15 +29,15 @@ The `final_video_state` remains the instantaneous read at destroy and can be res
 
 ## Stable installation URL
 
-Keep this permanent URL in Lampa across releases:
+Keep this permanent GitHub Raw URL in Lampa across releases:
 
-https://cdn.jsdelivr.net/gh/twoulted5-netizen/bylampa-simkl@main/ByLampa-Simkl-Diagnostic.js
+https://raw.githubusercontent.com/twoulted5-netizen/bylampa-simkl/main/ByLampa-Simkl-Diagnostic.js
 
-The URL tracks the `main` branch. New plugin versions are published to the same file, so the installed URL remains unchanged. A GitHub Actions workflow automatically purges this exact jsDelivr cache entry whenever `ByLampa-Simkl-Diagnostic.js` changes on `main`, avoiding the CDN branch-cache delay. Lampa loads the installed URL again when the application starts.
+The URL tracks the `main` branch. New plugin versions are published to the same file, so the installed URL remains unchanged. This removes the project's dependency on jsDelivr and its separate cache-purge service. GitHub Raw may still serve a briefly cached copy at its edge, but there is no third-party jsDelivr purge step.
 
 ## Install the diagnostic plugin
 
-1. Copy this plugin URL (CDN): https://cdn.jsdelivr.net/gh/twoulted5-netizen/bylampa-simkl@main/ByLampa-Simkl-Diagnostic.js
+1. Copy this plugin URL (GitHub Raw): https://raw.githubusercontent.com/twoulted5-netizen/bylampa-simkl/main/ByLampa-Simkl-Diagnostic.js
 2. In ByLampa/Lampa, open **Settings → Extensions → Add plugin** (wording may differ between builds).
 3. Paste the URL and confirm.
 4. Restart the application.
