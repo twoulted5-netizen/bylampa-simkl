@@ -13,7 +13,7 @@ The project is being developed incrementally. The current implementation sends p
 | AUTH V2 Device/PIN | Implemented; a public AUTH V2 `client_id` is required |
 | Remember authorization | Optional refresh-token persistence; off by default |
 | Simkl → ByLampa | Not implemented; first step is to inspect the real Lampa history data model |
-| Separate Timeline Diagnostics | v0.1.1 read-only collector; needs runtime verification on the target ByLampa build |
+| Separate Timeline Diagnostics | v0.1.2 compact report plus full-history export in 500-record parts |
 | Token broker | Possible future architecture direction only; not implemented |
 
 ## Verified behavior
@@ -46,7 +46,7 @@ This is a separate tool and does not connect to Simkl. Install it only when coll
 
 `https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Timeline-Diagnostics.js`
 
-After installing and restarting, open **ByLampa Timeline Diagnostics** and choose **Экспортировать историю и наблюдения**. The JSON export includes the active Timeline history snapshot, API availability, current player/activity metadata, and a bounded set of Timeline/player events observed after the diagnostic plugin started.
+After installing and restarting, open **ByLampa Timeline Diagnostics** and first choose **Экспортировать краткий отчёт**. It contains full-history counts and field statistics, up to 80 representative records, and the latest 40 compacted observations. It deliberately does not include the complete history. Only use **Экспортировать часть полной истории** when a specific investigation requires more records; each file contains at most 500 entries, and Lampa asks for the part number.
 
 The collector is designed to read the active timeline only. It does not modify Lampa viewing history, call `Lampa.Timeline.update()`, or make network requests. It writes only its own observation buffer to its own Lampa Storage key. If the runtime does not expose an unambiguous active history key, the export reports that instead of choosing another profile's history.
 
