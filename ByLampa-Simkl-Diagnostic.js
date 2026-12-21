@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика событий и метаданных плеера ByLampa.
- * @version 0.2.1
+ * @version 0.2.2
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.1';
+    var VERSION = '0.2.2';
     var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
@@ -32,7 +32,13 @@
     var simklDevicePollTimer = null;
     var simklDevicePollState = null;
     var simklRefreshPromise = null;
-    var simklScrobbleQueue = Promise.resolve();
+    var simklAuthMemory = null;
+    var simklLegacyStorageMigrated = false;
+    var SIMKL_SCROBBLE_MIN_INTERVAL_MS = 21000;
+    var simklScrobblePending = [];
+    var simklScrobbleTimer = null;
+    var simklScrobbleInFlight = null;
+    var simklLastScrobbleRequestAt = 0;
 
     function nowIso() {
         return new Date().toISOString();
@@ -280,17 +286,43 @@
         return value;
     }
 
-    function getSimklAuth() {
+    // Simkl's security guidance explicitly forbids persisting browser refresh
+    // tokens in localStorage-like stores. Keep both tokens in this JS runtime only.
+    // A one-time migration removes credentials written by v0.2.1 from Lampa Storage.
+    function migrateLegacySimklAuth() {
+        if (simklLegacyStorageMigrated) return;
+        simklLegacyStorageMigrated = true;
+
         try {
-            var auth = Lampa.Storage.get(SIMKL_AUTH_STORAGE_KEY, null);
-            if (!isObject(auth)) return null;
-            if (!simklClientId() || auth.client_id !== simklClientId()) return null;
-            if (!auth.access_token || !auth.refresh_token) return null;
-            return auth;
+            var legacy = Lampa.Storage.get(SIMKL_AUTH_STORAGE_KEY, null);
+            Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
+
+            if (isObject(legacy) &&
+                legacy.client_id === simklClientId() &&
+                legacy.access_token &&
+                legacy.refresh_token) {
+                simklAuthMemory = legacy;
+                notify('Существующее подключение Simkl перенесено в память. После следующего перезапуска потребуется повторное подтверждение.');
+            }
         }
         catch (error) {
+            // Never fall back to persistent token storage if migration fails.
+            simklAuthMemory = null;
+        }
+    }
+
+    function getSimklAuth() {
+        migrateLegacySimklAuth();
+        if (!isObject(simklAuthMemory)) return null;
+        if (!simklClientId() || simklAuthMemory.client_id !== simklClientId()) {
+            simklAuthMemory = null;
             return null;
         }
+        if (!simklAuthMemory.access_token || !simklAuthMemory.refresh_token) {
+            simklAuthMemory = null;
+            return null;
+        }
+        return simklAuthMemory;
     }
 
     function storeSimklTokenResponse(tokenData, clientId) {
@@ -312,7 +344,9 @@
             connected_at: nowIso()
         };
 
-        Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, auth);
+        simklAuthMemory = auth;
+        // Access/refresh tokens deliberately stay in memory only. Lampa Storage
+        // is not an OS-backed secret store and can be read by JavaScript.
         return auth;
     }
 
@@ -421,9 +455,9 @@
             appendLog('INFO', 'simkl.auth.connected', {
                 auth_version: 'v2',
                 scope: auth.scope,
-                token_saved_locally: true
+                token_storage: 'memory_only'
             });
-            notify('Simkl подключён. Теперь включите «Отправлять прогресс в Simkl».');
+            notify('Simkl подключён до закрытия ByLampa. Включите «Отправлять прогресс в Simkl». После перезапуска потребуется повторное подтверждение.');
         }).catch(function (error) {
             if (!simklDevicePollState) return;
 
@@ -463,6 +497,7 @@
             return updated.access_token;
         }).catch(function (error) {
             if (error.status === 400 || error.status === 401) {
+                simklAuthMemory = null;
                 Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
                 notify('Подключение Simkl истекло или отозвано. Подключите аккаунт повторно.');
             }
@@ -520,13 +555,21 @@
         });
     }
 
+    function cancelPendingSimklScrobbles() {
+        if (simklScrobbleTimer !== null) clearTimeout(simklScrobbleTimer);
+        simklScrobbleTimer = null;
+        simklScrobblePending = [];
+    }
+
     function disconnectSimkl() {
         cancelSimklDevicePoll();
+        cancelPendingSimklScrobbles();
         var auth = getSimklAuth();
 
         if (!auth) {
+            simklAuthMemory = null;
             Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
-            notify('Локальное подключение Simkl удалено.');
+            notify('Подключение Simkl удалено из памяти приложения.');
             return;
         }
 
@@ -534,18 +577,19 @@
             client_id: auth.client_id,
             token: auth.refresh_token
         }).then(function () {
+            simklAuthMemory = null;
             Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
             notify('Simkl отключён.');
         }).catch(function (error) {
-            // Local removal is still required: never keep using credentials after
-            // the user explicitly disconnects, even if revoke is temporarily down.
+            // Drop the in-memory grant even if the revoke endpoint is unavailable.
+            simklAuthMemory = null;
             Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
             appendLog('WARN', 'simkl.auth.revoke_failed', {
                 status: error.status || 0,
                 code: error.apiCode || '',
                 message: cleanString(error.message, 180)
             });
-            notify('Локальное подключение удалено; Simkl не подтвердил отзыв токена.');
+            notify('Подключение удалено из памяти; Simkl не подтвердил отзыв токена.');
         });
     }
 
@@ -646,38 +690,152 @@
         return Math.max(0, Math.min(100, Math.round(progress * 100) / 100));
     }
 
-    function queueSimklScrobble(session, action, progress) {
-        if (!session || !session.simkl_item) return Promise.resolve(null);
 
-        var body = JSON.parse(JSON.stringify(session.simkl_item));
-        body.progress = Math.max(0, Math.min(100, Math.round(progress * 100) / 100));
+    function findPendingSimklScrobble(sessionId) {
+        for (var i = 0; i < simklScrobblePending.length; i++) {
+            if (simklScrobblePending[i].session.id === sessionId) return simklScrobblePending[i];
+        }
+        return null;
+    }
 
-        var task = simklScrobbleQueue.then(function () {
-            return simklApiPost(action, body);
-        }).then(function (response) {
-            appendLog('INFO', 'simkl.scrobble.' + action, {
-                playback_session_id: session.id,
+    function hasQueuedSimklScrobble(sessionId) {
+        if (findPendingSimklScrobble(sessionId)) return true;
+        return Boolean(simklScrobbleInFlight && simklScrobbleInFlight.session.id === sessionId);
+    }
+
+    function scheduleSimklScrobbleDrain() {
+        if (simklScrobbleTimer !== null || simklScrobbleInFlight || !simklScrobblePending.length) return;
+
+        var nextAllowedAt = simklLastScrobbleRequestAt
+            ? simklLastScrobbleRequestAt + SIMKL_SCROBBLE_MIN_INTERVAL_MS
+            : Date.now();
+        var delay = Math.max(0, nextAllowedAt - Date.now());
+
+        simklScrobbleTimer = setTimeout(function () {
+            simklScrobbleTimer = null;
+            drainSimklScrobbleQueue();
+        }, delay);
+    }
+
+    function upsertPendingSimklScrobble(item, atFront) {
+        var existing = findPendingSimklScrobble(item.session.id);
+        if (existing) {
+            existing.action = item.action;
+            existing.progress = item.progress;
+            existing.queued_at = Date.now();
+            return existing;
+        }
+
+        if (atFront) simklScrobblePending.unshift(item);
+        else simklScrobblePending.push(item);
+        return item;
+    }
+
+    function logSimklScrobbleFailure(item, error) {
+        appendLog('WARN', 'simkl.scrobble.failed', {
+            playback_session_id: item.session.id,
+            action: item.action,
+            progress: item.progress,
+            status: error.status || 0,
+            code: error.apiCode || '',
+            message: cleanString(error.message, 180)
+        });
+    }
+
+    function drainSimklScrobbleQueue() {
+        if (simklScrobbleInFlight || !simklScrobblePending.length) return;
+
+        var item = simklScrobblePending.shift();
+        simklScrobbleInFlight = item;
+
+        var body = JSON.parse(JSON.stringify(item.session.simkl_item));
+        body.progress = Math.max(0, Math.min(100, Math.round(item.progress * 100) / 100));
+
+        // Simkl applies a 20-second per-user scrobble write lock. Start requests
+        // from the same player, pauses, final stops and next-episode starts must
+        // therefore be spaced. 21 seconds gives a small margin over the lock.
+        simklLastScrobbleRequestAt = Date.now();
+
+        simklApiPost(item.action, body).then(function (response) {
+            item.session.last_simkl_action = item.action;
+            appendLog('INFO', 'simkl.scrobble.' + item.action, {
+                playback_session_id: item.session.id,
                 progress: body.progress,
-                response_action: response.action || action,
+                response_action: response.action || item.action,
                 response_id: response.id
             });
-            return response;
         }).catch(function (error) {
-            appendLog('WARN', 'simkl.scrobble.failed', {
-                playback_session_id: session.id,
-                action: action,
-                progress: body.progress,
-                status: error.status || 0,
-                code: error.apiCode || '',
-                message: cleanString(error.message, 180)
-            });
-            return null;
-        });
+            if (item.action === 'stop' && error.status === 409) {
+                item.session.last_simkl_action = 'stop';
+                appendLog('INFO', 'simkl.scrobble.already_finalized', {
+                    playback_session_id: item.session.id,
+                    progress: body.progress
+                });
+                return;
+            }
 
-        // Keep the chain alive after a failed request; the next real player
-        // action is the only retry opportunity (no heartbeat / retry loop).
-        simklScrobbleQueue = task.then(function () {}, function () {});
-        return task;
+            var isRateLimit = error.status === 400 &&
+                /rate.?limit/i.test(String(error.apiCode || error.message || ''));
+
+            if (isRateLimit && (item.retry_count || 0) < 1) {
+                // If a newer action arrived while this request was in flight,
+                // retry that latest state instead of replaying stale progress.
+                var retryItem = item.followUp || item;
+                retryItem.followUp = null;
+                retryItem.retry_count = (item.retry_count || 0) + 1;
+                upsertPendingSimklScrobble(retryItem, true);
+                appendLog('WARN', 'simkl.scrobble.rate_limited_retry_queued', {
+                    playback_session_id: retryItem.session.id,
+                    action: retryItem.action,
+                    retry: retryItem.retry_count
+                });
+                return;
+            }
+
+            logSimklScrobbleFailure(item, error);
+        }).then(function () {
+            if (item.followUp) upsertPendingSimklScrobble(item.followUp, false);
+            simklScrobbleInFlight = null;
+            scheduleSimklScrobbleDrain();
+        });
+    }
+
+    function queueSimklScrobble(session, action, progress) {
+        if (!session || !session.simkl_item) return;
+
+        var item = {
+            session: session,
+            action: action,
+            progress: Math.max(0, Math.min(100, Math.round(progress * 100) / 100)),
+            queued_at: Date.now(),
+            retry_count: 0
+        };
+
+        var pending = findPendingSimklScrobble(session.id);
+        if (pending) {
+            pending.action = item.action;
+            pending.progress = item.progress;
+            pending.queued_at = item.queued_at;
+        }
+        else if (simklScrobbleInFlight && simklScrobbleInFlight.session.id === session.id) {
+            if (!simklScrobbleInFlight.followUp) simklScrobbleInFlight.followUp = item;
+            else {
+                simklScrobbleInFlight.followUp.action = item.action;
+                simklScrobbleInFlight.followUp.progress = item.progress;
+                simklScrobbleInFlight.followUp.queued_at = item.queued_at;
+            }
+        }
+        else {
+            simklScrobblePending.push(item);
+        }
+
+        appendLog('DEBUG', 'simkl.scrobble.queued', {
+            playback_session_id: session.id,
+            action: action,
+            progress: item.progress,
+            pending_count: simklScrobblePending.length
+        });
+        scheduleSimklScrobbleDrain();
     }
 
     function finalizeScrobbleSession(session, state, reason) {
@@ -689,6 +847,19 @@
 
         var progress = progressFromState(state || session.latest_video_state);
         if (state && state.ended === true) progress = 100;
+
+        // A confirmed pause already stores resumable playback. Avoid a second
+        // identical write on close unless stop must cross the watched threshold.
+        if (session.last_simkl_action === 'pause' &&
+            progress < simklMinProgress() &&
+            !hasQueuedSimklScrobble(session.id)) {
+            appendLog('INFO', 'simkl.scrobble.finalize_already_paused', {
+                playback_session_id: session.id,
+                progress: progress,
+                reason: reason || 'player.destroy'
+            });
+            return;
+        }
 
         queueSimklScrobble(session, 'stop', progress);
         appendLog('INFO', 'simkl.scrobble.finalize_queued', {
@@ -1003,6 +1174,7 @@
     }
 
     function init() {
+        migrateLegacySimklAuth();
         var storedLogs = Lampa.Storage.get(STORAGE_KEY, []);
         logs = Array.isArray(storedLogs) ? storedLogs.map(function (entry) {
             return sanitizeStoredValue(entry, 0);
@@ -1024,7 +1196,7 @@
             param: { name: SIMKL_CLIENT_ID_KEY, type: 'input', placeholder: 'Simkl AUTH V2 Client ID', default: '' },
             field: {
                 name: 'Simkl AUTH V2 Client ID',
-                description: 'Публичный Client ID приложения Simkl AUTH V2. Ключ AUTH V1 не подойдёт.'
+                description: 'Публичный Client ID приложения Simkl AUTH V2. Ключ AUTH V1 не подойдёт. Client ID не является секретом.'
             }
         });
 
@@ -1045,7 +1217,7 @@
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
             param: { name: 'bylampa_simkl_disconnect', type: 'button' },
-            field: { name: 'Отключить Simkl', description: 'Отозвать токен и удалить локальные учётные данные.' },
+            field: { name: 'Отключить Simkl', description: 'Отозвать текущую сессию и удалить токены из памяти приложения.' },
             onRender: function (item) {
                 if (item && typeof item.on === 'function') item.on('hover:enter click', disconnectSimkl);
             }
@@ -1056,7 +1228,7 @@
             param: { name: SIMKL_SCROBBLE_ENABLED_KEY, type: 'trigger', default: false },
             field: {
                 name: 'Отправлять прогресс в Simkl',
-                description: 'Отправлять start/pause/stop только при реальных событиях плеера. Фоновых heartbeat-запросов нет.'
+                description: 'Отправлять start/pause/stop по событиям плеера. Запросы разнесены с учётом 20-секундного лимита Simkl; heartbeat нет.'
             },
             onChange: function (value) {
                 var enabled = value === true || value === 'true';
