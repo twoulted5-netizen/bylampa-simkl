@@ -23,7 +23,7 @@ The v0.1.1 diagnostic build was loaded and exercised in a real ByLampa installat
 
 ## Install the diagnostic plugin
 
-1. Copy this plugin URL (CDN): https://cdn.jsdelivr.net/gh/twoulted5-netizen/bylampa-simkl@main/ByLampa-Simkl-Diagnostic.js
+1. Copy this plugin URL (CDN): https://cdn.jsdelivr.net/gh/twoulted5-netizen/bylampa-simkl@4b7074cb84d111f9d015892a4ddd7d66002dfd59/ByLampa-Simkl-Diagnostic.js
 2. In ByLampa/Lampa, open **Settings → Extensions → Add plugin** (wording may differ between builds).
 3. Paste the URL and confirm.
 4. Restart the application.
