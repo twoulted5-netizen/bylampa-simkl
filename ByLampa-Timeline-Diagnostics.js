@@ -160,6 +160,11 @@
                 account_use: Boolean(settings.account_use),
                 account_sync: Boolean(settings.account_sync)
             },
+            catalog_source: safeCall(function () {
+                return Lampa.Storage && typeof Lampa.Storage.get === 'function'
+                    ? Lampa.Storage.get('source', 'tmdb')
+                    : 'unknown';
+            }, 'unknown'),
             active_profile: profile && profile.id ? {
                 id: profile.id,
                 name: cleanString(profile.name || '', 120),
@@ -527,6 +532,12 @@
             if (seen[key]) return;
             seen[key] = true;
             pairs.push({ season: season, episode: episode });
+        }
+
+        // Timeline.watched() itself probes season 1, episodes 1–24.
+        // Include the same candidates even when a legacy local card has no watch_history metadata.
+        for (var firstSeasonEpisode = 1; firstSeasonEpisode <= 24; firstSeasonEpisode++) {
+            add(1, firstSeasonEpisode);
         }
 
         if (history && Array.isArray(history.episodes)) {
