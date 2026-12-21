@@ -81,3 +81,38 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Verify published JavaScript and MIME type
+        env:
+          PAGES_URL: ${{ steps.deployment.outputs.page_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          published_url="${PAGES_URL%/}/ByLampa-Simkl-Diagnostic.js"
+          curl --fail --silent --show-error --location \
+            --retry 10 --retry-all-errors --retry-delay 3 \
+            --dump-header /tmp/pages-headers.txt \
+            --output /tmp/published-plugin.js \
+            "${published_url}"
+
+          content_type="$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); value=$0 } END { print tolower(value) }' /tmp/pages-headers.txt)"
+          case "${content_type}" in
+            *javascript*) ;;
+            *)
+              echo "Unexpected Content-Type: ${content_type}" >&2
+              exit 1
+              ;;
+          esac
+
+          cmp --silent _site/ByLampa-Simkl-Diagnostic.js /tmp/published-plugin.js || {
+            echo "Published file differs from the source artifact" >&2
+            exit 1
+          }
+
+          grep -Fq '@version 0.2.9' /tmp/published-plugin.js
+          grep -Fq "var VERSION = '0.2.9';" /tmp/published-plugin.js
+
+          echo "Verified: ${published_url}"
+          echo "Content-Type: ${content_type}"
+          echo "Published bytes match the GitHub source; version 0.2.9."
