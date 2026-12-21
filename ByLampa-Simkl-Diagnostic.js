@@ -1,17 +1,17 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика плеера ByLampa и отправка прогресса в Simkl.
- * @version 0.2.8
+ * @version 0.2.9
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.8';
+    var VERSION = '0.2.9';
     var READY_FLAG = '__bylampa_simkl_diag_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
     var TIMEUPDATE_INTERVAL_MS = 15000;
-    var APP_COMPONENT = 'bylampa_simkl_diag';
+    var APP_COMPONENT = 'bylampa_simkl_diag_v029';
     var PLUGIN_NAME = 'ByLampa ↔ Simkl v' + VERSION;
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-simkl-diagnostic.js';
@@ -1267,33 +1267,22 @@
     function resetSettingsComponent() {
         try {
             var api = Lampa.SettingsApi;
-            if (!api) throw new Error('SettingsApi unavailable');
-
-            // Lampa keeps the section registration and its parameter definitions
-            // separately. Both must be removed; removing only the section leaves
-            // stale parameters behind, which can break the settings renderer.
-            var removedComponent = false;
-            var removedParams = false;
-
-            if (typeof api.removeComponent === 'function') {
-                api.removeComponent(APP_COMPONENT);
-                removedComponent = true;
+            if (!api || typeof api.removeComponent !== 'function') {
+                throw new Error('SettingsApi.removeComponent unavailable');
             }
 
-            if (typeof api.removeParams === 'function') {
-                api.removeParams(APP_COMPONENT);
-                removedParams = true;
-            }
-
-            if (!removedComponent && !removedParams) {
-                throw new Error('SettingsApi cleanup methods unavailable');
-            }
+            // Use a fresh component ID to isolate this registration from any
+            // older copy still present in the current Lampa runtime. Remove the
+            // legacy component as well as a previous run of this diagnostic ID.
+            var componentIds = ['bylampa_simkl_diag', APP_COMPONENT];
+            componentIds.forEach(function (componentId) {
+                api.removeComponent(componentId);
+            });
 
             appendLog('INFO', 'settings.previous_registration_removed', {
-                removed_component: removedComponent,
-                removed_params: removedParams
+                removed_components: componentIds
             });
-            return removedComponent && removedParams;
+            return true;
         }
         catch (error) {
             captureRuntimeError('settings.reset', error);
@@ -1440,6 +1429,18 @@
         Lampa.Player.listener.follow('destroy', onPlayerDestroy);
         Lampa.Player.listener.follow('close', onPlayerClose);
         Lampa.Player.listener.follow('external', onExternalPlayer);
+
+        var registeredSettings = Lampa.SettingsApi.getParam(APP_COMPONENT) || [];
+        appendLog('INFO', 'settings.registration_snapshot', {
+            component: APP_COMPONENT,
+            params: registeredSettings.map(function (entry) {
+                return {
+                    name: entry && entry.param ? entry.param.name : null,
+                    type: entry && entry.param ? entry.param.type : null,
+                    has_values: Boolean(entry && entry.param && typeof entry.param.values !== 'undefined')
+                };
+            })
+        });
 
         appendLog('INFO', 'diagnostic.initialized', {
             plugin_version: VERSION,
