@@ -13,7 +13,7 @@ Development is incremental. The repository contains the ByLampa plugin with diag
 
 | Component | Status |
 |---|---|
-| ByLampa plugin | v0.2.0; diagnostics + AUTH V2 scrobbling |
+| ByLampa plugin | v0.2.1; AUTH V2 scrobbling + diagnostics |
 | ByLampa → Simkl scrobbling | Implemented; awaiting runtime test |
 | Simkl → ByLampa history/progress | Not implemented |
 | Simkl AUTH V2 Device/PIN authentication | Implemented; requires a V2 client_id |
@@ -21,7 +21,7 @@ Development is incremental. The repository contains the ByLampa plugin with diag
 
 Runtime testing confirmed correct series identification, HTML5 playback position capture and automatic episode transition. v0.1.6 demonstrated that ByLampa resets the video element before `player.destroy`, while the plugin retains the last valid position in `last_observed_video_state`. A full S02E17 → S02E18 transition was captured; the previous episode reached 100%, and the next episode was identified separately.
 
-v0.2.0 adds the first outbound integration stage. It uses Simkl AUTH V2 Device/PIN authorization (`media:read media:write`), stores the user access/refresh tokens locally in Lampa Storage, refreshes the 7-day access token using the 180-day refresh token, and sends `/scrobble/start`, `/pause` and `/stop` on player events. It does not send heartbeat requests. Play/pause/stop calls are serialized to avoid overlapping scrobble requests during automatic episode transitions. The Simkl completion threshold is configurable (default 80%). The plugin never logs the device code or user tokens.
+v0.2.1 adds the first outbound integration stage and fixes two API lifecycle details: the first Device/PIN token poll waits the server-provided interval, and the configured `min_progress` is sent on both `start` and `stop` so replacing an outstanding session uses the same completion threshold. The plugin uses Simkl AUTH V2 Device/PIN authorization (`media:read media:write`), stores the user access/refresh tokens locally in Lampa Storage, refreshes the 7-day access token using the 180-day refresh token, and sends `/scrobble/start`, `/pause` and `/stop` on player events. It does not send heartbeat requests. Play/pause/stop calls are serialized to avoid overlapping scrobble requests during automatic episode transitions. The Simkl completion threshold is configurable (default 80%). The plugin never logs the device code or user tokens.
 
 The `final_video_state` remains the instantaneous read at destroy and can be reset. `last_observed_video_state` is the latest valid position received from actual video events. `last_known_playdata.timeline` is only a snapshot taken at player start/ready; it is not updated from every `video.timeupdate` and must not be treated as the final playback position. v0.2.0 needs a runtime re-test.
 
