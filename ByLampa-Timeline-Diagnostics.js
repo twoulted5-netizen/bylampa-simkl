@@ -1,16 +1,16 @@
 /*
  * @name ByLampa Timeline Diagnostics
  * @description Read-only inspection of Lampa timeline history and runtime events.
- * @version 0.1.0
+ * @version 0.1.1
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.0';
+    var VERSION = '0.1.1';
     var READY_FLAG = '__bylampa_timeline_diagnostics_instance';
     var APP_COMPONENT = 'bylampa_timeline_diagnostics_v010';
     var EVENTS_STORAGE_KEY = 'bylampa_timeline_diagnostics_events';
-    var PLUGIN_REPO_MARKER = 'twoulted5-netizen/bylampa-simkl';
+    var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-timeline-diagnostics.js';
     var MAX_EVENTS = 300;
     var MAX_HISTORY_ENTRIES = 10000;
@@ -485,25 +485,45 @@
 
     function setInstalledPluginName() {
         try {
-            if (!Lampa.Plugins ||
-                typeof Lampa.Plugins.get !== 'function' ||
-                typeof Lampa.Plugins.save !== 'function') return false;
+            var installed = Lampa.Plugins && typeof Lampa.Plugins.get === 'function'
+                ? Lampa.Plugins.get()
+                : Lampa.Storage && typeof Lampa.Storage.get === 'function'
+                    ? Lampa.Storage.get('plugins', [])
+                    : [];
 
-            var installed = Lampa.Plugins.get();
             if (!Array.isArray(installed)) return false;
 
-            var ownPlugin = installed.find(function (item) {
+            var matched = false;
+            var changed = false;
+
+            installed.forEach(function (item) {
                 var url = String(item && (item.url || item.link) || '').toLowerCase();
-                return url.indexOf(PLUGIN_REPO_MARKER) >= 0 &&
+                var ownPlugin = url.indexOf(PLUGIN_REPO_MARKER) >= 0 &&
                     url.indexOf(PLUGIN_FILE_MARKER) >= 0;
+
+                if (!ownPlugin || !isObject(item)) return;
+
+                matched = true;
+                if (item.name !== PLUGIN_NAME) {
+                    item.name = PLUGIN_NAME;
+                    changed = true;
+                }
             });
 
-            if (!ownPlugin) return false;
-            if (ownPlugin.name !== PLUGIN_NAME) {
-                ownPlugin.name = PLUGIN_NAME;
-                Lampa.Plugins.save();
+            if (changed) {
+                var saved = false;
+
+                if (Lampa.Plugins && typeof Lampa.Plugins.save === 'function') {
+                    Lampa.Plugins.save();
+                    saved = true;
+                }
+
+                if (!saved && Lampa.Storage && typeof Lampa.Storage.set === 'function') {
+                    Lampa.Storage.set('plugins', installed);
+                }
             }
-            return true;
+
+            return matched;
         }
         catch (error) {
             return false;
