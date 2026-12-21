@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика событий и метаданных плеера ByLampa.
- * @version 0.1.3
+ * @version 0.1.6
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.5';
+    var VERSION = '0.1.6';
     var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
