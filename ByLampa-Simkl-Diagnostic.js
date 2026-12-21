@@ -6,7 +6,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '0.1.4';
+    var VERSION = '0.1.5';
     var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
@@ -333,7 +333,7 @@
 
     function detachVideoListeners() {
         if (!playerListenersAttached || !Lampa.PlayerVideo || !Lampa.PlayerVideo.listener) return;
-        ['play', 'pause', 'timeupdate', 'ended', 'error', 'loadeddata', 'canplay'].forEach(function (eventName) {
+        ['play', 'pause', 'timeupdate', 'seeking', 'seeked', 'ended', 'error', 'loadeddata', 'canplay'].forEach(function (eventName) {
             Lampa.PlayerVideo.listener.remove(eventName, videoHandlers[eventName]);
         });
         playerListenersAttached = false;
@@ -343,6 +343,8 @@
         play: function (event) { onVideoEvent('play', event); },
         pause: function (event) { onVideoEvent('pause', event); },
         timeupdate: function (event) { onVideoEvent('timeupdate', event); },
+        seeking: function (event) { onVideoEvent('seeking', event); },
+        seeked: function (event) { onVideoEvent('seeked', event); },
         ended: function (event) { onVideoEvent('ended', event); },
         error: function (event) { onVideoEvent('error', event); },
         loadeddata: function (event) { onVideoEvent('loadeddata', event); },
@@ -379,10 +381,11 @@
     function onPlayerDestroy() {
         // Снимаем состояние до detach: destroy может быть единственным финальным
         // событием при закрытии плеера или автоматическом переходе к следующей серии.
-        // Мгновенный снимок может уже отражать сброшенный video element; в таком
-        // случае используем последнюю валидную позицию из video events.
+        // final_video_state — моментальный снимок при destroy. Он может уже
+        // отражать сброшенный currentTime, даже если readyState ещё не обнулён.
+        // Не переносим его в last_observed_video_state: последнее поле обновляется
+        // только реальными video events, включая seeking/seeked.
         var finalVideoState = safeVideoEvent(null);
-        rememberVideoState('player.destroy', finalVideoState);
 
         appendLog('INFO', 'player.destroy', {
             playdata: safePlayData(getCurrentPlayData()),
