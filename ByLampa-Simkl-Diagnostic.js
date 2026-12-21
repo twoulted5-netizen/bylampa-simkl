@@ -1,7 +1,12 @@
+/*
+ * @name ByLampa ↔ Simkl
+ * @description Диагностика событий и метаданных плеера ByLampa.
+ * @version 0.1.1
+ */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.0';
+    var VERSION = '0.1.1';
     var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
@@ -298,7 +303,7 @@
 
         Lampa.SettingsApi.addComponent({
             component: APP_COMPONENT,
-            name: 'ByLampa ↔ Simkl — диагностика',
+            name: 'ByLampa ↔ Simkl',
             icon: ''
         });
 
@@ -307,7 +312,7 @@
             param: { name: 'bylampa_simkl_diag_export', type: 'trigger', default: false },
             field: {
                 name: 'Экспортировать журнал',
-                description: 'Сохранить JSON-файл с диагностикой для передачи разработчику. URL потоков и токены не записываются.'
+                description: 'Диагностика плеера v' + VERSION + '. Экспорт JSON; URL потоков и токены не записываются.'
             },
             onChange: function (value) {
                 if (value) exportLogs();
