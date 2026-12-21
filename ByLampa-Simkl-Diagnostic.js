@@ -1,17 +1,17 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика плеера ByLampa и отправка прогресса в Simkl.
- * @version 0.2.11
+ * @version 0.2.12
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.11';
+    var VERSION = '0.2.12';
     var READY_FLAG = '__bylampa_simkl_diag_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
     var TIMEUPDATE_INTERVAL_MS = 15000;
-    var APP_COMPONENT = 'bylampa_simkl_diag_v0211';
+    var APP_COMPONENT = 'bylampa_simkl_diag_v0212';
     var PLUGIN_NAME = 'ByLampa ↔ Simkl v' + VERSION;
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-simkl-diagnostic.js';
@@ -19,6 +19,9 @@
     var SIMKL_APP_NAME = 'bylampa-simkl';
     var SIMKL_CLIENT_ID_KEY = 'bylampa_simkl_client_id';
     var SIMKL_AUTH_STORAGE_KEY = 'bylampa_simkl_auth_v2';
+    var SIMKL_REMEMBER_AUTH_KEY = 'bylampa_simkl_remember_auth';
+    var SIMKL_REMEMBERED_REFRESH_KEY = 'bylampa_simkl_remembered_refresh_v1';
+    var SIMKL_REFRESH_TOKEN_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
     var SIMKL_SCROBBLE_ENABLED_KEY = 'bylampa_simkl_scrobble_enabled';
     var SIMKL_MIN_PROGRESS_KEY = 'bylampa_simkl_min_progress';
 
@@ -313,6 +316,106 @@
     // Simkl's security guidance explicitly forbids persisting browser refresh
     // tokens in localStorage-like stores. Keep both tokens in this JS runtime only.
     // A one-time migration removes credentials written by v0.2.1 from Lampa Storage.
+    function rememberSimklAuthEnabled() {
+        var value = getSetting(SIMKL_REMEMBER_AUTH_KEY, false);
+        return value === true || value === 'true' || value === 1;
+    }
+
+    function clearRememberedSimklAuth() {
+        try {
+            Lampa.Storage.set(SIMKL_REMEMBERED_REFRESH_KEY, null);
+        }
+        catch (error) {}
+    }
+
+    function persistRememberedSimklAuth(auth) {
+        if (!rememberSimklAuthEnabled() || !isObject(auth) || !auth.client_id || !auth.refresh_token) {
+            return false;
+        }
+
+        var saved = {
+            client_id: String(auth.client_id),
+            refresh_token: String(auth.refresh_token),
+            refresh_expires_at: Date.now() + SIMKL_REFRESH_TOKEN_LIFETIME_MS,
+            saved_at: nowIso()
+        };
+
+        try {
+            Lampa.Storage.set(SIMKL_REMEMBERED_REFRESH_KEY, saved);
+            var check = Lampa.Storage.get(SIMKL_REMEMBERED_REFRESH_KEY, null);
+            return isObject(check) &&
+                check.client_id === saved.client_id &&
+                check.refresh_token === saved.refresh_token;
+        }
+        catch (error) {
+            return false;
+        }
+    }
+
+    function restoreRememberedSimklAuth() {
+        if (!rememberSimklAuthEnabled()) {
+            clearRememberedSimklAuth();
+            return;
+        }
+
+        var saved;
+        try {
+            saved = Lampa.Storage.get(SIMKL_REMEMBERED_REFRESH_KEY, null);
+        }
+        catch (error) {
+            appendLog('WARN', 'simkl.auth.restore_failed', {
+                reason: 'storage_read_failed',
+                message: cleanString(error && error.message, 180)
+            });
+            return;
+        }
+
+        if (!isObject(saved) || !saved.refresh_token) return;
+
+        if (!simklClientId() || saved.client_id !== simklClientId()) {
+            clearRememberedSimklAuth();
+            notify('Сохранённая авторизация Simkl относится к другому Client ID. Подключите аккаунт заново.');
+            return;
+        }
+
+        if (Number(saved.refresh_expires_at) <= Date.now()) {
+            clearRememberedSimklAuth();
+            notify('Срок сохранённой авторизации Simkl истёк. Подключите аккаунт заново.');
+            return;
+        }
+
+        simklAuthMemory = {
+            client_id: String(saved.client_id),
+            access_token: '',
+            refresh_token: String(saved.refresh_token),
+            expires_at: 0,
+            scope: 'media:read media:write',
+            connected_at: saved.saved_at || nowIso()
+        };
+
+        appendLog('INFO', 'simkl.auth.restore_started', {
+            method: 'refresh_token',
+            token_storage: 'lampa_storage'
+        });
+
+        refreshSimklAccessToken().then(function () {
+            appendLog('INFO', 'simkl.auth.restored', {
+                auth_version: 'v2',
+                token_storage: 'remembered_refresh_token'
+            });
+            notify('Подключение Simkl восстановлено автоматически.');
+        }).catch(function (error) {
+            appendLog('WARN', 'simkl.auth.restore_failed', {
+                status: error.status || 0,
+                code: error.apiCode || '',
+                message: cleanString(error.message, 180)
+            });
+            if (error.status !== 400 && error.status !== 401) {
+                notify('Не удалось восстановить Simkl сейчас. Повторная авторизация пока не требуется; проверьте подключение к сети.');
+            }
+        });
+    }
+
     function migrateLegacySimklAuth() {
         if (simklLegacyStorageMigrated) return;
         simklLegacyStorageMigrated = true;
@@ -326,11 +429,13 @@
                 legacy.access_token &&
                 legacy.refresh_token) {
                 simklAuthMemory = legacy;
-                notify('Существующее подключение Simkl перенесено в память. После следующего перезапуска потребуется повторное подтверждение.');
+                if (rememberSimklAuthEnabled()) persistRememberedSimklAuth(legacy);
+                notify(rememberSimklAuthEnabled()
+                    ? 'Существующее подключение Simkl перенесено; refresh token сохранён на этом устройстве.'
+                    : 'Существующее подключение Simkl перенесено в память. После перезапуска потребуется повторное подключение.');
             }
         }
         catch (error) {
-            // Never fall back to persistent token storage if migration fails.
             simklAuthMemory = null;
         }
     }
@@ -342,7 +447,7 @@
             simklAuthMemory = null;
             return null;
         }
-        if (!simklAuthMemory.access_token || !simklAuthMemory.refresh_token) {
+        if (!simklAuthMemory.refresh_token) {
             simklAuthMemory = null;
             return null;
         }
@@ -369,8 +474,11 @@
         };
 
         simklAuthMemory = auth;
-        // Access/refresh tokens deliberately stay in memory only. Lampa Storage
-        // is not an OS-backed secret store and can be read by JavaScript.
+        if (rememberSimklAuthEnabled()) {
+            if (!persistRememberedSimklAuth(auth)) {
+                notify('Simkl подключён, но не удалось сохранить авторизацию. Проверьте свободное место в хранилище.');
+            }
+        }
         return auth;
     }
 
@@ -670,6 +778,8 @@
             if (error.status === 400 || error.status === 401) {
                 simklAuthMemory = null;
                 Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
+                clearRememberedSimklAuth();
+                Lampa.Storage.set(SIMKL_SCROBBLE_ENABLED_KEY, false);
                 notify('Подключение Simkl истекло или отозвано. Подключите аккаунт повторно.');
             }
             throw error;
@@ -688,7 +798,7 @@
         var auth = getSimklAuth();
         if (!auth) return Promise.reject(new Error('Simkl не подключён или Client ID изменился'));
 
-        if (Number(auth.expires_at) > Date.now() + 60000) {
+        if (auth.access_token && Number(auth.expires_at) > Date.now() + 60000) {
             return Promise.resolve(auth.access_token);
         }
 
@@ -738,11 +848,13 @@
         cancelPendingSimklScrobbles();
         var auth = getSimklAuth();
 
+        clearRememberedSimklAuth();
+
         if (!auth) {
             simklAuthMemory = null;
             Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
             Lampa.Storage.set(SIMKL_SCROBBLE_ENABLED_KEY, false);
-            notify('Подключение Simkl удалено из памяти приложения.');
+            notify('Подключение Simkl удалено из памяти и постоянного хранилища.');
             return;
         }
 
@@ -753,11 +865,13 @@
         }).then(function () {
             simklAuthMemory = null;
             Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
+            clearRememberedSimklAuth();
             notify('Подключение Simkl отключено; токен отозван.');
         }).catch(function (error) {
             // Drop the in-memory grant even if the revoke endpoint is unavailable.
             simklAuthMemory = null;
             Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
+            clearRememberedSimklAuth();
             Lampa.Storage.set(SIMKL_SCROBBLE_ENABLED_KEY, false);
             appendLog('WARN', 'simkl.auth.revoke_failed', {
                 status: error.status || 0,
@@ -1438,7 +1552,7 @@
             // Use a fresh component ID to isolate this registration from any
             // older copy still present in the current Lampa runtime. Remove the
             // legacy component as well as a previous run of this diagnostic ID.
-            var componentIds = ['bylampa_simkl_diag', 'bylampa_simkl_diag_v029', 'bylampa_simkl_diag_v0210', APP_COMPONENT];
+            var componentIds = ['bylampa_simkl_diag', 'bylampa_simkl_diag_v029', 'bylampa_simkl_diag_v0210', 'bylampa_simkl_diag_v0211', APP_COMPONENT];
             componentIds.forEach(function (componentId) {
                 api.removeComponent(componentId);
             });
@@ -1497,6 +1611,36 @@
             onChange: function (value) {
                 Lampa.Storage.set('bylampa_simkl_connect', false);
                 if (value === true || value === 'true') startSimklDeviceAuthorization();
+            }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: APP_COMPONENT,
+            param: { name: SIMKL_REMEMBER_AUTH_KEY, type: 'trigger', default: false },
+            field: {
+                name: 'Запоминать авторизацию на этом устройстве',
+                description: 'Сохранять только refresh token в Lampa Storage, чтобы восстанавливать подключение после перезапуска. ВНИМАНИЕ: другие JavaScript-плагины на этой странице могут прочитать этот токен. Включайте только на доверенном личном устройстве.'
+            },
+            onChange: function (value) {
+                var enabled = value === true || value === 'true';
+                Lampa.Storage.set(SIMKL_REMEMBER_AUTH_KEY, enabled);
+
+                if (enabled) {
+                    var auth = getSimklAuth();
+                    if (auth && persistRememberedSimklAuth(auth)) {
+                        notify('Авторизация Simkl сохранена на этом устройстве.');
+                    }
+                    else if (auth) {
+                        notify('Не удалось сохранить refresh token в Lampa Storage.');
+                    }
+                    else {
+                        notify('Настройка включена. Авторизация сохранится после следующего подключения Simkl.');
+                    }
+                }
+                else {
+                    clearRememberedSimklAuth();
+                    notify('Сохранённый refresh token удалён. Текущее подключение останется активным до закрытия ByLampa.');
+                }
             }
         });
 
@@ -1613,9 +1757,13 @@
             persistent_storage: storageAvailable,
             simkl_client_id_configured: Boolean(simklClientId()),
             simkl_connected: Boolean(getSimklAuth()),
+            simkl_remember_auth_enabled: rememberSimklAuthEnabled(),
+            simkl_remembered_refresh_token_present: Boolean(Lampa.Storage.get(SIMKL_REMEMBERED_REFRESH_KEY, null)),
             simkl_scrobbling_enabled: simklIsEnabled(),
-            note: 'Диагностика и Simkl AUTH V2 scrobbling. В журнал не записываются device_code или пользовательские токены.'
+            note: 'Диагностика и Simkl AUTH V2 scrobbling. Пользовательские токены не записываются в журнал.'
         });
+
+        restoreRememberedSimklAuth();
 
         window.__bylampaSimklDiag = {
             version: VERSION,
