@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика плеера ByLampa и отправка прогресса в Simkl.
- * @version 0.2.4
+ * @version 0.2.5
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.4';
+    var VERSION = '0.2.5';
     var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
@@ -273,6 +273,26 @@
 
     function simklClientId() {
         return String(getSetting(SIMKL_CLIENT_ID_KEY, '') || '').trim();
+    }
+
+    function editSimklClientId() {
+        if (!Lampa.Input || typeof Lampa.Input.edit !== 'function') {
+            notify('В этой сборке Lampa недоступен текстовый ввод.');
+            return;
+        }
+
+        Lampa.Input.edit({
+            title: 'Simkl AUTH V2 Client ID',
+            value: simklClientId(),
+            free: true,
+            nosave: true,
+            nomic: true,
+            confirmOnly: true
+        }, function (value) {
+            var clientId = String(value || '').trim();
+            Lampa.Storage.set(SIMKL_CLIENT_ID_KEY, clientId);
+            notify(clientId ? 'Simkl Client ID сохранён.' : 'Simkl Client ID очищен.');
+        });
     }
 
     function simklIsEnabled() {
@@ -1178,7 +1198,73 @@
         if (Lampa.Noty && Lampa.Noty.show) Lampa.Noty.show('Диагностический журнал очищен');
     }
 
+    var lastRuntimeError = null;
+
+    function captureRuntimeError(source, error, meta) {
+        var details = {
+            source: source,
+            message: cleanString(error && error.message ? error.message : error, 500),
+            stack: cleanString(error && error.stack ? error.stack : '', 2500)
+        };
+
+        if (meta) {
+            if (meta.filename) details.filename = cleanString(meta.filename, 300);
+            if (typeof meta.lineno === 'number') details.line = meta.lineno;
+            if (typeof meta.colno === 'number') details.column = meta.colno;
+        }
+
+        lastRuntimeError = details;
+        appendLog('ERROR', 'runtime.error', details);
+
+        var suffix = details.line ? ' (строка ' + details.line + ')' : '';
+        notify('Перехвачена ошибка JavaScript: ' + (details.message || 'без текста') + suffix);
+    }
+
+    function installRuntimeErrorCapture() {
+        if (typeof window.addEventListener === 'function') {
+            window.addEventListener('error', function (event) {
+                if (!event || (!event.message && !event.error)) return;
+                captureRuntimeError('window.error', event.error || event.message, {
+                    filename: event.filename,
+                    lineno: event.lineno,
+                    colno: event.colno
+                });
+            }, true);
+
+            window.addEventListener('unhandledrejection', function (event) {
+                if (!event) return;
+                captureRuntimeError('unhandledrejection', event.reason || 'Unknown rejection');
+            }, true);
+        }
+        else {
+            var previousOnError = window.onerror;
+            window.onerror = function (message, filename, line, column, error) {
+                captureRuntimeError('window.onerror', error || message, {
+                    filename: filename,
+                    lineno: line,
+                    colno: column
+                });
+                if (typeof previousOnError === 'function') {
+                    return previousOnError.apply(this, arguments);
+                }
+                return false;
+            };
+        }
+    }
+
+    function showLastRuntimeError() {
+        if (!lastRuntimeError) {
+            notify('После запуска v' + VERSION + ' ошибки JavaScript ещё не перехватывались.');
+            return;
+        }
+
+        var message = lastRuntimeError.message || 'Нет текста ошибки';
+        if (lastRuntimeError.line) message += ' (строка ' + lastRuntimeError.line + ')';
+        notify(message);
+    }
+
     function init() {
+        installRuntimeErrorCapture();
         migrateLegacySimklAuth();
         var storedLogs = Lampa.Storage.get(STORAGE_KEY, []);
         logs = Array.isArray(storedLogs) ? storedLogs.map(function (entry) {
@@ -1198,11 +1284,12 @@
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: SIMKL_CLIENT_ID_KEY, type: 'input', values: '', placeholder: 'Simkl AUTH V2 Client ID', default: '' },
+            param: { name: 'bylampa_simkl_edit_client_id', type: 'button' },
             field: {
                 name: 'Simkl AUTH V2 Client ID',
-                description: 'Публичный Client ID приложения Simkl AUTH V2. Ключ AUTH V1 не подойдёт. Client ID не является секретом.'
-            }
+                description: 'Нажмите, чтобы ввести или изменить публичный Client ID приложения Simkl AUTH V2.'
+            },
+            onChange: editSimklClientId
         });
 
         Lampa.SettingsApi.addParam({
@@ -1212,20 +1299,14 @@
                 name: 'Подключить Simkl',
                 description: 'Получить Device Code и подтвердить подключение на simkl.com/pin.'
             },
-            onRender: function (item) {
-                if (item && typeof item.on === 'function') {
-                    item.on('hover:enter click', startSimklDeviceAuthorization);
-                }
-            }
+            onChange: startSimklDeviceAuthorization
         });
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
             param: { name: 'bylampa_simkl_disconnect', type: 'button' },
             field: { name: 'Отключить Simkl', description: 'Отозвать текущую сессию и удалить токены из памяти приложения.' },
-            onRender: function (item) {
-                if (item && typeof item.on === 'function') item.on('hover:enter click', disconnectSimkl);
-            }
+            onChange: disconnectSimkl
         });
 
         Lampa.SettingsApi.addParam({
@@ -1293,6 +1374,16 @@
             }
         });
 
+        Lampa.SettingsApi.addParam({
+            component: APP_COMPONENT,
+            param: { name: 'bylampa_simkl_diag_last_error', type: 'button' },
+            field: {
+                name: 'Показать последнюю ошибку JavaScript',
+                description: 'Показывает последнюю ошибку, перехваченную после запуска плагина.'
+            },
+            onChange: showLastRuntimeError
+        });
+
         Lampa.Player.listener.follow('start', onPlayerStart);
         Lampa.Player.listener.follow('ready', onPlayerReady);
         Lampa.Player.listener.follow('destroy', onPlayerDestroy);
@@ -1315,6 +1406,7 @@
             getLogs: function () { return logs.slice(); },
             exportLogs: exportLogs,
             clearLogs: clearLogs,
+            getLastError: function () { return lastRuntimeError; },
             startSimklDeviceAuthorization: startSimklDeviceAuthorization,
             disconnectSimkl: disconnectSimkl
         };
