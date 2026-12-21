@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика плеера ByLampa и отправка прогресса в Simkl.
- * @version 0.2.3
+ * @version 0.2.4
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.3';
+    var VERSION = '0.2.4';
     var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
@@ -250,8 +250,8 @@
     }
 
 
-    // Simkl AUTH V2 Device flow. The client_id is public; user tokens remain
-    // in local Lampa Storage and are never added to diagnostic log entries.
+    // Simkl AUTH V2 Device flow. The client_id is public; user tokens stay in
+    // JavaScript memory only and are never added to diagnostic log entries.
     function getSetting(name, fallback) {
         try {
             var value = Lampa.Storage && typeof Lampa.Storage.field === 'function'
@@ -1198,7 +1198,7 @@
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: SIMKL_CLIENT_ID_KEY, type: 'input', placeholder: 'Simkl AUTH V2 Client ID', default: '' },
+            param: { name: SIMKL_CLIENT_ID_KEY, type: 'input', values: '', placeholder: 'Simkl AUTH V2 Client ID', default: '' },
             field: {
                 name: 'Simkl AUTH V2 Client ID',
                 description: 'Публичный Client ID приложения Simkl AUTH V2. Ключ AUTH V1 не подойдёт. Client ID не является секретом.'
