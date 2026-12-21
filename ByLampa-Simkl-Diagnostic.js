@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика событий и метаданных плеера ByLampa.
- * @version 0.1.2
+ * @version 0.1.3
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.2';
+    var VERSION = '0.1.3';
     var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
@@ -111,6 +111,33 @@
         return pick(timeline, ['hash', 'percent', 'time', 'duration', 'updated', 'card', 'season', 'episode']);
     }
 
+    // Название и ID сериала обычно находятся в карточке активной страницы,
+    // даже когда playdata содержит только название текущего эпизода.
+    function safeActivityContext() {
+        try {
+            var active = Lampa.Activity && typeof Lampa.Activity.active === 'function'
+                ? Lampa.Activity.active()
+                : null;
+
+            if (!isObject(active)) return { available: false };
+
+            var result = { available: true };
+            var fields = pick(active, ['component', 'title', 'method', 'id', 'source', 'type']);
+            if (fields) result.fields = fields;
+
+            var movie = safeCard(active.movie);
+            if (movie) result.movie = movie;
+
+            var card = safeCard(active.card);
+            if (card) result.card = card;
+
+            return result;
+        }
+        catch (error) {
+            return { available: false, error: cleanString(error && error.message, 200) };
+        }
+    }
+
     function safePlayData(data) {
         if (!isObject(data)) return { available: false };
 
@@ -166,7 +193,9 @@
             if (typeof video.duration === 'number' && isFinite(video.duration)) result.videoDuration = Math.round(video.duration * 10) / 10;
             if (typeof video.paused === 'boolean') result.paused = video.paused;
             if (typeof video.ended === 'boolean') result.ended = video.ended;
+            if (typeof video.seeking === 'boolean') result.seeking = video.seeking;
             if (typeof video.readyState === 'number') result.readyState = video.readyState;
+            if (typeof video.networkState === 'number') result.networkState = video.networkState;
         }
         return result;
     }
@@ -296,20 +325,30 @@
     function onPlayerStart(data) {
         detachVideoListeners();
         makeSession(data);
-        appendLog('INFO', 'player.start', { playdata: safePlayData(data) });
+        appendLog('INFO', 'player.start', {
+            playdata: safePlayData(data),
+            activity: safeActivityContext()
+        });
         attachVideoListeners();
     }
 
     function onPlayerReady(data) {
         var playData = data || getCurrentPlayData();
         if (currentSession) currentSession.playdata = safePlayData(playData);
-        appendLog('INFO', 'player.ready', { playdata: safePlayData(playData) });
+        appendLog('INFO', 'player.ready', {
+            playdata: safePlayData(playData),
+            activity: safeActivityContext()
+        });
     }
 
     function onPlayerDestroy() {
+        // Снимаем состояние до detach: destroy может быть единственным финальным
+        // событием при закрытии плеера или автоматическом переходе к следующей серии.
         appendLog('INFO', 'player.destroy', {
             playdata: safePlayData(getCurrentPlayData()),
-            last_known_playdata: currentSession ? currentSession.playdata : null
+            last_known_playdata: currentSession ? currentSession.playdata : null,
+            final_video_state: safeVideoEvent(null),
+            activity: safeActivityContext()
         });
         detachVideoListeners();
         currentSession = null;
@@ -317,7 +356,10 @@
 
     function onPlayerClose(event) {
         var data = event && event.data ? event.data : null;
-        appendLog('INFO', 'player.close', { playdata: safePlayData(data) });
+        appendLog('INFO', 'player.close', {
+            playdata: safePlayData(data),
+            activity: safeActivityContext()
+        });
     }
 
     function onExternalPlayer(data) {
