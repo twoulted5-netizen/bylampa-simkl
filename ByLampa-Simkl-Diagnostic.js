@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика плеера ByLampa и отправка прогресса в Simkl.
- * @version 0.2.7
+ * @version 0.2.8
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.7';
+    var VERSION = '0.2.8';
     var READY_FLAG = '__bylampa_simkl_diag_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
@@ -1323,29 +1323,38 @@
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_simkl_edit_client_id', type: 'button' },
+            param: { name: 'bylampa_simkl_edit_client_id', type: 'trigger', default: false },
             field: {
                 name: 'Simkl AUTH V2 Client ID',
                 description: 'Нажмите, чтобы ввести или изменить публичный Client ID приложения Simkl AUTH V2.'
             },
-            onChange: editSimklClientId
+            onChange: function (value) {
+                Lampa.Storage.set('bylampa_simkl_edit_client_id', false);
+                if (value === true || value === 'true') editSimklClientId();
+            }
         });
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_simkl_connect', type: 'button' },
+            param: { name: 'bylampa_simkl_connect', type: 'trigger', default: false },
             field: {
                 name: 'Подключить Simkl',
                 description: 'Получить Device Code и подтвердить подключение на simkl.com/pin.'
             },
-            onChange: startSimklDeviceAuthorization
+            onChange: function (value) {
+                Lampa.Storage.set('bylampa_simkl_connect', false);
+                if (value === true || value === 'true') startSimklDeviceAuthorization();
+            }
         });
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_simkl_disconnect', type: 'button' },
+            param: { name: 'bylampa_simkl_disconnect', type: 'trigger', default: false },
             field: { name: 'Отключить Simkl', description: 'Отозвать текущую сессию и удалить токены из памяти приложения.' },
-            onChange: disconnectSimkl
+            onChange: function (value) {
+                Lampa.Storage.set('bylampa_simkl_disconnect', false);
+                if (value === true || value === 'true') disconnectSimkl();
+            }
         });
 
         Lampa.SettingsApi.addParam({
@@ -1415,12 +1424,15 @@
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_simkl_diag_last_error', type: 'button' },
+            param: { name: 'bylampa_simkl_diag_last_error', type: 'trigger', default: false },
             field: {
                 name: 'Показать последнюю ошибку JavaScript',
                 description: 'Показывает последнюю ошибку, перехваченную после запуска плагина.'
             },
-            onChange: showLastRuntimeError
+            onChange: function (value) {
+                Lampa.Storage.set('bylampa_simkl_diag_last_error', false);
+                if (value === true || value === 'true') showLastRuntimeError();
+            }
         });
 
         Lampa.Player.listener.follow('start', onPlayerStart);
