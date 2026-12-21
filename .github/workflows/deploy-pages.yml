@@ -115,7 +115,7 @@ jobs:
           import re
 
           source = pathlib.Path("_site/ByLampa-Simkl-Diagnostic.js").read_text()
-          match = re.search(r"var VERSION = ['\\\"]([^'\\\"]+)['\\\"]", source)
+          match = re.search(r"var VERSION = '([^']+)';", source)
           if not match:
               raise SystemExit("Cannot extract plugin runtime version")
           print(match.group(1))
