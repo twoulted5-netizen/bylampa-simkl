@@ -1,4 +1,4 @@
-name: Deploy plugin to GitHub Pages
+name: Deploy plugins to GitHub Pages
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "ByLampa-Simkl.js"
+      - "ByLampa-Timeline-Diagnostics.js"
       - ".github/workflows/deploy-pages.yml"
       - "README.md"
   workflow_dispatch:
@@ -30,7 +31,7 @@ jobs:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
-      - name: Download plugin source from GitHub Contents API
+      - name: Download and validate plugin sources from GitHub Contents API
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -40,38 +41,47 @@ jobs:
           set -euo pipefail
 
           mkdir -p _site
-          api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/ByLampa-Simkl.js?ref=${GH_SHA}"
 
-          curl --fail --silent --show-error \
-            --retry 3 --retry-all-errors \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer ${GH_TOKEN}" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            "${api_url}" \
-            --output /tmp/plugin.json
+          for plugin_file in ByLampa-Simkl.js ByLampa-Timeline-Diagnostics.js; do
+            api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/${plugin_file}?ref=${GH_SHA}"
 
-          python3 - <<'PY'
+            curl --fail --silent --show-error \
+              --retry 3 --retry-all-errors \
+              --header "Accept: application/vnd.github+json" \
+              --header "Authorization: Bearer ${GH_TOKEN}" \
+              --header "X-GitHub-Api-Version: 2022-11-28" \
+              "${api_url}" \
+              --output /tmp/plugin.json
+
+            PLUGIN_FILE="${plugin_file}" python3 - <<'PY'
           import base64
           import json
+          import os
           import pathlib
           import re
 
+          name = os.environ["PLUGIN_FILE"]
           payload = json.loads(pathlib.Path("/tmp/plugin.json").read_text())
           if payload.get("encoding") != "base64" or not payload.get("content"):
-              raise SystemExit("GitHub Contents API did not return base64 file content")
+              raise SystemExit(f"GitHub Contents API did not return base64 content for {name}")
 
           source = base64.b64decode("".join(payload["content"].split()), validate=True)
           text = source.decode("utf-8")
 
-          header = re.search(r"@version\s+([^\s*]+)", text)
-          runtime = re.search(r"var VERSION = ['\"]([^'\"]+)['\"]", text)
+          header = re.search(r"@version\\s+([^\\s*]+)", text)
+          runtime = re.search(r"var VERSION = ['\\"]([^'\\"]+)['\\"]", text)
           if not header or not runtime or header.group(1) != runtime.group(1):
-              raise SystemExit("Plugin version header/runtime mismatch")
+              raise SystemExit(f"Plugin version header/runtime mismatch in {name}")
 
-          pathlib.Path("_site/ByLampa-Simkl.js").write_bytes(source)
-          pathlib.Path("_site/.nojekyll").touch()
-          print(f"Prepared ByLampa-Simkl.js version {header.group(1)} ({len(source)} bytes)")
+          destination = pathlib.Path("_site") / name
+          destination.write_bytes(source)
+          print(f"Prepared {name} version {header.group(1)} ({len(source)} bytes)")
           PY
+
+            node --check "_site/${plugin_file}"
+          done
+
+          touch _site/.nojekyll
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
@@ -82,49 +92,60 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
 
-      - name: Verify published JavaScript and MIME type
+      - name: Verify published JavaScript, MIME types and source bytes
         env:
           PAGES_URL: ${{ steps.deployment.outputs.page_url }}
         shell: bash
         run: |
           set -euo pipefail
 
-          published_url="${PAGES_URL%/}/ByLampa-Simkl.js"
-          curl --fail --silent --show-error --location \
-            --retry 10 --retry-all-errors --retry-delay 3 \
-            --dump-header /tmp/pages-headers.txt \
-            --output /tmp/published-plugin.js \
-            "${published_url}"
+          for plugin_file in ByLampa-Simkl.js ByLampa-Timeline-Diagnostics.js; do
+            published_url="${PAGES_URL%/}/${plugin_file}"
 
-          content_type="$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); value=$0 } END { print tolower(value) }' /tmp/pages-headers.txt)"
-          case "${content_type}" in
-            *javascript*) ;;
-            *)
-              echo "Unexpected Content-Type: ${content_type}" >&2
+            curl --fail --silent --show-error --location \
+              --retry 10 --retry-all-errors --retry-delay 3 \
+              --dump-header /tmp/pages-headers.txt \
+              --output /tmp/published-plugin.js \
+              "${published_url}"
+
+            content_type="$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\\r$/, ""); value=$0 } END { print tolower(value) }' /tmp/pages-headers.txt)"
+            case "${content_type}" in
+              *javascript*) ;;
+              *)
+                echo "Unexpected Content-Type for ${plugin_file}: ${content_type}" >&2
+                exit 1
+                ;;
+            esac
+
+            cmp --silent "_site/${plugin_file}" /tmp/published-plugin.js || {
+              echo "Published file differs from the source artifact: ${plugin_file}" >&2
               exit 1
-              ;;
-          esac
+            }
 
-          cmp --silent _site/ByLampa-Simkl.js /tmp/published-plugin.js || {
-            echo "Published file differs from the source artifact" >&2
-            exit 1
-          }
-
-          version="$(python3 - <<'PY'
+            version="$(PLUGIN_FILE="${plugin_file}" python3 - <<'PY'
+          import os
           import pathlib
           import re
 
-          source = pathlib.Path("_site/ByLampa-Simkl.js").read_text()
+          name = os.environ["PLUGIN_FILE"]
+          source = (pathlib.Path("_site") / name).read_text()
           match = re.search(r"var VERSION = '([^']+)';", source)
           if not match:
-              raise SystemExit("Cannot extract plugin runtime version")
+              raise SystemExit(f"Cannot extract plugin runtime version from {name}")
           print(match.group(1))
           PY
-          )"
+            )"
 
-          grep -Fq "@version ${version}" /tmp/published-plugin.js
-          grep -Fq "var VERSION = '${version}';" /tmp/published-plugin.js
+            grep -Fq "@version ${version}" "/tmp/published-plugin.js" || {
+              echo "Published version header mismatch for ${plugin_file}" >&2
+              exit 1
+            }
+            grep -Fq "var VERSION = '${version}';" "/tmp/published-plugin.js" || {
+              echo "Published runtime version mismatch for ${plugin_file}" >&2
+              exit 1
+            }
 
-          echo "Verified: ${published_url}"
-          echo "Content-Type: ${content_type}"
-          echo "Published bytes match the GitHub source; version ${version}."
+            echo "Verified: ${published_url}"
+            echo "Content-Type: ${content_type}"
+            echo "Published bytes match the source artifact; version ${version}."
+          done
