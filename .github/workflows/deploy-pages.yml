@@ -60,7 +60,7 @@ jobs:
           if payload.get("encoding") != "base64" or not payload.get("content"):
               raise SystemExit("GitHub Contents API did not return base64 file content")
 
-          source = base64.b64decode(payload["content"], validate=True)
+          source = base64.b64decode("".join(payload["content"].split()), validate=True)
           text = source.decode("utf-8")
 
           header = re.search(r"@version\s+([^\s*]+)", text)
