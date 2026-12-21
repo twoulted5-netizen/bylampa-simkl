@@ -13,7 +13,7 @@ Development is incremental. The repository contains the ByLampa plugin with diag
 
 | Component | Status |
 |---|---|
-| ByLampa plugin | v0.2.1; AUTH V2 scrobbling + diagnostics |
+| ByLampa plugin | v0.2.2; memory-only tokens and rate-safe scrobbling |
 | ByLampa → Simkl scrobbling | Implemented; awaiting runtime test |
 | Simkl → ByLampa history/progress | Not implemented |
 | Simkl AUTH V2 Device/PIN authentication | Implemented; requires a V2 client_id |
@@ -21,7 +21,9 @@ Development is incremental. The repository contains the ByLampa plugin with diag
 
 Runtime testing confirmed correct series identification, HTML5 playback position capture and automatic episode transition. v0.1.6 demonstrated that ByLampa resets the video element before `player.destroy`, while the plugin retains the last valid position in `last_observed_video_state`. A full S02E17 → S02E18 transition was captured; the previous episode reached 100%, and the next episode was identified separately.
 
-v0.2.1 adds the first outbound integration stage and fixes two API lifecycle details: the first Device/PIN token poll waits the server-provided interval, and the configured `min_progress` is sent on both `start` and `stop` so replacing an outstanding session uses the same completion threshold. The plugin uses Simkl AUTH V2 Device/PIN authorization (`media:read media:write`), stores the user access/refresh tokens locally in Lampa Storage, refreshes the 7-day access token using the 180-day refresh token, and sends `/scrobble/start`, `/pause` and `/stop` on player events. It does not send heartbeat requests. Play/pause/stop calls are serialized to avoid overlapping scrobble requests during automatic episode transitions. The Simkl completion threshold is configurable (default 80%). The plugin never logs the device code or user tokens.
+v0.2.1 added the first outbound integration stage with Simkl AUTH V2 Device/PIN authorization (`media:read media:write`), token refresh, and `/scrobble/start`, `/pause` and `/stop` on player events. v0.2.2 changes token handling to match Simkl's browser-client security guidance: access and refresh tokens now exist only in JavaScript memory, never in Lampa Storage. The access token is refreshed while the application remains open; after a full ByLampa restart the user must approve a new Device/PIN connection. If upgrading from v0.2.1, any old token record is migrated into memory once and removed from Lampa Storage.
+
+v0.2.2 also enforces a 21-second minimum between scrobble writes to avoid Simkl's 20-second per-user lock. Pending actions for the same playback session are coalesced to the latest state; a confirmed pause is not followed by a redundant stop unless the watched threshold has been reached. A rate-limit response is retried once after the cooldown. There are no heartbeat requests. The Simkl completion threshold is configurable (default 80%). The plugin never logs the device code or user tokens.
 
 The `final_video_state` remains the instantaneous read at destroy and can be reset. `last_observed_video_state` is the latest valid position received from actual video events. `last_known_playdata.timeline` is only a snapshot taken at player start/ready; it is not updated from every `video.timeupdate` and must not be treated as the final playback position. v0.2.0 needs a runtime re-test.
 
@@ -50,9 +52,11 @@ The URL tracks the `main` branch. New plugin versions are published to the same 
 
 Logs are stored locally using Lampa storage, with a maximum of 600 entries. Frequent `timeupdate` events are sampled at 15-second intervals.
 
-The plugin sends playback events directly to `api.simkl.com` only when the user has connected Simkl AUTH V2 and enabled scrobbling. No intermediary server is used. Register a new AUTH V2 app at [Simkl Developer Settings](https://simkl.com/settings/developer/) and enter its public `client_id` in plugin settings. Choose `TV, devices & command line` if using the Device/PIN flow exclusively. AUTH V1 client IDs are not accepted by AUTH V2. The app does not need a client secret. The plugin requests `media:read media:write`; the user approves the connection at `simkl.com/pin`.
+The plugin sends playback events directly to `api.simkl.com` only when the user has connected Simkl AUTH V2 and enabled scrobbling. No intermediary server is used. Register a new AUTH V2 app at [Simkl Developer Settings](https://simkl.com/settings/developer/) and enter its public `client_id` in plugin settings. Choose `TV, devices & command line` when using Device/PIN exclusively. AUTH V1 client IDs are not accepted by AUTH V2. The app does not need a client secret. The plugin requests `media:read media:write`; the user approves the connection at `simkl.com/pin`.
 
-Access and refresh tokens are stored locally using Lampa Storage. They are not written to GitHub or diagnostic logs. The public `client_id` is not a secret; access and refresh tokens are. The plugin sends scrobble events only on actual `play`, `pause`, `player.destroy`/close and valid `ended` events. It does not send periodic progress heartbeats. Seek events only update the local position used by the next player action. Simkl marks an item watched when `/scrobble/stop` reaches the configured threshold (80% by default); below that, it saves a resumable position.
+The public `client_id` is stored as a normal setting and is safe to include in public source. The user access token and refresh token are kept in JavaScript memory only, not in Lampa Storage, files or diagnostic logs. This follows Simkl's guidance for browser apps without a backend; after fully restarting ByLampa, the user must authorize the Device/PIN connection again. Access tokens are refreshed in memory while ByLampa stays open.
+
+The plugin sends scrobble events only on actual `play`, `pause`, player close/stop and valid `ended` events. It never sends periodic progress heartbeats. Seek events only update the local position used by the next player action. Requests are serialized and spaced by at least 21 seconds to avoid Simkl's per-user 20-second scrobble lock. Pending actions for the same playback session are coalesced. Simkl marks an item watched when `/scrobble/stop` reaches the configured threshold (80% by default); below that, it saves a resumable position.
 
 Stream URLs are not collected from quality maps; strings containing URLs and common token/authorization fields are redacted. On upgrade, previously stored log entries are sanitized before being retained or exported.
 
