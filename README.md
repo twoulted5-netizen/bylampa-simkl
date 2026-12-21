@@ -13,13 +13,13 @@ Development is incremental. The repository currently contains only the diagnosti
 
 | Component | Status |
 |---|---|
-| Diagnostic plugin | v0.1.5; awaiting final-position capture re-test |
+| Diagnostic plugin | v0.1.6; metadata and runtime version aligned |
 | ByLampa → Simkl scrobbling | Not implemented |
 | Simkl → ByLampa history/progress | Not implemented |
 | Simkl authentication | Not implemented |
 | Configurable completion threshold | Planned; default 80% |
 
-The v0.1.1/v0.1.2 builds were exercised in a real ByLampa installation. v0.1.2 confirmed HTML5 playback position tracking and URL redaction. v0.1.3 adds safe metadata from the active Lampa activity/movie card and a final video-state snapshot at `player.destroy`. Runtime logs then showed that ByLampa may reset the HTML5 video element before the destroy callback reads it (`currentTime: 0`, `readyState: 0`). v0.1.4 retained the latest valid position observed from video events, but review identified an edge case where a reset `currentTime: 0` with a still-valid `readyState` could overwrite that value during destroy. v0.1.5 no longer promotes the destroy-time read into the last-observed state and also captures `seeking`/`seeked` events. `final_video_state` remains the instantaneous read at destroy and can be reset. `last_observed_video_state` is the latest valid position received from actual video events. `last_known_playdata.timeline` is only a snapshot taken at player start/ready; it is not updated from every `video.timeupdate` and must not be treated as the final playback position. v0.1.5 needs a runtime re-test.
+The v0.1.1/v0.1.2 builds were exercised in a real ByLampa installation. v0.1.2 confirmed HTML5 playback position tracking and URL redaction. v0.1.3 adds safe metadata from the active Lampa activity/movie card and a final video-state snapshot at `player.destroy`. Runtime logs then showed that ByLampa may reset the HTML5 video element before the destroy callback reads it (`currentTime: 0`, `readyState: 0`). v0.1.4 retained the latest valid position observed from video events, but review identified an edge case where a reset `currentTime: 0` with a still-valid `readyState` could overwrite that value during destroy. v0.1.5 no longer promotes the destroy-time read into the last-observed state and also captures `seeking`/`seeked` events. v0.1.6 aligns the `@version` metadata with the runtime `VERSION` constant (both are 0.1.6). `final_video_state` remains the instantaneous read at destroy and can be reset. `last_observed_video_state` is the latest valid position received from actual video events. `last_known_playdata.timeline` is only a snapshot taken at player start/ready; it is not updated from every `video.timeupdate` and must not be treated as the final playback position. v0.1.6 needs a runtime re-test.
 
 ## Stable installation URL
 
