@@ -110,9 +110,21 @@ jobs:
             exit 1
           }
 
-          grep -Fq '@version 0.2.9' /tmp/published-plugin.js
-          grep -Fq "var VERSION = '0.2.9';" /tmp/published-plugin.js
+          version="$(python3 - <<'PY'
+          import pathlib
+          import re
+
+          source = pathlib.Path("_site/ByLampa-Simkl-Diagnostic.js").read_text()
+          match = re.search(r"var VERSION = ['\\\"]([^'\\\"]+)['\\\"]", source)
+          if not match:
+              raise SystemExit("Cannot extract plugin runtime version")
+          print(match.group(1))
+          PY
+          )"
+
+          grep -Fq "@version ${version}" /tmp/published-plugin.js
+          grep -Fq "var VERSION = '${version}';" /tmp/published-plugin.js
 
           echo "Verified: ${published_url}"
           echo "Content-Type: ${content_type}"
-          echo "Published bytes match the GitHub source; version 0.2.9."
+          echo "Published bytes match the GitHub source; version ${version}."
