@@ -62,7 +62,7 @@ jobs:
           source = base64.b64decode(payload["content"], validate=True)
           text = source.decode("utf-8")
 
-          header = re.search(r"@version\\s+([^\\s*]+)", text)
+          header = re.search(r"@version\s+([^\s*]+)", text)
           runtime = re.search(r"var VERSION = ['\"]([^'\"]+)['\"]", text)
           if not header or not runtime or header.group(1) != runtime.group(1):
               raise SystemExit("Plugin version header/runtime mismatch")
