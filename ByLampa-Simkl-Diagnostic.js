@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика событий и метаданных плеера ByLampa.
- * @version 0.2.0
+ * @version 0.2.1
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.0';
+    var VERSION = '0.2.1';
     var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
@@ -389,7 +389,8 @@
 
             var link = data.verification_uri_complete || data.verification_uri || 'https://simkl.com/pin';
             notify('Подключение Simkl: откройте ' + link + ' и подтвердите доступ. Код: ' + data.user_code);
-            pollSimklDeviceAuthorization();
+            // The first token poll must wait the server-provided interval (5s by default).
+            simklDevicePollTimer = setTimeout(pollSimklDeviceAuthorization, interval);
         }).catch(function (error) {
             appendLog('ERROR', 'simkl.auth.device_failed', {
                 status: error.status || 0,
@@ -499,7 +500,7 @@
                 'app-version=' + encodeURIComponent(VERSION)
             ];
 
-            if (action === 'stop') query.push('min_progress=' + simklMinProgress());
+            if (action === 'start' || action === 'stop') query.push('min_progress=' + simklMinProgress());
 
             return fetch(SIMKL_API_BASE + '/scrobble/' + action + '?' + query.join('&'), {
                 method: 'POST',
