@@ -6,7 +6,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '0.1.3';
+    var VERSION = '0.1.4';
     var READY_FLAG = '__bylampa_simkl_diag_' + VERSION.replace(/\./g, '_');
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
@@ -200,6 +200,39 @@
         return result;
     }
 
+    // Храним последнюю пригодную позицию из реального HTML5 video element.
+    // На player.destroy ByLampa иногда уже сбрасывает элемент (currentTime=0,
+    // readyState=0), поэтому одного чтения видео непосредственно в destroy
+    // недостаточно для фиксации последнего прогресса.
+    function rememberVideoState(eventName, details) {
+        if (!currentSession || !isObject(details)) return;
+
+        var currentTime = details.currentTime;
+        var duration = details.videoDuration;
+        var readyState = details.readyState;
+
+        if (typeof currentTime !== 'number' || !isFinite(currentTime) || currentTime < 0 ||
+            typeof duration !== 'number' || !isFinite(duration) || duration <= 0 ||
+            typeof readyState !== 'number' || readyState < 2) return;
+
+        var state = {
+            event: eventName,
+            observed_at: nowIso(),
+            observed_at_epoch_ms: Date.now(),
+            currentTime: currentTime,
+            videoDuration: duration,
+            percent: Math.round(currentTime / duration * 10000) / 100
+        };
+
+        ['paused', 'ended', 'seeking', 'readyState', 'networkState'].forEach(function (key) {
+            if (typeof details[key] === 'boolean' || typeof details[key] === 'number') {
+                state[key] = details[key];
+            }
+        });
+
+        currentSession.latest_video_state = state;
+    }
+
     function persist() {
         if (!storageAvailable) return false;
         try {
@@ -277,12 +310,14 @@
             id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
             started_at: nowIso(),
             last_timeupdate_log: 0,
-            playdata: safePlayData(data)
+            playdata: safePlayData(data),
+            latest_video_state: null
         };
     }
 
     function onVideoEvent(eventName, event) {
         var details = safeVideoEvent(event);
+        rememberVideoState(eventName, details);
 
         if (eventName === 'timeupdate') {
             var now = Date.now();
@@ -344,10 +379,16 @@
     function onPlayerDestroy() {
         // Снимаем состояние до detach: destroy может быть единственным финальным
         // событием при закрытии плеера или автоматическом переходе к следующей серии.
+        // Мгновенный снимок может уже отражать сброшенный video element; в таком
+        // случае используем последнюю валидную позицию из video events.
+        var finalVideoState = safeVideoEvent(null);
+        rememberVideoState('player.destroy', finalVideoState);
+
         appendLog('INFO', 'player.destroy', {
             playdata: safePlayData(getCurrentPlayData()),
             last_known_playdata: currentSession ? currentSession.playdata : null,
-            final_video_state: safeVideoEvent(null),
+            final_video_state: finalVideoState,
+            last_observed_video_state: currentSession ? currentSession.latest_video_state : null,
             activity: safeActivityContext()
         });
         detachVideoListeners();
