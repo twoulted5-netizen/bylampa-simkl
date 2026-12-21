@@ -1,17 +1,17 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика плеера ByLampa и отправка прогресса в Simkl.
- * @version 0.2.10
+ * @version 0.2.11
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.10';
+    var VERSION = '0.2.11';
     var READY_FLAG = '__bylampa_simkl_diag_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
     var TIMEUPDATE_INTERVAL_MS = 15000;
-    var APP_COMPONENT = 'bylampa_simkl_diag_v0210';
+    var APP_COMPONENT = 'bylampa_simkl_diag_v0211';
     var PLUGIN_NAME = 'ByLampa ↔ Simkl v' + VERSION;
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-simkl-diagnostic.js';
@@ -37,6 +37,8 @@
     var simklAuthMemory = null;
     var simklLegacyStorageMigrated = false;
     var SIMKL_SCROBBLE_MIN_INTERVAL_MS = 21000;
+    // Coalesce ByLampa's initial play/pause/play timeline-restore sequence into one start request.
+    var SIMKL_START_SETTLE_MS = 3000;
     var simklScrobblePending = [];
     var simklScrobbleTimer = null;
     var simklScrobbleInFlight = null;
@@ -877,11 +879,24 @@
     }
 
     function scheduleSimklScrobbleDrain() {
-        if (simklScrobbleTimer !== null || simklScrobbleInFlight || !simklScrobblePending.length) return;
+        if (simklScrobbleInFlight || !simklScrobblePending.length) return;
+
+        // Recalculate when a queued action is coalesced or replaced. A pending
+        // start is held briefly so ByLampa can restore its saved timeline first.
+        if (simklScrobbleTimer !== null) {
+            clearTimeout(simklScrobbleTimer);
+            simklScrobbleTimer = null;
+        }
 
         var nextAllowedAt = simklLastScrobbleRequestAt
             ? simklLastScrobbleRequestAt + SIMKL_SCROBBLE_MIN_INTERVAL_MS
             : Date.now();
+
+        var nextItem = simklScrobblePending[0];
+        if (nextItem.action === 'start') {
+            nextAllowedAt = Math.max(nextAllowedAt, nextItem.queued_at + SIMKL_START_SETTLE_MS);
+        }
+
         var delay = Math.max(0, nextAllowedAt - Date.now());
 
         simklScrobbleTimer = setTimeout(function () {
@@ -935,6 +950,7 @@
             appendLog('INFO', 'simkl.scrobble.' + item.action, {
                 playback_session_id: item.session.id,
                 progress: body.progress,
+                request_action: item.action,
                 response_action: response.action || item.action,
                 response_id: response.id
             });
@@ -1422,7 +1438,7 @@
             // Use a fresh component ID to isolate this registration from any
             // older copy still present in the current Lampa runtime. Remove the
             // legacy component as well as a previous run of this diagnostic ID.
-            var componentIds = ['bylampa_simkl_diag', 'bylampa_simkl_diag_v029', APP_COMPONENT];
+            var componentIds = ['bylampa_simkl_diag', 'bylampa_simkl_diag_v029', 'bylampa_simkl_diag_v0210', APP_COMPONENT];
             componentIds.forEach(function (componentId) {
                 api.removeComponent(componentId);
             });
