@@ -13,13 +13,13 @@ Development is incremental. The repository currently contains only the diagnosti
 
 | Component | Status |
 |---|---|
-| Diagnostic plugin | v0.1.2; runtime fix pending re-test |
+| Diagnostic plugin | v0.1.3; awaiting metadata capture re-test |
 | ByLampa → Simkl scrobbling | Not implemented |
 | Simkl → ByLampa history/progress | Not implemented |
 | Simkl authentication | Not implemented |
 | Configurable completion threshold | Planned; default 80% |
 
-The v0.1.1 diagnostic build was loaded and exercised in a real ByLampa installation: player lifecycle events, HTML5 video state, current position, pause, and destroy were captured. v0.1.2 adds a real installed-extension name (the Lampa list does not read the JavaScript `@name` comment), and removes stream URLs from captured quality metadata. Existing stored log entries are sanitized during upgrade. v0.1.2 still needs a runtime re-test.
+The v0.1.1/v0.1.2 builds were exercised in a real ByLampa installation. v0.1.2 confirmed HTML5 playback position tracking and URL redaction. v0.1.3 adds safe metadata from the active Lampa activity/movie card and captures final HTML5 video state on `player.destroy`, allowing the project to verify series identity and final progress at episode transitions. v0.1.3 needs a runtime re-test.
 
 ## Stable installation URL
 
