@@ -68,8 +68,8 @@ jobs:
           source = base64.b64decode("".join(payload["content"].split()), validate=True)
           text = source.decode("utf-8")
 
-          header = re.search(r"@version\\s+([^\\s*]+)", text)
-          runtime = re.search(r"var VERSION = ['\\"]([^'\\"]+)['\\"]", text)
+          header = re.search(r"""@version\s+([^\s*]+)""", text)
+          runtime = re.search(r"""var VERSION = ['"]([^'"]+)['"]""", text)
           if not header or not runtime or header.group(1) != runtime.group(1):
               raise SystemExit(f"Plugin version header/runtime mismatch in {name}")
 
@@ -108,7 +108,7 @@ jobs:
               --output /tmp/published-plugin.js \
               "${published_url}"
 
-            content_type="$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\\r$/, ""); value=$0 } END { print tolower(value) }' /tmp/pages-headers.txt)"
+            content_type="$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); value=$0 } END { print tolower(value) }' /tmp/pages-headers.txt)"
             case "${content_type}" in
               *javascript*) ;;
               *)
