@@ -34,11 +34,25 @@ jobs:
 
           purge_id="$(jq -er '.id' <<< "$response")"
           status="$(jq -er '.status' <<< "$response")"
+          status_response="$response"
 
           for attempt in $(seq 1 60); do
             case "$status" in
               finished)
-                echo "jsDelivr cache purged: $cdn_path"
+                path_result="$(jq -c --arg path "$cdn_path" '.paths[$path] // empty' <<< "$status_response")"
+                if [[ -z "$path_result" ]]; then
+                  echo "jsDelivr finished without returning a result for $cdn_path" >&2
+                  exit 1
+                fi
+
+                throttled="$(jq -r '.throttled // false' <<< "$path_result")"
+                if [[ "$throttled" == "true" ]]; then
+                  reset="$(jq -r '.throttlingReset // "unknown"' <<< "$path_result")"
+                  echo "jsDelivr did NOT purge $cdn_path: request was throttled (throttlingReset=$reset)." >&2
+                  exit 1
+                fi
+
+                echo "jsDelivr cache purge confirmed for: $cdn_path"
                 exit 0
                 ;;
               failed)
