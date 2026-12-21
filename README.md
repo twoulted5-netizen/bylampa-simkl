@@ -13,7 +13,7 @@ The project is being developed incrementally. The current implementation sends p
 | AUTH V2 Device/PIN | Implemented; a public AUTH V2 `client_id` is required |
 | Remember authorization | Optional refresh-token persistence; off by default |
 | Simkl → ByLampa | Not implemented; first step is to inspect the real Lampa history data model |
-| Separate Timeline Diagnostics | v0.1.2 compact report plus full-history export in 500-record parts |
+| Native History Extractor | v0.2.0 full export of all discovered Timeline stores, CUB history per profile, bookmark caches and local history |
 | Token broker | Possible future architecture direction only; not implemented |
 
 ## Verified behavior
@@ -40,17 +40,25 @@ Use this stable GitHub Pages URL in ByLampa:
 3. Restart the application.
 4. Open the **ByLampa ↔ Simkl** settings section.
 
-### Separate Timeline Diagnostics plugin
+### Native Lampa History Extractor
 
-This is a separate tool and does not connect to Simkl. Install it only when collecting Lampa history data:
+This read-only collector replaces the earlier Timeline Diagnostics export, which sampled only the active Timeline and was insufficient for resolving titles and profile boundaries.
+
+Install or update it through the same stable URL:
 
 `https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Timeline-Diagnostics.js`
 
-After installing and restarting, open **ByLampa Timeline Diagnostics** and first choose **Экспортировать краткий отчёт**. It contains full-history counts and field statistics, up to 80 representative records, and the latest 40 compacted observations. It deliberately does not include the complete history. Only use **Экспортировать часть полной истории** when a specific investigation requires more records; each file contains at most 500 entries, and Lampa asks for the part number.
+After installing and restarting, open **ByLampa History Extractor** and choose **Экспортировать данные истории Lampa**. It creates one JSON file containing:
 
-The collector is designed to read the active timeline only. It does not modify Lampa viewing history, call `Lampa.Timeline.update()`, or make network requests. It writes only its own observation buffer to its own Lampa Storage key. If the runtime does not expose an unambiguous active history key, the export reports that instead of choosing another profile's history.
+- every discovered `file_view` and `file_view_<profile_id>` store, read through `Lampa.Storage.keys()` and `Lampa.Storage.get()` so Lampa's reserve storage is included;
+- CUB `history/list` results for every known profile, using the profile header without changing the selected profile in the UI;
+- per-profile CUB bookmark caches from `Lampa.Cache.getData('other', 'account_bookmarks_<profile_id>')`, including `history` and `viewed`;
+- local `Favorite.get()` history when CUB timeline/bookmark sync is not active;
+- card metadata and candidate matches between titles, Lampa's `Timeline.link()` card keys, legacy content hashes and stored progress records.
 
-The URL and filename of each plugin are intended to remain stable across releases. New versions are published to the same URLs. GitHub Pages must be configured once with **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+The export does not write to Lampa's viewing history or call `Lampa.Timeline.update()`. It does not export account tokens, email addresses or credentials. CUB history is fetched read-only; profile identity is supplied in the request header, so profiles are not switched in the UI.
+
+The plugin URL and filename remain stable across releases. New versions are published to the same URL. GitHub Pages must be configured once with **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 
 ## Simkl setup
 
@@ -90,11 +98,13 @@ Requests are serialized and spaced by at least 21 seconds to avoid Simkl's per-u
 
 ## Timeline research and reverse synchronization
 
-Before implementing Simkl → ByLampa, the project will collect actual Lampa timeline/history data and inspect how entries are represented, identified and persisted. The separate Timeline Diagnostics plugin currently uses a read-only approach: it checks the available Timeline API, reads the active history storage key, and subscribes to Timeline, Storage and player events where those interfaces exist.
+The reverse-sync investigation needs both the progress store and the metadata sources used by Lampa's History screen. The native History Extractor reads all discovered Timeline stores, local Favorite cards, CUB bookmark caches and CUB watch-history records for every profile returned by `profiles/all`. It also calculates candidate hashes with Lampa's own `Utils.hash()` and card keys with `Timeline.link()`, then reports which stored progress entries match each title.
 
-In the current public Lampa source, the history key is `file_view` or profile-scoped `file_view_<profile_id>`. Entries are keyed by a content hash. Newer records may include `percent`, `time`, `duration`, `profile`, `updated`, `card`, `season` and `episode`; older records may be a numeric percent. The precise shape exposed by the target ByLampa build still needs to be confirmed using the diagnostic export.
+In the public Lampa source, Timeline uses `file_view` when `Account.Permit.sync` is false and `file_view_<profile_id>` when it is true. Records may be legacy numeric percentages or objects containing `percent`, `time`, `duration`, `profile`, `updated`, and optional `card`, `season`, `episode`. Separately, the History screen uses CUB `history/list` when account access is enabled and falls back to Favorite history cards when it is not. CUB bookmark caches are stored by profile in the IndexedDB cache under `account_bookmarks_<profile_id>`.
 
-No write-back to Lampa's history will be attempted until the data model and supported interfaces are understood.
+The export is designed to distinguish: account access enabled/disabled; Timeline sync enabled/disabled; shared device Timeline versus profile-scoped Timeline; CUB server history versus CUB bookmark cache versus local Favorite history; and current versus non-current profiles. The target ByLampa runtime must still be checked against the first real export before the model is treated as verified.
+
+No write-back to Lampa's history will be attempted until the exported data model and runtime behavior are confirmed.
 
 ## Repository layout
 
