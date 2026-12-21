@@ -5,7 +5,7 @@ on:
     branches:
       - main
     paths:
-      - "ByLampa-Simkl-Diagnostic.js"
+      - "ByLampa-Simkl.js"
       - ".github/workflows/deploy-pages.yml"
       - "README.md"
   workflow_dispatch:
@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
 
           mkdir -p _site
-          api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/ByLampa-Simkl-Diagnostic.js?ref=${GH_SHA}"
+          api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/ByLampa-Simkl.js?ref=${GH_SHA}"
 
           curl --fail --silent --show-error \
             --retry 3 --retry-all-errors \
@@ -68,9 +68,9 @@ jobs:
           if not header or not runtime or header.group(1) != runtime.group(1):
               raise SystemExit("Plugin version header/runtime mismatch")
 
-          pathlib.Path("_site/ByLampa-Simkl-Diagnostic.js").write_bytes(source)
+          pathlib.Path("_site/ByLampa-Simkl.js").write_bytes(source)
           pathlib.Path("_site/.nojekyll").touch()
-          print(f"Prepared ByLampa-Simkl-Diagnostic.js version {header.group(1)} ({len(source)} bytes)")
+          print(f"Prepared ByLampa-Simkl.js version {header.group(1)} ({len(source)} bytes)")
           PY
 
       - name: Upload GitHub Pages artifact
@@ -89,7 +89,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          published_url="${PAGES_URL%/}/ByLampa-Simkl-Diagnostic.js"
+          published_url="${PAGES_URL%/}/ByLampa-Simkl.js"
           curl --fail --silent --show-error --location \
             --retry 10 --retry-all-errors --retry-delay 3 \
             --dump-header /tmp/pages-headers.txt \
@@ -105,7 +105,7 @@ jobs:
               ;;
           esac
 
-          cmp --silent _site/ByLampa-Simkl-Diagnostic.js /tmp/published-plugin.js || {
+          cmp --silent _site/ByLampa-Simkl.js /tmp/published-plugin.js || {
             echo "Published file differs from the source artifact" >&2
             exit 1
           }
@@ -114,7 +114,7 @@ jobs:
           import pathlib
           import re
 
-          source = pathlib.Path("_site/ByLampa-Simkl-Diagnostic.js").read_text()
+          source = pathlib.Path("_site/ByLampa-Simkl.js").read_text()
           match = re.search(r"var VERSION = '([^']+)';", source)
           if not match:
               raise SystemExit("Cannot extract plugin runtime version")
