@@ -27,7 +27,7 @@ Keep this permanent URL in Lampa across releases:
 
 https://cdn.jsdelivr.net/gh/twoulted5-netizen/bylampa-simkl@main/ByLampa-Simkl-Diagnostic.js
 
-The URL tracks the `main` branch. New plugin versions are published to the same file, so the installed URL remains unchanged. Lampa loads the installed URL again when the application starts.
+The URL tracks the `main` branch. New plugin versions are published to the same file, so the installed URL remains unchanged. A GitHub Actions workflow automatically purges this exact jsDelivr cache entry whenever `ByLampa-Simkl-Diagnostic.js` changes on `main`, avoiding the CDN branch-cache delay. Lampa loads the installed URL again when the application starts.
 
 ## Install the diagnostic plugin
 
