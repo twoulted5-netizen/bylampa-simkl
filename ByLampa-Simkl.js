@@ -259,7 +259,7 @@
 
 
     // Simkl AUTH V2 Device flow. The client_id is public; user tokens stay in
-    // JavaScript memory only and are never added to diagnostic log entries.
+    // JavaScript memory only and are never added to DEBUG log entries.
     function getSetting(name, fallback) {
         try {
             var value = Lampa.Storage && typeof Lampa.Storage.field === 'function'
@@ -1562,7 +1562,7 @@
 
             // Use a fresh component ID to isolate this registration from any
             // older copy still present in the current Lampa runtime. Remove the
-            // legacy component as well as a previous run of this diagnostic ID.
+            // legacy component as well as a previous run of this integration component ID.
             var componentIds = ['bylampa_simkl_diag', 'bylampa_simkl_diag_v029', 'bylampa_simkl_diag_v0210', 'bylampa_simkl_diag_v0211', 'bylampa_simkl_diag_v0212', APP_COMPONENT];
             componentIds.forEach(function (componentId) {
                 api.removeComponent(componentId);
@@ -1729,7 +1729,7 @@
             },
             onChange: function (value) {
                 if (value) exportLogs();
-                Lampa.Storage.set('bylampa_simkl_diag_export', false);
+                Lampa.Storage.set('bylampa_simkl_log_export', false);
             }
         });
 
@@ -1738,11 +1738,11 @@
             param: { name: 'bylampa_simkl_log_clear', type: 'trigger', default: false },
             field: {
                 name: 'Очистить журнал',
-                description: 'Удалить накопленные диагностические записи.'
+                description: 'Удалить накопленные записи журнала.'
             },
             onChange: function (value) {
                 if (value) clearLogs();
-                Lampa.Storage.set('bylampa_simkl_diag_clear', false);
+                Lampa.Storage.set('bylampa_simkl_log_clear', false);
             }
         });
 
@@ -1754,7 +1754,7 @@
                 description: 'Показывает последнюю ошибку, перехваченную после запуска плагина.'
             },
             onChange: function (value) {
-                Lampa.Storage.set('bylampa_simkl_diag_last_error', false);
+                Lampa.Storage.set('bylampa_simkl_last_error', false);
                 if (value === true || value === 'true') showLastRuntimeError();
             }
         });
@@ -1787,7 +1787,7 @@
             simkl_remember_auth_enabled: rememberSimklAuthEnabled(),
             simkl_remembered_refresh_token_present: Boolean(Lampa.Storage.get(SIMKL_REMEMBERED_REFRESH_KEY, null)),
             simkl_scrobbling_enabled: simklIsEnabled(),
-            note: 'Диагностика и Simkl AUTH V2 scrobbling. Пользовательские токены не записываются в журнал.'
+            note: 'ByLampa ↔ Simkl: AUTH V2 и scrobbling. Пользовательские токены не записываются в журнал.'
         });
 
         restoreRememberedSimklAuth();
