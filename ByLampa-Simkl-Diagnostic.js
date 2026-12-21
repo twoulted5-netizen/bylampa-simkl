@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Диагностика плеера ByLampa и отправка прогресса в Simkl.
- * @version 0.2.6
+ * @version 0.2.7
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.6';
+    var VERSION = '0.2.7';
     var READY_FLAG = '__bylampa_simkl_diag_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var MAX_LOG_ENTRIES = 600;
@@ -1266,24 +1266,34 @@
 
     function resetSettingsComponent() {
         try {
-            if (Lampa.SettingsApi && typeof Lampa.SettingsApi.removeComponent === 'function') {
-                var existingParams = typeof Lampa.SettingsApi.getParam === 'function'
-                    ? Lampa.SettingsApi.getParam(APP_COMPONENT)
-                    : null;
-                var removedCount = Array.isArray(existingParams) ? existingParams.length : 0;
-                Lampa.SettingsApi.removeComponent(APP_COMPONENT);
-                appendLog('INFO', 'settings.previous_registration_removed', {
-                    removed_params: removedCount
-                });
-                return true;
+            var api = Lampa.SettingsApi;
+            if (!api) throw new Error('SettingsApi unavailable');
+
+            // Lampa keeps the section registration and its parameter definitions
+            // separately. Both must be removed; removing only the section leaves
+            // stale parameters behind, which can break the settings renderer.
+            var removedComponent = false;
+            var removedParams = false;
+
+            if (typeof api.removeComponent === 'function') {
+                api.removeComponent(APP_COMPONENT);
+                removedComponent = true;
             }
 
-            if (Lampa.SettingsApi && typeof Lampa.SettingsApi.removeParams === 'function') {
-                Lampa.SettingsApi.removeParams(APP_COMPONENT);
-                return true;
+            if (typeof api.removeParams === 'function') {
+                api.removeParams(APP_COMPONENT);
+                removedParams = true;
             }
 
-            throw new Error('SettingsApi.removeComponent/removeParams unavailable');
+            if (!removedComponent && !removedParams) {
+                throw new Error('SettingsApi cleanup methods unavailable');
+            }
+
+            appendLog('INFO', 'settings.previous_registration_removed', {
+                removed_component: removedComponent,
+                removed_params: removedParams
+            });
+            return removedComponent && removedParams;
         }
         catch (error) {
             captureRuntimeError('settings.reset', error);
