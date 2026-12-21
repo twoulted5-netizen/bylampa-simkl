@@ -21,9 +21,17 @@ Development is incremental. The repository currently contains only the diagnosti
 
 The v0.1.1 diagnostic build was loaded and exercised in a real ByLampa installation: player lifecycle events, HTML5 video state, current position, pause, and destroy were captured. v0.1.2 adds a real installed-extension name (the Lampa list does not read the JavaScript `@name` comment), and removes stream URLs from captured quality metadata. Existing stored log entries are sanitized during upgrade. v0.1.2 still needs a runtime re-test.
 
+## Stable installation URL
+
+Keep this permanent URL in Lampa across releases:
+
+https://cdn.jsdelivr.net/gh/twoulted5-netizen/bylampa-simkl@main/ByLampa-Simkl-Diagnostic.js
+
+The URL tracks the `main` branch. New plugin versions are published to the same file, so the installed URL remains unchanged. Lampa loads the installed URL again when the application starts.
+
 ## Install the diagnostic plugin
 
-1. Copy this plugin URL (CDN): https://cdn.jsdelivr.net/gh/twoulted5-netizen/bylampa-simkl@4b7074cb84d111f9d015892a4ddd7d66002dfd59/ByLampa-Simkl-Diagnostic.js
+1. Copy this plugin URL (CDN): https://cdn.jsdelivr.net/gh/twoulted5-netizen/bylampa-simkl@main/ByLampa-Simkl-Diagnostic.js
 2. In ByLampa/Lampa, open **Settings → Extensions → Add plugin** (wording may differ between builds).
 3. Paste the URL and confirm.
 4. Restart the application.
