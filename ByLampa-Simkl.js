@@ -110,8 +110,8 @@
             copy_link_success: 'Ссылка Simkl скопирована.',
             copy_link_failure: 'Не удалось скопировать ссылку.',
             line_suffix: ' (строка {line})',
-            external_player_note: tr('external_player_note'),
-            log_note: tr('log_note')
+            external_player_note: 'Воспроизведение передано внешнему плееру; события внутреннего видео недоступны.',
+            log_note: 'ByLampa ↔ Simkl: AUTH V2 и scrobbling. Токены пользователя никогда не записываются в журнал.'
         },
         en: {
             input_unavailable: 'Text input is not available in this Lampa build.',
