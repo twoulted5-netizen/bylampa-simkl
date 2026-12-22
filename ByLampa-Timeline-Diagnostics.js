@@ -11,7 +11,6 @@
     var APP_COMPONENT = 'bylampa_history_extractor_v024';
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-timeline-diagnostics.js';
-    var PLUGIN_NAME = 'ByLampa History Extractor v' + VERSION;
     var MAX_HISTORY_PAGES = 500;
     var LOCAL_HISTORY_KEYS = ['favorite', 'online_view', 'torrents_view', 'online_watched_last', 'online_last_balanser'];
     var HISTORY_GROUPS = ['history', 'viewed'];
@@ -39,7 +38,8 @@
             export_complete: 'Экспорт готов: Timeline — {timeline} записей; профилей — {profiles}; локальных хранилищ — {stores}; карточек с совпадениями — {cards}; JSON — {size} КБ.',
             export_failed: 'Не удалось собрать историю Lampa: {error}',
             init_failed: 'Ошибка ByLampa History Extractor: {error}',
-            settings_api_unavailable: 'SettingsApi недоступен в этой сборке Lampa.'
+            settings_api_unavailable: 'SettingsApi недоступен в этой сборке Lampa.',
+            plugin_name: 'ByLampa — Экспорт истории v{version}'
         },
         en: {
             cache_keys_unavailable: 'Lampa.Cache.getData() is unavailable; IndexedDB reserve keys cannot be enumerated.',
@@ -63,7 +63,8 @@
             export_complete: 'Export complete: Timeline entries — {timeline}; profiles — {profiles}; local stores — {stores}; matched cards — {cards}; JSON — {size} KB.',
             export_failed: 'Could not collect Lampa history: {error}',
             init_failed: 'ByLampa History Extractor error: {error}',
-            settings_api_unavailable: 'SettingsApi is unavailable in this Lampa build.'
+            settings_api_unavailable: 'SettingsApi is unavailable in this Lampa build.',
+            plugin_name: 'ByLampa History Extractor v{version}'
         }
     };
 
@@ -86,6 +87,10 @@
             });
         }
         return value;
+    }
+
+    function pluginName() {
+        return tr('plugin_name', { version: VERSION });
     }
 
     if (window[READY_FLAG] && window[READY_FLAG].version === VERSION) return;
@@ -977,7 +982,7 @@
 
         return {
             collector: {
-                name: PLUGIN_NAME,
+                name: pluginName(),
                 version: VERSION,
                 exported_at: new Date().toISOString(),
                 read_only: true,
@@ -1063,8 +1068,8 @@
             if (!item || typeof item.url !== 'string') return;
             var url = item.url.toLowerCase();
             if (url.indexOf(PLUGIN_REPO_MARKER) < 0 || url.indexOf(PLUGIN_FILE_MARKER) < 0) return;
-            if (item.name !== PLUGIN_NAME) {
-                item.name = PLUGIN_NAME;
+            if (item.name !== pluginName()) {
+                item.name = pluginName();
                 changed = true;
             }
         });
@@ -1088,7 +1093,7 @@
 
         Lampa.SettingsApi.addComponent({
             component: APP_COMPONENT,
-            name: PLUGIN_NAME,
+            name: pluginName(),
             icon: ''
         });
 
