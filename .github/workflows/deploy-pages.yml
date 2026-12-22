@@ -31,11 +31,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout repository for runtime tests
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
@@ -89,7 +84,29 @@ jobs:
             node --check "_site/${plugin_file}"
           done
 
-          node tests/main-plugin-smoke.cjs _site/ByLampa-Simkl.js
+          test_api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/tests/main-plugin-smoke.cjs?ref=${GH_SHA}"
+
+          curl --fail --silent --show-error \
+            --retry 3 --retry-all-errors \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            "${test_api_url}" \
+            --output /tmp/plugin-smoke.json
+
+          python3 - <<'PY'
+          import base64
+          import json
+          import pathlib
+
+          payload = json.loads(pathlib.Path("/tmp/plugin-smoke.json").read_text())
+          if payload.get("encoding") != "base64" or not payload.get("content"):
+              raise SystemExit("GitHub Contents API did not return the runtime smoke test")
+          source = base64.b64decode("".join(payload["content"].split()), validate=True)
+          pathlib.Path("/tmp/main-plugin-smoke.cjs").write_bytes(source)
+          PY
+
+          node /tmp/main-plugin-smoke.cjs _site/ByLampa-Simkl.js
 
           touch _site/.nojekyll
 
