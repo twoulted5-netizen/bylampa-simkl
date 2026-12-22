@@ -1,0 +1,398 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.resolve(process.argv[2]), 'utf8');
+
+async function flush() {
+    for (let i = 0; i < 12; i++) {
+        await new Promise(resolve => setImmediate(resolve));
+    }
+}
+
+async function runScenario(locale) {
+    const header = source.match(/@version\s+([^\s*]+)/);
+    const runtime = source.match(/var VERSION = '([^']+)';/);
+    assert.ok(header && runtime, 'Watchlist version metadata is missing');
+    assert.equal(header[1], runtime[1]);
+    assert.equal(runtime[1], '0.2.0');
+
+    let now = 1_800_000_000_000;
+    const RealDate = Date;
+    class FakeDate extends RealDate {
+        constructor(...args) {
+            super(...(args.length ? args : [now]));
+        }
+        static now() { return now; }
+    }
+
+    const store = new Map();
+    store.set('language', locale);
+    store.set('bylampa_simkl_account_status', {
+        account_id: 42,
+        plan: 'pro',
+        checked_at: new RealDate(now).toISOString()
+    });
+
+    const activitySnapshot = {
+        tv_shows: {
+            all: '2026-12-23T00:00:00Z',
+            plantowatch: '2026-12-23T00:01:00Z',
+            watching: null,
+            completed: null,
+            hold: null,
+            dropped: null,
+            removed_from_list: null
+        },
+        movies: {
+            all: '2026-12-23T00:02:00Z',
+            plantowatch: '2026-12-23T00:03:00Z',
+            watching: null,
+            completed: null,
+            hold: null,
+            dropped: null,
+            removed_from_list: null
+        },
+        anime: {
+            all: '2026-12-23T00:04:00Z',
+            plantowatch: null,
+            watching: null,
+            completed: null,
+            hold: null,
+            dropped: null,
+            removed_from_list: null
+        }
+    };
+
+    const showEntry = {
+        show: { ids: { simkl: 501, tmdb: 1501 }, title: 'Imported Show', year: 2020 },
+        status: 'plantowatch'
+    };
+    const existingMovieEntry = {
+        movie: { ids: { simkl: 601, tmdb: 1601 }, title: 'Existing Movie', year: 2022 },
+        status: 'plantowatch'
+    };
+    const hiddenMovieEntry = {
+        movie: { ids: { simkl: 602, imdb: 'tt0000602' }, title: 'Hidden Movie', year: 2021 },
+        status: 'plantowatch'
+    };
+    const lists = {
+        shows: [showEntry],
+        movies: [existingMovieEntry, hiddenMovieEntry],
+        anime: []
+    };
+
+    const apiCalls = [];
+    const tmdbCalls = [];
+    const notifications = [];
+    const pluginRegistry = [];
+    const favoriteCards = [{
+        id: 1601,
+        source: 'tmdb',
+        media_type: 'movie',
+        title: 'Existing Movie',
+        original_title: 'Existing Movie',
+        release_date: '2022-05-01',
+        ids: { tmdb: 1601 }
+    }];
+
+    function bus() {
+        const handlers = Object.create(null);
+        return {
+            follow(types, callback) {
+                String(types).split(',').forEach(type => {
+                    (handlers[type] || (handlers[type] = [])).push(callback);
+                });
+            },
+            send(type, event) {
+                (handlers[type] || []).slice().forEach(callback => callback(event));
+            }
+        };
+    }
+
+    const listener = bus();
+    const favoriteListener = bus();
+
+    const Favorite = {
+        listener: favoriteListener,
+        get(params) {
+            return params.type === 'wath' ? favoriteCards.slice() : [];
+        },
+        add(type, card) {
+            assert.equal(type, 'wath');
+            const exists = favoriteCards.some(item => String(item.id) === String(card.id));
+            if (!exists) favoriteCards.unshift(card);
+            favoriteListener.send(exists ? 'added' : 'add', { where: type, card });
+            listener.send('state:changed', {
+                target: 'favorite',
+                reason: 'update',
+                method: exists ? 'added' : 'add',
+                type,
+                card
+            });
+        },
+        remove(type, card) {
+            assert.equal(type, 'wath');
+            const index = favoriteCards.findIndex(item => String(item.id) === String(card.id));
+            if (index >= 0) favoriteCards.splice(index, 1);
+            favoriteListener.send('remove', { where: type, card, method: 'id' });
+            listener.send('state:changed', {
+                target: 'favorite',
+                reason: 'update',
+                method: 'remove',
+                type,
+                card
+            });
+        }
+    };
+
+    const Lampa = {
+        Storage: {
+            get(key, fallback) {
+                return store.has(key) ? store.get(key) : fallback;
+            },
+            set(key, value) {
+                store.set(key, value);
+            }
+        },
+        SettingsApi: {
+            removeComponent() {},
+            addComponent() {},
+            addParam() {}
+        },
+        Manifest: { plugins: pluginRegistry },
+        Listener: listener,
+        Favorite,
+        Activity: {
+            active() {
+                return { component: 'favorite', type: 'wath' };
+            }
+        },
+        Api: {
+            sources: {
+                tmdb: {
+                    get(method, params, oncomplete, onerror) {
+                        tmdbCalls.push(method);
+                        if (method.indexOf('find/tt0000602?') === 0) {
+                            oncomplete({
+                                movie_results: [{
+                                    id: 1602,
+                                    title: 'Hidden Movie',
+                                    release_date: '2021-02-03'
+                                }],
+                                tv_results: []
+                            });
+                            return;
+                        }
+                        if (method === 'tv/1501') {
+                            oncomplete({
+                                id: 1501,
+                                source: 'tmdb',
+                                name: 'Imported Show',
+                                original_name: 'Imported Show',
+                                first_air_date: '2020-01-01',
+                                number_of_seasons: 2
+                            });
+                            return;
+                        }
+                        if (method === 'movie/1602') {
+                            oncomplete({
+                                id: 1602,
+                                source: 'tmdb',
+                                title: 'Hidden Movie',
+                                original_title: 'Hidden Movie',
+                                release_date: '2021-02-03'
+                            });
+                            return;
+                        }
+                        onerror(new Error('Unexpected TMDB request: ' + method));
+                    }
+                }
+            }
+        },
+        Noty: {
+            show(message) { notifications.push(message); }
+        },
+        Select: { show() {} },
+        Modal: { open() {}, close() {} }
+    };
+
+    const mainPlugin = {
+        api: {
+            isConnected() { return true; },
+            request(method, apiPath, body) {
+                apiCalls.push({ method, path: apiPath, body });
+                if (method === 'GET' && apiPath === '/sync/activities') {
+                    return Promise.resolve(JSON.parse(JSON.stringify(activitySnapshot)));
+                }
+                if (method === 'GET' && apiPath.indexOf('/sync/all-items/') === 0) {
+                    const pathType = apiPath.split('/').pop().split('?')[0];
+                    if (apiPath.indexOf('extended=simkl_ids_only') >= 0) {
+                        return Promise.resolve({
+                            [pathType]: lists[pathType].map(item => {
+                                const media = item.movie || item.show || item.anime;
+                                return { [item.movie ? 'movie' : item.show ? 'show' : 'anime']: { ids: { simkl: media.ids.simkl } } };
+                            })
+                        });
+                    }
+                    return Promise.resolve({ [pathType]: JSON.parse(JSON.stringify(lists[pathType])) });
+                }
+                if (method === 'POST' && apiPath === '/sync/add-to-list') {
+                    return Promise.resolve({ added: body && body.movies ? { movies: 1 } : {} });
+                }
+                return Promise.reject(new Error('Unexpected Simkl request: ' + method + ' ' + apiPath));
+            }
+        }
+    };
+
+    const window = {
+        Lampa,
+        __bylampaSimkl: mainPlugin,
+        appready: true,
+        console,
+        addEventListener() {}
+    };
+
+    function jqueryStub() {
+        return {
+            text(value) {
+                this.textValue = value;
+                return this;
+            }
+        };
+    }
+
+    const context = {
+        window,
+        Lampa,
+        $: jqueryStub,
+        console,
+        Date: FakeDate,
+        setTimeout,
+        clearTimeout
+    };
+
+    vm.runInNewContext(source, context, { timeout: 3000 });
+    assert.equal(window.__bylampa_simkl_watchlist_plugin.state, 'initialized');
+
+    listener.send('activity', {
+        component: 'favorite',
+        type: 'start',
+        object: { component: 'favorite', type: 'wath' }
+    });
+    await flush();
+
+    const importedShow = favoriteCards.find(card => card.id === 1501);
+    const importedMovie = favoriteCards.find(card => card.id === 1602);
+    assert.ok(importedShow, 'Simkl Plan to Watch show was not imported into Lampa wath');
+    assert.ok(importedMovie, 'Simkl Plan to Watch movie was not imported into Lampa wath');
+    assert.ok(favoriteCards.some(card => card.id === 1601), 'Pre-existing Lampa Watch Later entry was not preserved');
+    assert.equal(favoriteCards.filter(card => card.id === 1601).length, 1, 'Pre-existing Lampa entry was duplicated');
+    assert.ok(tmdbCalls.includes('find/tt0000602?external_source=imdb_id'), 'TMDB external-ID lookup was not used');
+    assert.equal(
+        apiCalls.filter(call => call.method === 'POST' && call.path === '/sync/add-to-list').length,
+        0,
+        'Importing from Simkl must not echo writes back to Simkl'
+    );
+
+    const syncStateKey = 'bylampa_simkl_favorites_sync_v1';
+    const linkState = store.get(syncStateKey);
+    assert.equal(linkState.account_id, '42');
+    assert.equal(linkState.links['shows:501'].imported, true, 'Imported show ownership was not recorded');
+    assert.equal(linkState.links['movies:601'].imported, false, 'Existing Lampa card was not marked as pre-existing');
+    assert.equal(linkState.links['movies:602'].imported, true, 'Imported movie ownership was not recorded');
+
+    const manualCard = {
+        id: 1777,
+        source: 'tmdb',
+        media_type: 'movie',
+        title: 'Manually Added Movie',
+        original_title: 'Manually Added Movie',
+        release_date: '2024-04-04',
+        year: 2024,
+        ids: { tmdb: 1777 }
+    };
+    Favorite.add('wath', manualCard);
+    await flush();
+    const addCalls = apiCalls.filter(call => call.method === 'POST' && call.path === '/sync/add-to-list');
+    assert.equal(addCalls.length, 1, 'Manual Lampa Watch Later addition was not sent to Simkl exactly once');
+    assert.deepEqual(JSON.parse(JSON.stringify(addCalls[0].body)), {
+        movies: [{
+            ids: { tmdb: 1777 },
+            title: 'Manually Added Movie',
+            year: 2024,
+            to: 'plantowatch'
+        }]
+    });
+
+    Favorite.remove('wath', importedMovie);
+    await flush();
+    let persistedState = store.get(syncStateKey);
+    assert.ok(
+        persistedState.suppressed.some(record => record.active &&
+            record.ids && String(record.ids.imdb) === 'tt0000602'),
+        'Local removal did not create an active hide record for the Simkl Plan to Watch item'
+    );
+
+    now += 30000;
+    listener.send('activity', {
+        component: 'favorite',
+        type: 'archive',
+        object: { component: 'favorite', type: 'wath' }
+    });
+    await flush();
+    assert.equal(favoriteCards.some(card => card.id === 1602), false, 'Locally hidden item was re-imported');
+    assert.equal(favoriteCards.some(card => card.id === 1601), true, 'Pre-existing Lampa item disappeared after sync');
+
+    activitySnapshot.tv_shows.plantowatch = '2026-12-23T01:00:00Z';
+    activitySnapshot.tv_shows.completed = '2026-12-23T01:01:00Z';
+    lists.shows = [{
+        show: { ids: { simkl: 501, tmdb: 1501 }, title: 'Imported Show', year: 2020 },
+        status: 'completed'
+    }];
+
+    now += 30000;
+    listener.send('activity', {
+        component: 'favorite',
+        type: 'start',
+        object: { component: 'favorite', type: 'wath' }
+    });
+    await flush();
+
+    assert.equal(favoriteCards.some(card => card.id === 1501), false, 'Imported Lampa item was not removed after its Simkl status left Plan to Watch');
+    assert.equal(favoriteCards.some(card => card.id === 1601), true, 'Pre-existing Lampa Watch Later entry was removed by Simkl sync');
+    assert.equal(
+        apiCalls.some(call => call.method === 'POST' && call.path === '/sync/history/remove'),
+        false,
+        'Watch Later reconciliation must not delete Simkl library/history records'
+    );
+
+    return {
+        locale,
+        version: runtime[1],
+        imported: 2,
+        preservedPreExisting: true,
+        externalIdResolution: true,
+        manualAddSyncedToSimkl: true,
+        localHideWithoutSimklDelete: true,
+        importedStatusTransitionRemovesLampaCard: true
+    };
+}
+
+(async function main() {
+    const results = await Promise.all([
+        runScenario('en-US'),
+        runScenario('ru_RU')
+    ]);
+    process.stdout.write(
+        'Watchlist Favorites sync smoke tests passed: ' +
+        results.map(item => item.locale).join(', ') +
+        '. Import, duplicate prevention, local preservation, TMDB external-ID resolution, reverse add, local hide and status transition verified.\n'
+    );
+})().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});
