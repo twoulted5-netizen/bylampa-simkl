@@ -13,7 +13,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 | Component | Version | Purpose |
 |---|---:|---|
 | **ByLampa ↔ Simkl** | `0.2.17` | Simkl AUTH V2 authorization and outbound playback progress from ByLampa to Simkl. |
-| **ByLampa Simkl Watchlist** | `0.1.10` | Read and change Simkl library statuses from ByLampa cards. Requires the main plugin. |
+| **ByLampa Simkl Watchlist** | `0.1.11` | Read and change Simkl library statuses from ByLampa cards. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
@@ -97,7 +97,7 @@ Simkl does not support `watching` or `hold` for movies, so these options are hid
 
 Watchlist uses the main plugin API and does not replace native CUB/Lampa buttons, write statuses to Lampa's local lists, or require CUB synchronization to be enabled. Lampa's context-menu entry remains available as a fallback way to open the status picker.
 
-The current UI can switch an item between the five Simkl statuses. A separate command to remove an item from all Simkl lists is not provided yet.
+The menu also offers **Remove from Simkl** for items already in the library. After confirmation, this removes the title from the library and watch history; Simkl also deletes its rating and memo. This is a destructive removal, not another status.
 
 ### Watchlist diagnostics
 

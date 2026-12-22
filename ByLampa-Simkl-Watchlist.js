@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.1.10
+ * @version 0.1.11
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.10';
+    var VERSION = '0.1.11';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -43,6 +43,14 @@
             status_completed: 'Просмотрено',
             status_on_hold: 'Отложено',
             status_dropped: 'Брошено',
+            remove_from_simkl: 'Удалить из Simkl',
+            remove_confirm_title: 'Удалить из Simkl?',
+            remove_confirm_description: 'Тайтл будет полностью удалён из библиотеки Simkl и истории просмотров. Его оценка и заметка также будут удалены.',
+            remove_confirm_action: 'Удалить',
+            remove_cancel: 'Отмена',
+            remove_succeeded: 'Тайтл удалён из Simkl.',
+            remove_failed: 'Не удалось удалить тайтл из Simkl: ',
+            remove_confirmation_unavailable: 'Эта сборка Lampa не поддерживает окно подтверждения. Ничего не удалено.',
             status_changed: 'Статус Simkl изменён: ',
             status_update_failed: 'Не удалось изменить статус в Simkl: ',
             status_read_failed: 'Не удалось получить статус Simkl: ',
@@ -77,6 +85,14 @@
             status_completed: 'Completed',
             status_on_hold: 'On hold',
             status_dropped: 'Dropped',
+            remove_from_simkl: 'Remove from Simkl',
+            remove_confirm_title: 'Remove from Simkl?',
+            remove_confirm_description: 'This removes the title from your Simkl library and watch history. Its rating and memo will also be deleted.',
+            remove_confirm_action: 'Remove',
+            remove_cancel: 'Cancel',
+            remove_succeeded: 'Removed from Simkl.',
+            remove_failed: 'Could not remove the title from Simkl: ',
+            remove_confirmation_unavailable: 'This Lampa build does not support confirmation dialogs. Nothing was removed.',
             status_changed: 'Simkl status changed: ',
             status_update_failed: 'Could not update the Simkl status: ',
             status_read_failed: 'Could not read the Simkl status: ',
@@ -113,6 +129,8 @@
         dropped:
             '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>' +
             '<path d="m8.5 8.5 7 7m0-7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+        remove:
+            '<path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
         loading:
             '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>' +
             '<path d="M12 7v5l3.2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -625,6 +643,96 @@ function invalidateSimklWatchlistSync(type) {
     }
 
 
+function clearSimklWatchlistCache(target) {
+        try {
+            var cache = simklWatchlistCache();
+            delete cache[target.collection];
+            delete cache[simklWatchlistBlock(target.collection)];
+            Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
+        }
+        catch (error) {
+            logEvent('WARN', 'simkl.watchlist.cache_clear_failed', {
+                collection: target.collection,
+                message: cleanString(error && error.message, 180)
+            });
+        }
+
+        invalidateSimklWatchlistSync(target.collection);
+    }
+
+
+function removeSimklWatchlistItem(target, onStatusChanged) {
+        var payload = {};
+        payload[target.collection] = [target.item];
+
+        logEvent('INFO', 'simkl.watchlist.remove_started', {
+            collection: target.collection,
+            ids: target.item.ids
+        });
+
+        simklApi.request('POST', '/sync/history/remove', payload).then(function (result) {
+            logEvent('INFO', 'simkl.watchlist.remove_succeeded', {
+                collection: target.collection,
+                result: pick(result, ['deleted', 'removed', 'not_found'])
+            });
+
+            clearSimklWatchlistCache(target);
+            if (typeof onStatusChanged === 'function') onStatusChanged(null);
+            notify(tr('remove_succeeded'));
+        }).catch(function (error) {
+            logEvent('WARN', 'simkl.watchlist.remove_failed', {
+                collection: target.collection,
+                http_status: error.status || 0,
+                api_code: error.apiCode || '',
+                message: cleanString(error && error.message, 180),
+                error: errorDetails(error)
+            });
+            notify(tr('remove_failed') + cleanString(error && error.message, 180));
+        });
+    }
+
+
+function confirmRemoveSimklWatchlistItem(target, onStatusChanged) {
+        if (!Lampa.Modal || typeof Lampa.Modal.open !== 'function') {
+            notify(tr('remove_confirmation_unavailable'));
+            return;
+        }
+
+        var content = $('<div style="line-height:1.5; padding:0.5em 0.2em;"></div>')
+            .text(tr('remove_confirm_description'));
+
+        try {
+            Lampa.Modal.open({
+                title: tr('remove_confirm_title'),
+                html: content,
+                size: 'medium',
+                mask: true,
+                buttons: [
+                    {
+                        name: tr('remove_cancel'),
+                        onSelect: function () {
+                            if (typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+                        }
+                    },
+                    {
+                        name: tr('remove_confirm_action'),
+                        onSelect: function () {
+                            if (typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+                            removeSimklWatchlistItem(target, onStatusChanged);
+                        }
+                    }
+                ]
+            });
+        }
+        catch (error) {
+            logEvent('WARN', 'simkl.watchlist.remove_confirmation_failed', {
+                message: cleanString(error && error.message, 180)
+            });
+            notify(tr('remove_confirmation_unavailable'));
+        }
+    }
+
+
 function setSimklWatchlistStatus(card, status, onUpdated) {
         var target;
 
@@ -739,6 +847,19 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     }
                 };
             });
+
+            if (current) {
+                itemsMenu.push({
+                    template: 'selectbox_icon',
+                    icon: simklStatusIcon('remove'),
+                    title: tr('remove_from_simkl'),
+                    subtitle: '',
+                    selected: false,
+                    onSelect: function () {
+                        confirmRemoveSimklWatchlistItem(target, onStatusChanged);
+                    }
+                });
+            }
 
             Lampa.Select.show({
                 title: tr('status_menu'),
