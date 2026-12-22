@@ -115,10 +115,20 @@ function smoke(languageValue) {
     assert.equal(window.__bylampa_simkl_instance.state, 'initialized', 'Plugin did not initialize for ' + languageValue);
     assert.equal(window.__bylampaSimkl.version, versionRuntime[1], 'Public API version mismatch');
     assert.equal(components.length, 1, 'Settings component was not registered exactly once');
-    assert.equal(params.length, 10, 'Unexpected settings parameter count');
+    assert.equal(params.length, 12, 'Unexpected settings parameter count');
 
     const connect = params.find(item => item.param && item.param.name === 'bylampa_simkl_connect');
     assert.ok(connect, 'Connect setting is missing');
+    const accountStatus = params.find(item => item.param && item.param.name === 'bylampa_simkl_account_status');
+    const accountRefresh = params.find(item => item.param && item.param.name === 'bylampa_simkl_account_status_refresh');
+    assert.ok(accountStatus, 'Simkl account status setting is missing');
+    assert.equal(accountStatus.param.type, 'static', 'Account status must be a read-only static setting');
+    assert.equal(typeof accountStatus.onRender, 'function', 'Account status renderer is missing');
+    assert.ok(accountRefresh, 'Manual account status refresh setting is missing');
+    assert.equal(accountRefresh.param.type, 'button', 'Account status refresh must be a button');
+    assert.equal(typeof accountRefresh.onChange, 'function', 'Account status refresh handler is missing');
+    assert.match(source, /\/users\/settings\?/,
+        'Simkl AUTH V2 account settings endpoint is missing');
     const registeredText = components.map(item => item.name).concat(
         params.flatMap(item => [
             item.field && item.field.name,
