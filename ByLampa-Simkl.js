@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Интеграция ByLampa с Simkl: отправка прогресса воспроизведения.
- * @version 0.2.15
+ * @version 0.2.16
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.15';
+    var VERSION = '0.2.16';
     var READY_FLAG = '__bylampa_simkl_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var DEBUG_LOGGING_KEY = 'bylampa_simkl_debug_enabled';
@@ -25,6 +25,189 @@
     var SIMKL_REFRESH_TOKEN_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
     var SIMKL_SCROBBLE_ENABLED_KEY = 'bylampa_simkl_scrobble_enabled';
     var SIMKL_MIN_PROGRESS_KEY = 'bylampa_simkl_min_progress';
+
+    var TEXT = {
+        ru: {
+            input_unavailable: 'В этой сборке Lampa недоступен текстовый ввод.',
+            client_id_title: 'Simkl AUTH V2 Client ID',
+            client_saved: 'Simkl Client ID сохранён.',
+            client_cleared: 'Simkl Client ID очищен.',
+            auth_wrong_client: 'Сохранённая авторизация Simkl относится к другому Client ID. Подключите аккаунт заново.',
+            auth_expired: 'Срок сохранённой авторизации Simkl истёк. Подключите аккаунт заново.',
+            auth_restored: 'Подключение Simkl восстановлено автоматически.',
+            auth_restore_network: 'Не удалось восстановить Simkl сейчас. Повторная авторизация пока не требуется; проверьте подключение к сети.',
+            auth_migrated_remember: 'Существующее подключение Simkl перенесено; refresh token сохранён на этом устройстве.',
+            auth_migrated_memory: 'Существующее подключение Simkl перенесено в память. После перезапуска потребуется повторное подключение.',
+            token_response_incomplete: 'Simkl вернул неполный набор токенов.',
+            scope_missing: 'Токен Simkl не содержит media:write. Повторите авторизацию с правильным scope.',
+            auth_storage_failed: 'Simkl подключён, но не удалось сохранить авторизацию. Проверьте свободное место в хранилище.',
+            no_connection: 'Нет подключения Simkl.',
+            not_connected_or_client_changed: 'Simkl не подключён или Client ID изменился.',
+            client_id_required: 'Не задан Simkl AUTH V2 Client ID.',
+            sync_endpoints_only: 'Разрешены только Simkl Sync API endpoints.',
+            method_not_allowed: 'Метод Simkl API не разрешён.',
+            auth_modal_unavailable: 'В этой сборке ByLampa недоступно модальное окно авторизации.',
+            auth_intro: 'Откройте Simkl на этом или другом устройстве и подтвердите подключение.',
+            auth_code: 'Код подключения',
+            auth_expires: 'Код действует примерно {minutes} мин. Окно останется открытым, пока вы вводите код.',
+            copy_code: 'Скопировать код',
+            copy_link: 'Скопировать ссылку',
+            open_simkl: 'Открыть Simkl',
+            cancel: 'Отмена',
+            browser_failed: 'Не удалось открыть браузер. Ссылка остаётся в окне авторизации.',
+            auth_cancelled: 'Подключение Simkl отменено.',
+            enter_client_id: 'Сначала укажите Simkl AUTH V2 Client ID в настройках плагина.',
+            requesting_code: 'Запрашиваю код подключения Simkl…',
+            device_code_missing: 'Simkl не вернул device_code/user_code.',
+            auth_start_failed: 'Не удалось начать подключение Simkl: {error}',
+            code_expired: 'Код Simkl истёк. Запустите подключение повторно.',
+            connected_until_close: 'Simkl подключён до закрытия ByLampa. Включите «Отправлять прогресс в Simkl». После перезапуска потребуется повторное подтверждение.',
+            auth_failed: 'Авторизация Simkl не завершена: {error}',
+            auth_revoked_expired: 'Подключение Simkl истекло или отозвано. Подключите аккаунт повторно.',
+            disconnect_local: 'Подключение Simkl удалено из памяти и постоянного хранилища.',
+            disconnect_revoked: 'Подключение Simkl отключено; токен отозван.',
+            disconnect_revoke_failed: 'Подключение удалено из памяти; Simkl не подтвердил отзыв токена.',
+            card_metadata_missing: 'Не удалось получить карточку фильма/сериала и номера сезона/эпизода.',
+            logs_exported: 'Журнал ByLampa ↔ Simkl экспортирован.',
+            logs_export_failed: 'Не удалось экспортировать журнал. Проверьте поддержку загрузки файлов.',
+            logs_cleared: 'Журнал очищен.',
+            runtime_error: 'Перехвачена ошибка JavaScript: {message}{suffix}',
+            no_runtime_errors: 'После запуска v{version} ошибки JavaScript ещё не перехватывались.',
+            plugin_init_failed: 'Не удалось инициализировать ByLampa ↔ Simkl v{version}: {error}',
+            settings_component: 'ByLampa ↔ Simkl',
+            client_id_name: 'Simkl AUTH V2 Client ID',
+            client_id_description: 'Нажмите, чтобы ввести или изменить публичный Client ID приложения Simkl AUTH V2.',
+            connect_name: 'Подключить Simkl',
+            connect_description: 'Получить Device Code и подтвердить подключение на simkl.com/pin.',
+            remember_name: 'Запоминать авторизацию на этом устройстве',
+            remember_description: 'Сохранять только refresh token в Lampa Storage, чтобы восстанавливать подключение после перезапуска. ВНИМАНИЕ: другие JavaScript-плагины на этой странице могут прочитать этот токен. Включайте только на доверенном личном устройстве.',
+            disconnect_name: 'Отключить Simkl',
+            disconnect_description: 'Отозвать текущую сессию и удалить токены из памяти приложения.',
+            scrobble_name: 'Отправлять прогресс в Simkl',
+            scrobble_description: 'Отправлять start/pause/stop по событиям плеера. Запросы разнесены с учётом 20-секундного лимита Simkl; heartbeat нет.',
+            connect_first: 'Сначала подключите Simkl.',
+            threshold_name: 'Порог завершения в Simkl',
+            threshold_description: 'Порог применяется только при остановке. Значение по умолчанию Simkl — 80%.',
+            default_80: '80% (по умолчанию)',
+            debug_name: 'DEBUG — подробный журнал',
+            debug_description: 'По умолчанию включён. При отключении INFO/DEBUG-события не записываются; предупреждения и ошибки продолжают сохраняться.',
+            debug_enabled: 'Подробный журнал DEBUG включён.',
+            debug_disabled: 'DEBUG выключен. Предупреждения и ошибки продолжают записываться.',
+            export_name: 'Экспортировать журнал',
+            export_description: 'Подробный журнал событий плеера и Simkl v{version}. URL потоков и авторизационные данные исключаются из журнала.',
+            clear_name: 'Очистить журнал',
+            clear_description: 'Удалить накопленные записи журнала.',
+            last_error_name: 'Показать последнюю ошибку JavaScript',
+            last_error_description: 'Показывает последнюю ошибку, перехваченную после запуска плагина.',
+            remember_saved: 'Авторизация Simkl сохранена на этом устройстве.',
+            remember_save_failed: 'Не удалось сохранить refresh token в Lampa Storage.',
+            remember_enabled: 'Настройка включена. Авторизация сохранится после следующего подключения Simkl.',
+            remember_removed: 'Сохранённый refresh token удалён. Текущее подключение останется активным до закрытия ByLampa.',
+            js_error_no_text: 'без текста',
+            log_cleared_by_user: 'Журнал очищен пользователем.'
+        },
+        en: {
+            input_unavailable: 'Text input is not available in this Lampa build.',
+            client_id_title: 'Simkl AUTH V2 Client ID',
+            client_saved: 'Simkl Client ID saved.',
+            client_cleared: 'Simkl Client ID cleared.',
+            auth_wrong_client: 'The saved Simkl authorization belongs to a different Client ID. Connect the account again.',
+            auth_expired: 'The saved Simkl authorization has expired. Connect the account again.',
+            auth_restored: 'Simkl connection restored automatically.',
+            auth_restore_network: 'Simkl could not be restored right now. Re-authorization is not required yet; check the network connection.',
+            auth_migrated_remember: 'The existing Simkl connection was migrated; the refresh token was saved on this device.',
+            auth_migrated_memory: 'The existing Simkl connection was migrated to memory. Reconnect after restarting the app.',
+            token_response_incomplete: 'Simkl returned an incomplete token response.',
+            scope_missing: 'The Simkl token does not include media:write. Authorize again with the required scope.',
+            auth_storage_failed: 'Simkl connected, but authorization could not be saved. Check available storage space.',
+            no_connection: 'No Simkl connection.',
+            not_connected_or_client_changed: 'Simkl is not connected or the Client ID has changed.',
+            client_id_required: 'Simkl AUTH V2 Client ID is not configured.',
+            sync_endpoints_only: 'Only Simkl Sync API endpoints are allowed.',
+            method_not_allowed: 'This Simkl API method is not allowed.',
+            auth_modal_unavailable: 'The authorization dialog is not available in this ByLampa build.',
+            auth_intro: 'Open Simkl on this device or another device and approve the connection.',
+            auth_code: 'Authorization code',
+            auth_expires: 'The code expires in about {minutes} min. Keep this window open while entering the code.',
+            copy_code: 'Copy code',
+            copy_link: 'Copy link',
+            open_simkl: 'Open Simkl',
+            cancel: 'Cancel',
+            browser_failed: 'Could not open the browser. The link is still available in the authorization window.',
+            auth_cancelled: 'Simkl connection cancelled.',
+            enter_client_id: 'Enter the Simkl AUTH V2 Client ID in the plugin settings first.',
+            requesting_code: 'Requesting a Simkl authorization code…',
+            device_code_missing: 'Simkl did not return device_code/user_code.',
+            auth_start_failed: 'Could not start Simkl authorization: {error}',
+            code_expired: 'The Simkl code has expired. Start the connection again.',
+            connected_until_close: 'Simkl is connected until ByLampa closes. Enable “Send progress to Simkl”. Re-authorization will be required after restarting the app.',
+            auth_failed: 'Simkl authorization did not complete: {error}',
+            auth_revoked_expired: 'The Simkl connection has expired or was revoked. Connect the account again.',
+            disconnect_local: 'Simkl connection removed from memory and persistent storage.',
+            disconnect_revoked: 'Simkl disconnected; the token was revoked.',
+            disconnect_revoke_failed: 'The connection was removed from memory, but Simkl did not confirm token revocation.',
+            card_metadata_missing: 'Could not get the movie/show card and season/episode numbers.',
+            logs_exported: 'ByLampa ↔ Simkl log exported.',
+            logs_export_failed: 'Could not export the log. Check whether file downloads are supported.',
+            logs_cleared: 'Log cleared.',
+            runtime_error: 'JavaScript error captured: {message}{suffix}',
+            no_runtime_errors: 'No JavaScript errors have been captured since v{version} started.',
+            plugin_init_failed: 'Could not initialize ByLampa ↔ Simkl v{version}: {error}',
+            settings_component: 'ByLampa ↔ Simkl',
+            client_id_name: 'Simkl AUTH V2 Client ID',
+            client_id_description: 'Select to enter or change the public Client ID for your Simkl AUTH V2 application.',
+            connect_name: 'Connect Simkl',
+            connect_description: 'Get a Device Code and approve the connection at simkl.com/pin.',
+            remember_name: 'Remember authorization on this device',
+            remember_description: 'Store only the refresh token in Lampa Storage to restore the connection after a restart. WARNING: other JavaScript plugins on this page may be able to read this token. Enable this only on a trusted personal device.',
+            disconnect_name: 'Disconnect Simkl',
+            disconnect_description: 'Revoke the current session and remove tokens from the application memory.',
+            scrobble_name: 'Send progress to Simkl',
+            scrobble_description: 'Send start/pause/stop on player events. Requests respect Simkl’s 20-second limit; no heartbeat requests are sent.',
+            connect_first: 'Connect Simkl first.',
+            threshold_name: 'Simkl completion threshold',
+            threshold_description: 'The threshold is applied when playback stops. Simkl default is 80%.',
+            default_80: '80% (default)',
+            debug_name: 'DEBUG — detailed logging',
+            debug_description: 'Enabled by default. When disabled, INFO/DEBUG events are skipped; warnings and errors continue to be stored.',
+            debug_enabled: 'Detailed DEBUG logging enabled.',
+            debug_disabled: 'DEBUG disabled. Warnings and errors will still be recorded.',
+            export_name: 'Export log',
+            export_description: 'Detailed player and Simkl event log v{version}. Stream URLs and authorization data are excluded.',
+            clear_name: 'Clear log',
+            clear_description: 'Delete stored log entries.',
+            last_error_name: 'Show last JavaScript error',
+            last_error_description: 'Shows the last error captured since the plugin started.',
+            remember_saved: 'Simkl authorization saved on this device.',
+            remember_save_failed: 'Could not save the refresh token in Lampa Storage.',
+            remember_enabled: 'The option is enabled. Authorization will be saved after the next Simkl connection.',
+            remember_removed: 'The stored refresh token was removed. The current connection remains active until ByLampa closes.',
+            js_error_no_text: 'no message',
+            log_cleared_by_user: 'Log cleared by user.'
+        }
+    };
+
+    function language() {
+        try {
+            var code = String(Lampa.Storage.get('language', 'ru') || 'ru').toLowerCase().split(/[-_]/)[0];
+            return code === 'ru' ? 'ru' : 'en';
+        }
+        catch (error) {
+            return 'ru';
+        }
+    }
+
+    function tr(key, values) {
+        var lang = language();
+        var value = (TEXT[lang] && TEXT[lang][key]) || TEXT.en[key] || key;
+        if (values) {
+            Object.keys(values).forEach(function (name) {
+                value = value.replace(new RegExp('\\{' + name + '\\}', 'g'), String(values[name]));
+            });
+        }
+        return value;
+    }
+
 
     var existingInstance = window[READY_FLAG];
     if (existingInstance && existingInstance.version === VERSION) return;
@@ -290,12 +473,12 @@
 
     function editSimklClientId() {
         if (!Lampa.Input || typeof Lampa.Input.edit !== 'function') {
-            notify('В этой сборке Lampa недоступен текстовый ввод.');
+            notify(tr('input_unavailable'));
             return;
         }
 
         Lampa.Input.edit({
-            title: 'Simkl AUTH V2 Client ID',
+            title: tr('client_id_title'),
             value: simklClientId(),
             free: true,
             nosave: true,
@@ -304,7 +487,7 @@
         }, function (value) {
             var clientId = String(value || '').trim();
             Lampa.Storage.set(SIMKL_CLIENT_ID_KEY, clientId);
-            notify(clientId ? 'Simkl Client ID сохранён.' : 'Simkl Client ID очищен.');
+            notify(clientId ? tr('client_saved') : tr('client_cleared'));
         });
     }
 
@@ -380,13 +563,13 @@
 
         if (!simklClientId() || saved.client_id !== simklClientId()) {
             clearRememberedSimklAuth();
-            notify('Сохранённая авторизация Simkl относится к другому Client ID. Подключите аккаунт заново.');
+            notify(tr('auth_wrong_client'));
             return;
         }
 
         if (Number(saved.refresh_expires_at) <= Date.now()) {
             clearRememberedSimklAuth();
-            notify('Срок сохранённой авторизации Simkl истёк. Подключите аккаунт заново.');
+            notify(tr('auth_expired'));
             return;
         }
 
@@ -409,7 +592,7 @@
                 auth_version: 'v2',
                 token_storage: 'remembered_refresh_token'
             });
-            notify('Подключение Simkl восстановлено автоматически.');
+            notify(tr('auth_restored'));
         }).catch(function (error) {
             appendLog('WARN', 'simkl.auth.restore_failed', {
                 status: error.status || 0,
@@ -417,7 +600,7 @@
                 message: cleanString(error.message, 180)
             });
             if (error.status !== 400 && error.status !== 401) {
-                notify('Не удалось восстановить Simkl сейчас. Повторная авторизация пока не требуется; проверьте подключение к сети.');
+                notify(tr('auth_restore_network'));
             }
         });
     }
@@ -437,8 +620,8 @@
                 simklAuthMemory = legacy;
                 if (rememberSimklAuthEnabled()) persistRememberedSimklAuth(legacy);
                 notify(rememberSimklAuthEnabled()
-                    ? 'Существующее подключение Simkl перенесено; refresh token сохранён на этом устройстве.'
-                    : 'Существующее подключение Simkl перенесено в память. После перезапуска потребуется повторное подключение.');
+                    ? tr('auth_migrated_remember')
+                    : tr('auth_migrated_memory'));
             }
         }
         catch (error) {
@@ -462,12 +645,12 @@
 
     function storeSimklTokenResponse(tokenData, clientId) {
         if (!isObject(tokenData) || !tokenData.access_token || !tokenData.refresh_token) {
-            throw new Error('Simkl вернул неполный набор токенов');
+            throw new Error(tr('token_response_incomplete'));
         }
 
         var scope = String(tokenData.scope || '');
         if (scope.split(/\s+/).indexOf('media:write') < 0) {
-            throw new Error('Токен Simkl не содержит media:write. Повторите авторизацию с правильным scope.');
+            throw new Error(tr('scope_missing'));
         }
 
         var auth = {
@@ -482,7 +665,7 @@
         simklAuthMemory = auth;
         if (rememberSimklAuthEnabled()) {
             if (!persistRememberedSimklAuth(auth)) {
-                notify('Simkl подключён, но не удалось сохранить авторизацию. Проверьте свободное место в хранилище.');
+                notify(tr('auth_storage_failed'));
             }
         }
         return auth;
@@ -588,7 +771,7 @@
 
     function showSimklAuthModal(userCode, verificationUrl, expiresAt) {
         if (!Lampa.Modal || typeof Lampa.Modal.open !== 'function') {
-            throw new Error('В этой сборке ByLampa недоступно модальное окно авторизации');
+            throw new Error(tr('auth_modal_unavailable'));
         }
 
         var previousController = 'settings_component';
@@ -603,15 +786,15 @@
         var minutesLeft = Math.max(1, Math.ceil((expiresAt - Date.now()) / 60000));
         var $content = $('<div style="text-align:center; padding:0.5em 0.2em;"></div>');
         var $intro = $('<div style="line-height:1.5; margin-bottom:0.8em;"></div>')
-            .text('Откройте Simkl на этом или другом устройстве и подтвердите подключение.');
+            .text(tr('auth_intro'));
         var $url = $('<div style="font-size:1em; opacity:0.9; overflow-wrap:anywhere; margin:0.5em 0 1em;"></div>')
             .text(verificationUrl);
         var $codeLabel = $('<div style="font-size:0.9em; opacity:0.75; margin-bottom:0.35em;"></div>')
-            .text('Код подключения');
+            .text(tr('auth_code'));
         var $code = $('<div style="font-size:2em; font-weight:bold; letter-spacing:0.18em; line-height:1.5; padding:0.35em 0.5em; background:rgba(128,128,128,0.18); border-radius:0.35em; user-select:text;"></div>')
             .text(userCode);
         var $hint = $('<div style="font-size:0.9em; opacity:0.7; line-height:1.5; margin-top:0.9em;"></div>')
-            .text('Код действует примерно ' + minutesLeft + ' мин. Окно останется открытым, пока вы вводите код.');
+            .text(tr('auth_expires', { minutes: minutesLeft }));
         $content.append($intro, $url, $codeLabel, $code, $hint);
 
         simklAuthModalState = {
@@ -622,48 +805,48 @@
 
         try {
             Lampa.Modal.open({
-                title: 'Подключение Simkl',
+                title: tr('connect_name'),
                 html: $content,
                 size: 'medium',
                 mask: true,
                 buttons: [
                     {
-                        name: 'Скопировать код',
+                        name: tr('copy_code'),
                         onSelect: function () {
                             copySimklAuthValue(userCode, 'Код Simkl скопирован.', 'Не удалось скопировать код. Он остаётся на экране.');
                         }
                     },
                     {
-                        name: 'Скопировать ссылку',
+                        name: tr('copy_link'),
                         onSelect: function () {
                             copySimklAuthValue(verificationUrl, 'Ссылка Simkl скопирована.', 'Не удалось скопировать ссылку.');
                         }
                     },
                     {
-                        name: 'Открыть Simkl',
+                        name: tr('open_simkl'),
                         onSelect: function () {
                             try {
                                 var opened = window.open(verificationUrl, '_blank');
-                                if (!opened) notify('Не удалось открыть браузер. Ссылка остаётся в окне авторизации.');
+                                if (!opened) notify(tr('browser_failed'));
                             }
                             catch (error) {
-                                notify('Не удалось открыть браузер. Ссылка остаётся в окне авторизации.');
+                                notify(tr('browser_failed'));
                             }
                         }
                     },
                     {
-                        name: 'Отмена',
+                        name: tr('cancel'),
                         onSelect: function () {
                             cancelSimklDevicePoll();
                             closeSimklAuthModal();
-                            notify('Подключение Simkl отменено.');
+                            notify(tr('auth_cancelled'));
                         }
                     }
                 ],
                 onBack: function () {
                     cancelSimklDevicePoll();
                     closeSimklAuthModal();
-                    notify('Подключение Simkl отменено.');
+                    notify(tr('auth_cancelled'));
                 }
             });
         }
@@ -676,19 +859,19 @@
     function startSimklDeviceAuthorization() {
         var clientId = simklClientId();
         if (!clientId) {
-            notify('Сначала укажите Simkl AUTH V2 Client ID в настройках плагина.');
+            notify(tr('enter_client_id'));
             return;
         }
 
         cancelSimklDevicePoll();
         closeSimklAuthModal();
-        notify('Запрашиваю код подключения Simkl…');
+        notify(tr('requesting_code'));
 
         simklOAuthPost('/oauth2/device', {
             client_id: clientId,
             scope: 'media:read media:write'
         }).then(function (data) {
-            if (!data.device_code || !data.user_code) throw new Error('Simkl не вернул device_code/user_code');
+            if (!data.device_code || !data.user_code) throw new Error(tr('device_code_missing'));
 
             var interval = Math.max(5, Number(data.interval) || 5) * 1000;
             var expiresIn = Math.max(1, Number(data.expires_in) || 900);
@@ -713,7 +896,7 @@
                 code: error.apiCode || '',
                 message: cleanString(error.message, 220)
             });
-            notify('Не удалось начать подключение Simkl: ' + cleanString(error.message, 180));
+            notify(tr('auth_start_failed', { error: cleanString(error.message, 180) }));
         });
     }
 
@@ -724,7 +907,7 @@
         if (Date.now() >= state.expires_at) {
             cancelSimklDevicePoll();
             closeSimklAuthModal();
-            notify('Код Simkl истёк. Запустите подключение повторно.');
+            notify(tr('code_expired'));
             return;
         }
 
@@ -741,7 +924,7 @@
                 scope: auth.scope,
                 token_storage: 'memory_only'
             });
-            notify('Simkl подключён до закрытия ByLampa. Включите «Отправлять прогресс в Simkl». После перезапуска потребуется повторное подтверждение.');
+            notify(tr('connected_until_close'));
         }).catch(function (error) {
             if (!simklDevicePollState) return;
 
@@ -763,7 +946,7 @@
                 code: error.apiCode || '',
                 message: cleanString(error.message, 220)
             });
-            notify('Авторизация Simkl не завершена: ' + cleanString(error.message, 180));
+            notify(tr('auth_failed', { error: cleanString(error.message, 180) }));
         });
     }
 
@@ -771,7 +954,7 @@
         if (simklRefreshPromise) return simklRefreshPromise;
 
         var auth = getSimklAuth();
-        if (!auth) return Promise.reject(new Error('Нет подключения Simkl'));
+        if (!auth) return Promise.reject(new Error(tr('no_connection')));
 
         simklRefreshPromise = simklOAuthPost('/oauth2/token', {
             grant_type: 'refresh_token',
@@ -786,7 +969,7 @@
                 Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
                 clearRememberedSimklAuth();
                 Lampa.Storage.set(SIMKL_SCROBBLE_ENABLED_KEY, false);
-                notify('Подключение Simkl истекло или отозвано. Подключите аккаунт повторно.');
+                notify(tr('auth_revoked_expired'));
             }
             throw error;
         }).then(function (result) {
@@ -802,7 +985,7 @@
 
     function getSimklAccessToken() {
         var auth = getSimklAuth();
-        if (!auth) return Promise.reject(new Error('Simkl не подключён или Client ID изменился'));
+        if (!auth) return Promise.reject(new Error(tr('not_connected_or_client_changed')));
 
         if (auth.access_token && Number(auth.expires_at) > Date.now() + 60000) {
             return Promise.resolve(auth.access_token);
@@ -814,14 +997,14 @@
     // Companion-plugin bridge: keep credentials and token refresh inside the main plugin.
     function simklApiRequest(method, path, body) {
         var clientId = simklClientId();
-        if (!clientId) return Promise.reject(new Error('Не задан Simkl AUTH V2 Client ID'));
+        if (!clientId) return Promise.reject(new Error(tr('client_id_required')));
         if (typeof path !== 'string' || path.indexOf('/sync/') !== 0) {
-            return Promise.reject(new Error('Разрешены только Simkl Sync API endpoints'));
+            return Promise.reject(new Error(tr('sync_endpoints_only')));
         }
 
         method = String(method || 'GET').toUpperCase();
         if (method !== 'GET' && method !== 'POST') {
-            return Promise.reject(new Error('Метод Simkl API не разрешён'));
+            return Promise.reject(new Error(tr('method_not_allowed')));
         }
 
         function send(accessToken) {
@@ -852,7 +1035,7 @@
 
     function simklApiPost(action, body, onSend) {
         var clientId = simklClientId();
-        if (!clientId) return Promise.reject(new Error('Не задан Simkl AUTH V2 Client ID'));
+        if (!clientId) return Promise.reject(new Error(tr('client_id_required')));
 
         function send(accessToken) {
             var query = [
@@ -899,7 +1082,7 @@
             simklAuthMemory = null;
             Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
             Lampa.Storage.set(SIMKL_SCROBBLE_ENABLED_KEY, false);
-            notify('Подключение Simkl удалено из памяти и постоянного хранилища.');
+            notify(tr('disconnect_local'));
             return;
         }
 
@@ -911,7 +1094,7 @@
             simklAuthMemory = null;
             Lampa.Storage.set(SIMKL_AUTH_STORAGE_KEY, null);
             clearRememberedSimklAuth();
-            notify('Подключение Simkl отключено; токен отозван.');
+            notify(tr('disconnect_revoked'));
         }).catch(function (error) {
             // Drop the in-memory grant even if the revoke endpoint is unavailable.
             simklAuthMemory = null;
@@ -923,7 +1106,7 @@
                 code: error.apiCode || '',
                 message: cleanString(error.message, 180)
             });
-            notify('Подключение удалено из памяти; Simkl не подтвердил отзыв токена.');
+            notify(tr('disconnect_revoke_failed'));
         });
     }
 
@@ -1233,7 +1416,7 @@
                     session.scrobble_metadata_warned = true;
                     appendLog('WARN', 'simkl.scrobble.skipped', {
                         playback_session_id: session.id,
-                        reason: 'Не удалось получить карточку фильма/сериала и номера сезона/эпизода'
+                        reason: tr('card_metadata_missing')
                     });
                 }
                 return;
@@ -1530,19 +1713,19 @@
             document.body.removeChild(link);
             setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
             appendLog('INFO', 'log.export', { entries_exported: payload.entries.length });
-            if (Lampa.Noty && Lampa.Noty.show) Lampa.Noty.show('Журнал ByLampa ↔ Simkl экспортирован');
+            if (Lampa.Noty && Lampa.Noty.show) Lampa.Noty.show(tr('logs_exported'));
         }
         catch (error) {
             appendLog('ERROR', 'log.export_failed', { error: cleanString(error && error.message, 300) });
-            if (Lampa.Noty && Lampa.Noty.show) Lampa.Noty.show('Не удалось экспортировать журнал. Проверьте поддержку загрузки файлов.');
+            if (Lampa.Noty && Lampa.Noty.show) Lampa.Noty.show(tr('logs_export_failed'));
         }
     }
 
     function clearLogs() {
         logs = [];
         persist();
-        appendLog('INFO', 'log.cleared', { message: 'Журнал очищен пользователем' });
-        if (Lampa.Noty && Lampa.Noty.show) Lampa.Noty.show('Журнал очищен');
+        appendLog('INFO', 'log.cleared', { message: tr('log_cleared_by_user') });
+        if (Lampa.Noty && Lampa.Noty.show) Lampa.Noty.show(tr('logs_cleared'));
     }
 
     var lastRuntimeError = null;
@@ -1564,7 +1747,7 @@
         appendLog('ERROR', 'runtime.error', details);
 
         var suffix = details.line ? ' (строка ' + details.line + ')' : '';
-        notify('Перехвачена ошибка JavaScript: ' + (details.message || 'без текста') + suffix);
+        notify(tr('runtime_error', { message: details.message || tr('js_error_no_text'), suffix: suffix }));
     }
 
     function installRuntimeErrorCapture() {
@@ -1601,7 +1784,7 @@
 
     function showLastRuntimeError() {
         if (!lastRuntimeError) {
-            notify('После запуска v' + VERSION + ' ошибки JavaScript ещё не перехватывались.');
+            notify(tr('no_runtime_errors', { version: VERSION }));
             return;
         }
 
@@ -1651,7 +1834,7 @@
 
         Lampa.SettingsApi.addComponent({
             component: APP_COMPONENT,
-            name: 'ByLampa ↔ Simkl',
+            name: tr('settings_component'),
             icon: ''
         });
 
@@ -1660,8 +1843,8 @@
             component: APP_COMPONENT,
             param: { name: 'bylampa_simkl_edit_client_id', type: 'trigger', default: false },
             field: {
-                name: 'Simkl AUTH V2 Client ID',
-                description: 'Нажмите, чтобы ввести или изменить публичный Client ID приложения Simkl AUTH V2.'
+                name: tr('client_id_title'),
+                description: tr('client_id_description')
             },
             onChange: function (value) {
                 Lampa.Storage.set('bylampa_simkl_edit_client_id', false);
@@ -1673,8 +1856,8 @@
             component: APP_COMPONENT,
             param: { name: 'bylampa_simkl_connect', type: 'trigger', default: false },
             field: {
-                name: 'Подключить Simkl',
-                description: 'Получить Device Code и подтвердить подключение на simkl.com/pin.'
+                name: tr('connect_name'),
+                description: tr('connect_description')
             },
             onChange: function (value) {
                 Lampa.Storage.set('bylampa_simkl_connect', false);
@@ -1686,8 +1869,8 @@
             component: APP_COMPONENT,
             param: { name: SIMKL_REMEMBER_AUTH_KEY, type: 'trigger', default: false },
             field: {
-                name: 'Запоминать авторизацию на этом устройстве',
-                description: 'Сохранять только refresh token в Lampa Storage, чтобы восстанавливать подключение после перезапуска. ВНИМАНИЕ: другие JavaScript-плагины на этой странице могут прочитать этот токен. Включайте только на доверенном личном устройстве.'
+                name: tr('remember_name'),
+                description: tr('remember_description')
             },
             onChange: function (value) {
                 var enabled = value === true || value === 'true';
@@ -1696,18 +1879,18 @@
                 if (enabled) {
                     var auth = getSimklAuth();
                     if (auth && persistRememberedSimklAuth(auth)) {
-                        notify('Авторизация Simkl сохранена на этом устройстве.');
+                        notify(tr('remember_saved'));
                     }
                     else if (auth) {
-                        notify('Не удалось сохранить refresh token в Lampa Storage.');
+                        notify(tr('remember_save_failed'));
                     }
                     else {
-                        notify('Настройка включена. Авторизация сохранится после следующего подключения Simkl.');
+                        notify(tr('remember_enabled'));
                     }
                 }
                 else {
                     clearRememberedSimklAuth();
-                    notify('Сохранённый refresh token удалён. Текущее подключение останется активным до закрытия ByLampa.');
+                    notify(tr('remember_removed'));
                 }
             }
         });
@@ -1715,7 +1898,7 @@
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
             param: { name: 'bylampa_simkl_disconnect', type: 'trigger', default: false },
-            field: { name: 'Отключить Simkl', description: 'Отозвать текущую сессию и удалить токены из памяти приложения.' },
+            field: { name: tr('disconnect_name'), description: tr('disconnect_description') },
             onChange: function (value) {
                 Lampa.Storage.set('bylampa_simkl_disconnect', false);
                 if (value === true || value === 'true') disconnectSimkl();
@@ -1726,14 +1909,14 @@
             component: APP_COMPONENT,
             param: { name: SIMKL_SCROBBLE_ENABLED_KEY, type: 'trigger', default: false },
             field: {
-                name: 'Отправлять прогресс в Simkl',
-                description: 'Отправлять start/pause/stop по событиям плеера. Запросы разнесены с учётом 20-секундного лимита Simkl; heartbeat нет.'
+                name: tr('scrobble_name'),
+                description: tr('scrobble_description')
             },
             onChange: function (value) {
                 var enabled = value === true || value === 'true';
                 if (enabled && !getSimklAuth()) {
                     Lampa.Storage.set(SIMKL_SCROBBLE_ENABLED_KEY, false);
-                    notify('Сначала подключите Simkl.');
+                    notify(tr('connect_first'));
                 }
             }
         });
@@ -1747,7 +1930,7 @@
                     50: '50%',
                     60: '60%',
                     70: '70%',
-                    80: '80% (по умолчанию)',
+                    80: tr('default_80'),
                     85: '85%',
                     90: '90%',
                     95: '95%',
@@ -1756,8 +1939,8 @@
                 default: 80
             },
             field: {
-                name: 'Порог завершения в Simkl',
-                description: 'Порог применяется только при остановке. Значение по умолчанию Simkl — 80%.'
+                name: tr('threshold_name'),
+                description: tr('threshold_description')
             }
         });
 
@@ -1765,15 +1948,15 @@
             component: APP_COMPONENT,
             param: { name: DEBUG_LOGGING_KEY, type: 'trigger', default: true },
             field: {
-                name: 'DEBUG — подробный журнал',
-                description: 'По умолчанию включён. При отключении INFO/DEBUG-события не записываются; предупреждения и ошибки продолжают сохраняться.'
+                name: tr('debug_name'),
+                description: tr('debug_description')
             },
             onChange: function (value) {
                 var enabled = value === true || value === 'true';
                 Lampa.Storage.set(DEBUG_LOGGING_KEY, enabled);
                 notify(enabled
-                    ? 'Подробный журнал DEBUG включён.'
-                    : 'DEBUG выключен. Предупреждения и ошибки продолжают записываться.');
+                    ? tr('debug_enabled')
+                    : tr('debug_disabled'));
             }
         });
 
@@ -1781,8 +1964,8 @@
             component: APP_COMPONENT,
             param: { name: 'bylampa_simkl_log_export', type: 'trigger', default: false },
             field: {
-                name: 'Экспортировать журнал',
-                description: 'Подробный журнал событий плеера и Simkl v' + VERSION + '. URL потоков и авторизационные данные исключаются из журнала.'
+                name: tr('export_name'),
+                description: tr('export_description', { version: VERSION })
             },
             onChange: function (value) {
                 if (value) exportLogs();
@@ -1794,8 +1977,8 @@
             component: APP_COMPONENT,
             param: { name: 'bylampa_simkl_log_clear', type: 'trigger', default: false },
             field: {
-                name: 'Очистить журнал',
-                description: 'Удалить накопленные записи журнала.'
+                name: tr('clear_name'),
+                description: tr('clear_description')
             },
             onChange: function (value) {
                 if (value) clearLogs();
@@ -1807,8 +1990,8 @@
             component: APP_COMPONENT,
             param: { name: 'bylampa_simkl_last_error', type: 'trigger', default: false },
             field: {
-                name: 'Показать последнюю ошибку JavaScript',
-                description: 'Показывает последнюю ошибку, перехваченную после запуска плагина.'
+                name: tr('last_error_name'),
+                description: tr('last_error_description')
             },
             onChange: function (value) {
                 Lampa.Storage.set('bylampa_simkl_last_error', false);
@@ -1873,7 +2056,7 @@
         catch (error) {
             window[READY_FLAG] = { version: VERSION, state: 'failed' };
             captureRuntimeError('plugin.init', error);
-            notify('Не удалось инициализировать ByLampa ↔ Simkl v' + VERSION + ': ' + cleanString(error && error.message, 220));
+            notify(tr('plugin_init_failed', { version: VERSION, error: cleanString(error && error.message, 220) }));
         }
     }
 
