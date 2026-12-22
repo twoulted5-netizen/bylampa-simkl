@@ -155,7 +155,10 @@ function smoke(languageValue) {
     clientId.onRender({
         append(element) { renderedValue = element; }
     });
-    assert.equal(renderedValue.text(), 'Not set', 'Empty Client ID must display the localized empty state');
+    const expectedClientIdNotSet = String(languageValue).toLowerCase().startsWith('en') || String(languageValue).toLowerCase() === 'fr'
+        ? 'Not set'
+        : 'Не задан';
+    assert.equal(renderedValue.text(), expectedClientIdNotSet, 'Empty Client ID must display the localized empty state');
     values.set('bylampa_simkl_client_id', 'test-client-id');
     clientId.onRender({
         append(element) { renderedValue = element; }
