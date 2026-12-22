@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.1.9
+ * @version 0.1.10
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.9';
+    var VERSION = '0.1.10';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -123,6 +123,12 @@
             '<path d="M12 3.2 22 20.5H2L12 3.2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>' +
             '<path d="M12 9v5m0 3h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
     };
+
+    function simklStatusIcon(status) {
+        return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+            (BUTTON_ICONS[status] || BUTTON_ICONS.none) +
+            '</svg>';
+    }
 
     function language() {
         try {
@@ -719,7 +725,9 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             var itemsMenu = statuses.map(function (entry) {
                 var selected = current === entry.status;
                 return {
-                    title: (selected ? '✓ ' : '') + entry.title,
+                    template: 'selectbox_icon',
+                    icon: simklStatusIcon(entry.status),
+                    title: entry.title,
                     subtitle: selected ? tr('current_status') : '',
                     selected: selected,
                     onSelect: function () {
