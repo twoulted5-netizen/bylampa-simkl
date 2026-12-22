@@ -100,7 +100,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          for plugin_file in ByLampa-Simkl.js ByLampa-Timeline-Diagnostics.js; do
+          for plugin_file in ByLampa-Simkl.js ByLampa-Timeline-Diagnostics.js ByLampa-Simkl-Watchlist.js; do
             published_url="${PAGES_URL%/}/${plugin_file}"
 
             curl --fail --silent --show-error --location \
