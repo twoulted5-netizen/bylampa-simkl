@@ -1041,7 +1041,8 @@
 
     function simklItemKey(entry) {
         var media = entry && (entry.movie || entry.show || entry.anime);
-        return media && media.ids && media.ids.simkl !== undefined ? String(media.ids.simkl) : '';
+        var ids = media && media.ids ? media.ids : (entry && entry.ids ? entry.ids : null);
+        return ids && ids.simkl !== undefined ? String(ids.simkl) : '';
     }
 
     function simklIdsMatch(left, right) {
