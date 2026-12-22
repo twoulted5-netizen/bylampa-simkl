@@ -13,7 +13,7 @@ The project is being developed incrementally. The current implementation sends p
 | AUTH V2 Device/PIN | Implemented; a public AUTH V2 `client_id` is required |
 | Remember authorization | Optional refresh-token persistence; off by default |
 | Simkl → ByLampa | Not implemented; first step is to inspect the real Lampa history data model |
-| Native History Extractor | v0.2.2; version is visible in the ByLampa settings section and export action exports local history stores, Timeline from localStorage and IndexedDB reserve, CUB history per profile and bookmark caches |
+| Native History Extractor | v0.2.3; includes online plugin last-episode metadata and deduplicated cross-source matches exports local history stores, Timeline from localStorage and IndexedDB reserve, CUB history per profile and bookmark caches |
 | Token broker | Possible future architecture direction only; not implemented |
 
 ## Verified behavior
@@ -48,13 +48,16 @@ Install or update it through the same stable URL:
 
 `https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Timeline-Diagnostics.js`
 
-After installing and restarting, open **ByLampa History Extractor v0.2.2** and choose **Экспортировать данные истории Lampa (v0.2.2)**. It creates one JSON file containing:
+After installing and restarting, open **ByLampa History Extractor v0.2.3** and choose **Экспортировать данные истории Lampa (v0.2.3)**. It creates one JSON file containing:
 
 - every `file_view` and `file_view_<profile_id>` store found in `localStorage` or the Lampa Storage IndexedDB reserve; standard and known profile-scoped keys are also probed directly when enumeration is unavailable;
 - device-local `favorite`, `online_view`, `torrents_view`, `online_watched_last` and `online_last_balanser` stores, read through `Lampa.Storage.get()` so reserve values are included;
 - the raw local `favorite` store even when CUB sync is enabled (it may be stale, but remains separate and labelled as device-local data);
 - CUB `history/list` results for every known profile, using the profile header without changing the selected profile in the UI;
 - per-profile CUB bookmark caches from `Lampa.Cache.getData('other', 'account_bookmarks_<profile_id>')`, including `history` and `viewed`;
+- `online_watched_last` metadata joined to catalog cards using Lampa's `Utils.hash()` rule, including the last season/episode and selected provider/voice when present;
+- `online_last_balanser` values joined by catalog card ID;
+- a deduplicated matching index that retains all source labels while avoiding double-counting the same CUB card from both `history/list` and bookmark cache;
 - card metadata and candidate matches between titles, Lampa's `Timeline.link()` card keys, legacy content hashes and stored progress records.
 
 The export does not write to Lampa's viewing history or call `Lampa.Timeline.update()`. It does not export account tokens, email addresses or credentials. CUB history is fetched read-only; profile identity is supplied in the request header, so profiles are not switched in the UI.
@@ -99,7 +102,7 @@ Requests are serialized and spaced by at least 21 seconds to avoid Simkl's per-u
 
 ## Timeline research and reverse synchronization
 
-The reverse-sync investigation needs both the progress store and the metadata sources used by Lampa's History screen. The native History Extractor reads all discovered Timeline stores, local Favorite cards, CUB bookmark caches and CUB watch-history records for every profile returned by `profiles/all`. It also calculates candidate hashes with Lampa's own `Utils.hash()` and card keys with `Timeline.link()`, then reports which stored progress entries match each title.
+The reverse-sync investigation needs both the progress store and the metadata sources used by Lampa's History screen. The native History Extractor reads all discovered Timeline stores, local Favorite cards, CUB bookmark caches, CUB watch-history records and local online last-episode metadata for every known profile. It calculates candidate hashes with Lampa's own `Utils.hash()`, joins `online_watched_last` to cards, and reports matching progress records without counting the same card twice across the API and bookmark cache.
 
 In the public Lampa source, Timeline uses `file_view` when `Account.Permit.sync` is false and `file_view_<profile_id>` when it is true. Records may be legacy numeric percentages or objects containing `percent`, `time`, `duration`, `profile`, `updated`, and optional `card`, `season`, `episode`. Separately, the History screen uses CUB `history/list` when account access is enabled and falls back to Favorite history cards when it is not. CUB bookmark caches are stored by profile in the IndexedDB cache under `account_bookmarks_<profile_id>`.
 
