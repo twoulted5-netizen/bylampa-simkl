@@ -31,6 +31,11 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Checkout repository for runtime tests
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
