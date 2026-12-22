@@ -1,14 +1,14 @@
 /*
- * @name ByLampa History Extractor v0.2.2
+ * @name ByLampa History Extractor v0.2.3
  * @description Read-only export of Lampa Timeline, local/CUB history and profile data.
- * @version 0.2.2
+ * @version 0.2.3
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.2';
+    var VERSION = '0.2.3';
     var READY_FLAG = '__bylampa_history_extractor_instance';
-    var APP_COMPONENT = 'bylampa_history_extractor_v022';
+    var APP_COMPONENT = 'bylampa_history_extractor_v023';
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-timeline-diagnostics.js';
     var PLUGIN_NAME = 'ByLampa History Extractor v' + VERSION;
@@ -614,31 +614,51 @@
         }, null);
     }
 
-    function episodePairs(card, history) {
+    function episodePairs(card, history, onlineLast) {
         var pairs = [];
         var seen = {};
 
-        function add(season, episode) {
+        function add(season, episode, source) {
             season = parseInt(season, 10);
             episode = parseInt(episode, 10);
             if (!(season > 0) || !(episode > 0)) return;
             var key = season + ':' + episode;
-            if (seen[key]) return;
-            seen[key] = true;
-            pairs.push({ season: season, episode: episode });
+
+            if (typeof seen[key] !== 'undefined') {
+                if (source && pairs[seen[key]].sources.indexOf(source) < 0) {
+                    pairs[seen[key]].sources.push(source);
+                }
+                return;
+            }
+
+            var pair = { season: season, episode: episode, sources: [] };
+            if (source) pair.sources.push(source);
+            seen[key] = pairs.length;
+            pairs.push(pair);
         }
 
-        // Timeline.watched() itself probes season 1, episodes 1–24.
-        // Include the same candidates even when a legacy local card has no watch_history metadata.
+        // Timeline.watched() probes season 1, episodes 1–24.
         for (var firstSeasonEpisode = 1; firstSeasonEpisode <= 24; firstSeasonEpisode++) {
-            add(1, firstSeasonEpisode);
+            add(1, firstSeasonEpisode, 'timeline_watched_probe');
         }
 
         if (history && Array.isArray(history.episodes)) {
-            history.episodes.forEach(function (item) { add(item.season, item.episode); });
+            history.episodes.forEach(function (item) {
+                add(item.season, item.episode, 'cub_history_episode');
+            });
         }
-        if (history && history.last) add(history.last.season, history.last.episode);
-        if (history) add(history.season, history.episode);
+        if (history && history.last) {
+            add(history.last.season, history.last.episode, 'cub_history_last');
+        }
+        if (history) {
+            add(history.season, history.episode, 'cub_history_current');
+        }
+
+        // The online plugin stores its last season/episode under hash(original_name).
+        // This often fills the episode fields missing from CUB history/list.
+        if (onlineLast && isObject(onlineLast)) {
+            add(onlineLast.season, onlineLast.episode, 'online_watched_last');
+        }
 
         var timetable = safeCall(function () {
             return Lampa.TimeTable && typeof Lampa.TimeTable.get === 'function'
@@ -648,7 +668,7 @@
 
         if (Array.isArray(timetable)) {
             timetable.forEach(function (item) {
-                add(item.season_number, item.episode_number);
+                add(item.season_number, item.episode_number, 'timetable');
             });
         }
 
@@ -663,20 +683,54 @@
 
     function buildCardMatches(historySources, timeline) {
         var references = [];
+        var referenceIndex = {};
+
+        var localStores = historySources.local_stores && historySources.local_stores.stores || [];
+
+        function getLocalStore(name) {
+            for (var i = 0; i < localStores.length; i++) {
+                if (localStores[i] && localStores[i].key === name) return localStores[i].value;
+            }
+            return {};
+        }
+
+        var onlineWatchedLast = getLocalStore('online_watched_last');
+        var onlineLastBalancer = getLocalStore('online_last_balanser');
 
         function addCard(origin, profileId, group, card) {
             if (!card || !card.id) return;
-            references.push({
+
+            var mediaType = card.original_name ? 'tv' : 'movie';
+            var key = [
+                profileId === null || typeof profileId === 'undefined' ? '' : String(profileId),
+                card.source || 'tmdb',
+                String(card.id),
+                mediaType
+            ].join('|');
+
+            var existing = referenceIndex[key];
+            if (existing) {
+                if (existing.origins.indexOf(origin) < 0) existing.origins.push(origin);
+                if (existing.groups.indexOf(group) < 0) existing.groups.push(group);
+                if (card.watch_history && !existing.card.watch_history) existing.card = card;
+                return;
+            }
+
+            var reference = {
                 origin: origin,
+                origins: [origin],
                 profile_id: profileId || null,
                 group: group,
+                groups: [group],
                 card: card
-            });
+            };
+
+            referenceIndex[key] = reference;
+            references.push(reference);
         }
 
         (historySources.cub_history.profiles || []).forEach(function (profileData) {
             profileData.records.forEach(function (card) {
-                var history = card.watch_history || {};
                 addCard('cub_history_api', profileData.profile.id, 'history', card);
             });
         });
@@ -694,6 +748,33 @@
                 addCard('local_favorite', null, group.type, card);
             });
         });
+
+        function getLocalPlayback(card) {
+            var result = {};
+            var onlineTitle = card.number_of_seasons
+                ? card.original_name
+                : card.original_title;
+            var onlineHash = onlineTitle ? timelineHash(onlineTitle) : null;
+            var onlineLast = onlineHash && isObject(onlineWatchedLast)
+                ? onlineWatchedLast[onlineHash]
+                : null;
+
+            if (isObject(onlineLast)) {
+                result.online_watched_last = {
+                    hash: onlineHash,
+                    data: safeClone(onlineLast)
+                };
+            }
+
+            var balancer = isObject(onlineLastBalancer)
+                ? onlineLastBalancer[String(card.id)]
+                : null;
+            if (typeof balancer === 'string' && balancer) {
+                result.online_last_balanser = balancer;
+            }
+
+            return result;
+        }
 
         var timelineByHash = {};
         var timelineByCardKey = {};
@@ -719,10 +800,14 @@
             var card = reference.card;
             var isTv = Boolean(card.original_name);
             var cardKey = timelineCardKey(card);
+            var localPlayback = getLocalPlayback(card);
+            var onlineLast = localPlayback.online_watched_last
+                ? localPlayback.online_watched_last.data
+                : null;
             var candidates = [];
 
             if (isTv) {
-                var pairs = episodePairs(card, card.watch_history || {});
+                var pairs = episodePairs(card, card.watch_history || {}, onlineLast);
                 pairs.forEach(function (pair) {
                     var sourceName = card.original_name || card.original_title || '';
                     var input = [pair.season, pair.season > 10 ? ':' : '', pair.episode, sourceName].join('');
@@ -730,7 +815,8 @@
                     if (hash) candidates.push({
                         hash: hash,
                         season: pair.season,
-                        episode: pair.episode
+                        episode: pair.episode,
+                        sources: pair.sources
                     });
                 });
             }
@@ -764,14 +850,24 @@
 
             return {
                 origin: reference.origin,
+                origins: reference.origins,
                 profile_id: reference.profile_id,
                 group: reference.group,
+                groups: reference.groups,
                 card: card,
+                local_playback: Object.keys(localPlayback).length ? localPlayback : null,
                 timeline_card_key: cardKey,
                 hash_candidates: candidates,
                 timeline_matches: matches
             };
         });
+    }
+    function getLocalStoreForMetrics(historySources, name) {
+        var stores = historySources.local_stores && historySources.local_stores.stores || [];
+        for (var i = 0; i < stores.length; i++) {
+            if (stores[i] && stores[i].key === name) return stores[i].value || {};
+        }
+        return {};
     }
 
     async function collectData() {
@@ -829,6 +925,7 @@
                 storage_keys: Boolean(Lampa.Storage && typeof Lampa.Storage.keys === 'function'),
                 storage_get: Boolean(Lampa.Storage && typeof Lampa.Storage.get === 'function'),
                 timeline_filename: Boolean(Lampa.Timeline && typeof Lampa.Timeline.filename === 'function'),
+                timeline_link: Boolean(Lampa.Timeline && typeof Lampa.Timeline.link === 'function'),
                 favorite_get: Boolean(Lampa.Favorite && typeof Lampa.Favorite.get === 'function'),
                 account_api_load: Boolean(Lampa.Account && Lampa.Account.Api && typeof Lampa.Account.Api.load === 'function'),
                 cache_get_data: Boolean(Lampa.Cache && typeof Lampa.Cache.getData === 'function'),
@@ -846,6 +943,25 @@
                 timeline_matches_total: cardMatches.reduce(function (sum, item) {
                     return sum + item.timeline_matches.length;
                 }, 0),
+                online_watched_last_records: Object.keys(getLocalStoreForMetrics(historySources, 'online_watched_last')).length,
+                cards_with_online_watched_last: cardMatches.filter(function (item) {
+                    return item.local_playback && item.local_playback.online_watched_last;
+                }).length,
+                series_with_online_last_episode: cardMatches.filter(function (item) {
+                    return item.local_playback && item.local_playback.online_watched_last &&
+                        item.local_playback.online_watched_last.data.season &&
+                        item.local_playback.online_watched_last.data.episode;
+                }).length,
+                cards_with_online_last_balanser: cardMatches.filter(function (item) {
+                    return item.local_playback && item.local_playback.online_last_balanser;
+                }).length,
+                online_last_episodes_with_timeline_matches: cardMatches.filter(function (item) {
+                    if (!item.local_playback || !item.local_playback.online_watched_last) return false;
+                    return item.hash_candidates.some(function (candidate) {
+                        return candidate.sources.indexOf('online_watched_last') >= 0 &&
+                            item.timeline_matches.some(function (match) { return match.hash === candidate.hash; });
+                    });
+                }).length,
                 cards: cardMatches
             },
             warnings: warnings
@@ -863,6 +979,7 @@
             'bylampa_history_extractor_v019',
             'bylampa_history_extractor_v020',
             'bylampa_history_extractor_v021',
+            'bylampa_history_extractor_v022',
             APP_COMPONENT
         ].forEach(function (id) {
             safeCall(function () { api.removeComponent(id); }, null);
@@ -912,13 +1029,13 @@
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_history_export_v022', type: 'trigger', default: false },
+            param: { name: 'bylampa_history_export_v023', type: 'trigger', default: false },
             field: {
                 name: 'Экспортировать данные истории Lampa (v' + VERSION + ')',
                 description: 'Read-only JSON: локальные favorite/online/torrent данные, Timeline из localStorage и IndexedDB reserve, история CUB по профилям и кэши закладок. Токены и учётные данные не экспортируются.'
             },
             onChange: function (value) {
-                Lampa.Storage.set('bylampa_history_export_v022', false);
+                Lampa.Storage.set('bylampa_history_export_v023', false);
                 if (value === true || value === 'true') exportData();
             }
         });
