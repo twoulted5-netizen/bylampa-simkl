@@ -1,16 +1,18 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.1.0
+ * @version 0.1.1
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.0';
+    var VERSION = '0.1.1';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
     var PLUGIN_ID = 'bylampa_simkl_watchlist';
+    var EXTENSION_NAME = 'ByLampa Simkl — Статусы';
+    var EXTENSION_URL_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl/bylampa-simkl-watchlist.js';
 
     var existing = window[READY_FLAG];
     if (existing && existing.version === VERSION && existing.state === 'initialized') return;
@@ -361,6 +363,33 @@ function showSimklWatchlistMenu(card) {
 
 
 
+    function registerExtensionName() {
+        if (!Lampa.Storage ||
+            typeof Lampa.Storage.get !== 'function' ||
+            typeof Lampa.Storage.set !== 'function') return false;
+
+        var installed = Lampa.Storage.get('plugins', []);
+        if (!Array.isArray(installed)) return false;
+
+        var changed = false;
+
+        installed.forEach(function (plugin) {
+            if (!isObject(plugin) || typeof plugin.url !== 'string') return;
+
+            var url = plugin.url.split(/[?#]/)[0].toLowerCase();
+            if (url.indexOf(EXTENSION_URL_MARKER) < 0) return;
+
+            var currentName = String(plugin.name || '').trim();
+            if (!currentName || /^untitled$/i.test(currentName)) {
+                plugin.name = EXTENSION_NAME;
+                changed = true;
+            }
+        });
+
+        if (changed) Lampa.Storage.set('plugins', installed);
+        return changed;
+    }
+
     function registerMenu() {
         if (!Lampa.Manifest || !Array.isArray(Lampa.Manifest.plugins)) {
             throw new Error('В этой сборке Lampa недоступна регистрация контекстных меню.');
@@ -386,6 +415,7 @@ function showSimklWatchlistMenu(card) {
     }
 
     function init() {
+        registerExtensionName();
         registerMenu();
         window[READY_FLAG] = {
             version: VERSION,
