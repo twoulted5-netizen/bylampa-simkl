@@ -613,7 +613,10 @@
     }
 
     function simklAccountPlanLabel(plan) {
-        return isValidSimklAccountPlan(plan) ? tr('account_plan_' + plan) : '';
+        if (plan === 'free') return tr('account_plan_free');
+        if (plan === 'pro') return tr('account_plan_pro');
+        if (plan === 'vip') return tr('account_plan_vip');
+        return '';
     }
 
     function formatSimklAccountCheckedAt(value) {
