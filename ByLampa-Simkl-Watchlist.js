@@ -6,7 +6,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '0.1.7';
+    var VERSION = '0.1.8';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -49,6 +49,7 @@
             status_already_set: 'Этот статус уже установлен в Simkl.',
             status_menu: 'Статус Simkl',
             context_menu: 'Управление статусом Simkl',
+            button_label: 'Simkl',
             context_menu_unavailable: 'В этой сборке Lampa недоступна регистрация контекстных меню.',
             init_failed: 'Не удалось инициализировать ByLampa Simkl Watchlist: '
         },
@@ -79,6 +80,7 @@
             status_already_set: 'This status is already set in Simkl.',
             status_menu: 'Simkl status',
             context_menu: 'Manage Simkl status',
+            button_label: 'Simkl',
             context_menu_unavailable: 'This Lampa build does not support context-menu registration.',
             init_failed: 'Could not initialize ByLampa Simkl Watchlist: '
         }
@@ -713,11 +715,71 @@ function showSimklWatchlistMenu(card) {
         });
     }
 
+    function registerFullButton() {
+        if (!Lampa.Listener || typeof Lampa.Listener.follow !== 'function') {
+            logEvent('WARN', 'full_button.listener_unavailable', {});
+            return;
+        }
+
+        Lampa.Listener.follow('full', function (event) {
+            if (!event || event.type !== 'complite') return;
+
+            try {
+                var card = event.data && event.data.movie;
+                var activity = event.object && event.object.activity;
+                var view = activity && typeof activity.render === 'function'
+                    ? activity.render()
+                    : null;
+
+                if (!card || !view || typeof view.find !== 'function') {
+                    logEvent('WARN', 'full_button.card_or_view_missing', {
+                        has_card: Boolean(card),
+                        has_activity: Boolean(activity)
+                    });
+                    return;
+                }
+
+                var actions = view.find('.full-start-new__buttons');
+                if (!actions.length || actions.find('.bylampa-simkl-watchlist-button').length) return;
+
+                var button = $(
+                    '<div class="full-start__button selector bylampa-simkl-watchlist-button">' +
+                        '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+                            '<path d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Z" fill="none" stroke="currentColor" stroke-width="2"/>' +
+                            '<path d="m7.5 12.2 3 3 6-6.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+                        '</svg>' +
+                        '<span></span>' +
+                    '</div>'
+                );
+
+                button.find('span').text(tr('button_label'));
+                button.on('hover:enter', function () {
+                    showSimklWatchlistMenu(card);
+                });
+
+                var favoriteButton = actions.find('.button--book').last();
+                if (favoriteButton.length) favoriteButton.after(button);
+                else actions.append(button);
+
+                logEvent('INFO', 'full_button.added', {
+                    media_id: card.id,
+                    media_type: card.media_type || card.type || ''
+                });
+            }
+            catch (error) {
+                logEvent('WARN', 'full_button.add_failed', errorDetails(error));
+            }
+        });
+
+        logEvent('INFO', 'full_button.listener_registered', {});
+    }
+
     function init() {
         getDiagnosticLogs();
         setInstalledPluginName();
         installSettings();
         registerMenu();
+        registerFullButton();
         window[READY_FLAG] = {
             version: VERSION,
             state: 'initialized',
