@@ -13,7 +13,7 @@ The project is being developed incrementally. The current implementation sends p
 | AUTH V2 Device/PIN | Implemented; a public AUTH V2 `client_id` is required |
 | Remember authorization | Optional refresh-token persistence; off by default |
 | Simkl → ByLampa | Not implemented; first step is to inspect the real Lampa history data model |
-| Native History Extractor | v0.2.1 exports local history stores, Timeline from localStorage and IndexedDB reserve, CUB history per profile and bookmark caches |
+| Native History Extractor | v0.2.2; version is visible in the ByLampa settings section and export action exports local history stores, Timeline from localStorage and IndexedDB reserve, CUB history per profile and bookmark caches |
 | Token broker | Possible future architecture direction only; not implemented |
 
 ## Verified behavior
@@ -48,7 +48,7 @@ Install or update it through the same stable URL:
 
 `https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Timeline-Diagnostics.js`
 
-After installing and restarting, open **ByLampa History Extractor** and choose **Экспортировать данные истории Lampa**. It creates one JSON file containing:
+After installing and restarting, open **ByLampa History Extractor v0.2.2** and choose **Экспортировать данные истории Lampa (v0.2.2)**. It creates one JSON file containing:
 
 - every `file_view` and `file_view_<profile_id>` store found in `localStorage` or the Lampa Storage IndexedDB reserve; standard and known profile-scoped keys are also probed directly when enumeration is unavailable;
 - device-local `favorite`, `online_view`, `torrents_view`, `online_watched_last` and `online_last_balanser` stores, read through `Lampa.Storage.get()` so reserve values are included;
