@@ -12,7 +12,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 
 | Component | Version | Purpose |
 |---|---:|---|
-| **ByLampa ↔ Simkl** | `0.2.17` | Simkl AUTH V2 authorization and outbound playback progress from ByLampa to Simkl. |
+| **ByLampa ↔ Simkl** | `0.2.18` | Simkl AUTH V2 authorization and outbound playback progress from ByLampa to Simkl. |
 | **ByLampa Simkl Watchlist** | `0.1.11` | Read and change Simkl library statuses from ByLampa cards. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
@@ -57,6 +57,8 @@ Repeat the same steps for Watchlist and History Extractor. Plugin URLs and filen
 6. After connecting, enable **Отправлять прогресс в Simkl** (Russian) or **Send progress to Simkl** (English) to send player events.
 
 The plugin uses Simkl AUTH V2 with `media:read media:write` permissions. **A Client Secret is not required.** AUTH V1 client IDs are not compatible.
+
+The settings section displays the Simkl account plan (**FREE / PRO / VIP**). The plan is read from `GET /users/settings` after authorization and refresh-token restoration. Use **Refresh account status** to check it manually. Only the plan, account ID, Client ID association, and last successful check time are cached locally; access and refresh tokens are not part of this cache. If a refresh fails, the UI marks the cached plan as last known rather than presenting it as current.
 
 ## Main plugin: playback scrobbling
 
