@@ -20,6 +20,8 @@
     var SETTINGS_COMPONENT = 'bylampa_simkl_watchlist_settings_v1';
     var MAX_DIAGNOSTIC_ENTRIES = 120;
     var diagnosticLogs = null;
+    var watchlistSyncState = {};
+    var WATCHLIST_SYNC_TTL_MS = 20000;
 
     var TEXT = {
         ru: {
@@ -49,7 +51,10 @@
             status_already_set: 'Этот статус уже установлен в Simkl.',
             status_menu: 'Статус Simkl',
             context_menu: 'Управление статусом Simkl',
-            button_label: 'Simkl',
+            button_add: 'Добавить',
+            button_add_title: 'Добавить в Simkl',
+            button_loading: 'Загрузка…',
+            button_connected: 'Simkl',
             context_menu_unavailable: 'В этой сборке Lampa недоступна регистрация контекстных меню.',
             init_failed: 'Не удалось инициализировать ByLampa Simkl Watchlist: '
         },
@@ -80,10 +85,43 @@
             status_already_set: 'This status is already set in Simkl.',
             status_menu: 'Simkl status',
             context_menu: 'Manage Simkl status',
-            button_label: 'Simkl',
+            button_add: 'Add',
+            button_add_title: 'Add to Simkl',
+            button_loading: 'Loading…',
+            button_connected: 'Simkl',
             context_menu_unavailable: 'This Lampa build does not support context-menu registration.',
             init_failed: 'Could not initialize ByLampa Simkl Watchlist: '
         }
+    };
+
+    var BUTTON_ICONS = {
+        none:
+            '<path d="M6 4.5h12v15l-6-3.4-6 3.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>' +
+            '<path d="M12 8v6m-3-3h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+        watching:
+            '<path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>' +
+            '<circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="2"/>',
+        plantowatch:
+            '<rect x="4" y="5.5" width="16" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>' +
+            '<path d="M8 3.5v4m8-4v4M4 9.5h16m-8 3v5m-2.5-2.5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+        completed:
+            '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>' +
+            '<path d="m7.3 12.2 3.1 3.1 6.4-6.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+        hold:
+            '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>' +
+            '<path d="M9.2 8.2v7.6m5.6-7.6v7.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
+        dropped:
+            '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>' +
+            '<path d="m8.5 8.5 7 7m0-7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+        loading:
+            '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>' +
+            '<path d="M12 7v5l3.2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+        disconnected:
+            '<path d="M8.5 17.5H18a3.5 3.5 0 0 0 .5-7 6.2 6.2 0 0 0-11.9-1.4A4.3 4.3 0 0 0 8.5 17.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>' +
+            '<path d="m9 9 6 6m0-6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+        error:
+            '<path d="M12 3.2 22 20.5H2L12 3.2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>' +
+            '<path d="M12 9v5m0 3h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
     };
 
     function language() {
@@ -437,6 +475,26 @@ function simklWatchlistEntryMatches(entry, target) {
     }
 
 
+function simklStatusFromItems(items, target) {
+        for (var i = 0; Array.isArray(items) && i < items.length; i++) {
+            if (simklWatchlistEntryMatches(items[i], target)) {
+                return items[i].status || null;
+            }
+        }
+        return null;
+    }
+
+
+function simklCachedStatus(target) {
+        var cache = simklWatchlistCache();
+        var items = cache[target.collection];
+        return {
+            available: Array.isArray(items),
+            status: Array.isArray(items) ? simklStatusFromItems(items, target) : null
+        };
+    }
+
+
 function simklWatchlistSync(target) {
         var type = target.collection;
         var block = simklWatchlistBlock(type);
@@ -523,7 +581,45 @@ function simklWatchlistSync(target) {
     }
 
 
-function setSimklWatchlistStatus(card, status) {
+function simklWatchlistSyncCached(target) {
+        var key = target.collection;
+        var state = watchlistSyncState[key] || {
+            items: null,
+            syncedAt: 0,
+            promise: null
+        };
+        watchlistSyncState[key] = state;
+
+        if (state.promise) return state.promise;
+        if (Array.isArray(state.items) && Date.now() - state.syncedAt < WATCHLIST_SYNC_TTL_MS) {
+            return Promise.resolve(state.items);
+        }
+
+        state.promise = simklWatchlistSync(target).then(function (items) {
+            state.items = items;
+            state.syncedAt = Date.now();
+            state.promise = null;
+            return items;
+        }, function (error) {
+            state.promise = null;
+            throw error;
+        });
+
+        return state.promise;
+    }
+
+
+function invalidateSimklWatchlistSync(type) {
+        var state = watchlistSyncState[type];
+        if (state) {
+            state.items = null;
+            state.syncedAt = 0;
+            state.promise = null;
+        }
+    }
+
+
+function setSimklWatchlistStatus(card, status, onUpdated) {
         var target;
 
         try {
@@ -569,6 +665,8 @@ function setSimklWatchlistStatus(card, status) {
             delete cache[target.collection];
             delete cache[block];
             Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
+            invalidateSimklWatchlistSync(target.collection);
+            if (typeof onUpdated === 'function') onUpdated(status);
             notify(tr('status_changed') + (labels[status] || status) + '.');
         }).catch(function (error) {
             logEvent('WARN', 'simkl.watchlist.update_failed', {
@@ -584,7 +682,7 @@ function setSimklWatchlistStatus(card, status) {
     }
 
 
-function showSimklWatchlistMenu(card) {
+function showSimklWatchlistMenu(card, onStatusChanged) {
         var target;
         try {
             target = simklWatchlistTarget(card);
@@ -600,14 +698,9 @@ function showSimklWatchlistMenu(card) {
         }
 
         notify(tr('status_loading'));
-        simklWatchlistSync(target).then(function (items) {
-            var current = null;
-            for (var i = 0; i < items.length; i++) {
-                if (simklWatchlistEntryMatches(items[i], target)) {
-                    current = items[i].status || null;
-                    break;
-                }
-            }
+        simklWatchlistSyncCached(target).then(function (items) {
+            var current = simklStatusFromItems(items, target);
+            if (typeof onStatusChanged === 'function') onStatusChanged(current);
 
             var statuses = [
                 { title: tr('status_watching'), status: 'watching' },
@@ -634,7 +727,7 @@ function showSimklWatchlistMenu(card) {
                             notify(tr('status_already_set'));
                             return;
                         }
-                        setSimklWatchlistStatus(card, entry.status);
+                        setSimklWatchlistStatus(card, entry.status, onStatusChanged);
                     }
                 };
             });
@@ -715,6 +808,84 @@ function showSimklWatchlistMenu(card) {
         });
     }
 
+    function renderSimklButton(button, status, mode, errorMessage) {
+        if (!button || !button.length) return;
+
+        var label;
+        var title;
+        var icon = status && BUTTON_ICONS[status] ? status : 'none';
+
+        if (mode === 'loading') {
+            icon = 'loading';
+            label = tr('button_loading');
+            title = tr('button_loading');
+        }
+        else if (mode === 'disconnected') {
+            icon = 'disconnected';
+            label = tr('button_connected');
+            title = tr('connect_first');
+        }
+        else if (mode === 'error') {
+            icon = 'error';
+            label = tr('button_connected');
+            title = tr('status_read_failed') + cleanString(errorMessage || '', 180);
+        }
+        else if (status) {
+            var labels = {
+                watching: tr('status_watching'),
+                plantowatch: tr('status_planned'),
+                completed: tr('status_completed'),
+                hold: tr('status_on_hold'),
+                dropped: tr('status_dropped')
+            };
+            label = labels[status] || tr('button_connected');
+            title = tr('current_status') + ': ' + label;
+        }
+        else {
+            icon = 'none';
+            label = tr('button_add');
+            title = tr('button_add_title');
+        }
+
+        button.attr('data-simkl-status', status || mode || 'none');
+        button.attr('title', title);
+        button.find('svg').html(BUTTON_ICONS[icon] || BUTTON_ICONS.none);
+        button.find('span').text(label);
+    }
+
+
+    function refreshSimklButtonStatus(button, card) {
+        var target;
+        try {
+            target = simklWatchlistTarget(card);
+        }
+        catch (error) {
+            renderSimklButton(button, null, 'error', error.message);
+            return;
+        }
+
+        if (!simklApi.isConnected()) {
+            renderSimklButton(button, null, 'disconnected');
+            return;
+        }
+
+        var cached = simklCachedStatus(target);
+        renderSimklButton(button, cached.status, cached.available ? 'ready' : 'loading');
+
+        simklWatchlistSyncCached(target).then(function (items) {
+            renderSimklButton(button, simklStatusFromItems(items, target), 'ready');
+        }).catch(function (error) {
+            logEvent('WARN', 'full_button.status_read_failed', {
+                collection: target.collection,
+                http_status: error.status || 0,
+                api_code: error.apiCode || '',
+                message: cleanString(error && error.message, 180)
+            });
+            if (!cached.available) renderSimklButton(button, null, 'error', error && error.message);
+        });
+    }
+
+
     function registerFullButton() {
         if (!Lampa.Listener || typeof Lampa.Listener.follow !== 'function') {
             logEvent('WARN', 'full_button.listener_unavailable', {});
@@ -744,22 +915,23 @@ function showSimklWatchlistMenu(card) {
 
                 var button = $(
                     '<div class="full-start__button selector bylampa-simkl-watchlist-button">' +
-                        '<svg viewBox="0 0 24 24" aria-hidden="true">' +
-                            '<path d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Z" fill="none" stroke="currentColor" stroke-width="2"/>' +
-                            '<path d="m7.5 12.2 3 3 6-6.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
-                        '</svg>' +
+                        '<svg viewBox="0 0 24 24" aria-hidden="true"></svg>' +
                         '<span></span>' +
                     '</div>'
                 );
 
-                button.find('span').text(tr('button_label'));
+                renderSimklButton(button, null, 'loading');
                 button.on('hover:enter', function () {
-                    showSimklWatchlistMenu(card);
+                    showSimklWatchlistMenu(card, function (status) {
+                        renderSimklButton(button, status, 'ready');
+                    });
                 });
 
                 var favoriteButton = actions.find('.button--book').last();
                 if (favoriteButton.length) favoriteButton.after(button);
                 else actions.append(button);
+
+                refreshSimklButtonStatus(button, card);
 
                 logEvent('INFO', 'full_button.added', {
                     media_id: card.id,
