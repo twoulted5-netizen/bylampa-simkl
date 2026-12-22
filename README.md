@@ -4,6 +4,8 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 
 **Language:** [Русский](README.ru.md) · English
 
+**UI language status:** The main ByLampa ↔ Simkl plugin currently has a Russian-only interface. Its UI labels are shown below exactly as they appear in the plugin; the surrounding English text only explains their purpose and is not an additional set of English menu labels. Watchlist is localized in Russian and English and follows Lampa's configured language. The History Extractor export action currently has a Russian label.
+
 > All installation URLs are stable. Releases are published to the same URLs. Do not use Raw GitHub URLs.
 
 ## Project components
@@ -38,7 +40,7 @@ This add-on is optional. Install it when you need a diagnostic snapshot of Lampa
 
 ### Installation steps
 
-1. Open **Settings → Extensions → Add plugin**. The wording may differ between Lampa builds.
+1. Open Lampa settings, go to the Extensions/Plugins section, and choose its add-plugin action. The exact menu wording depends on the Lampa build and its configured language.
 2. Paste the required GitHub Pages URL and confirm.
 3. Restart Lampa/ByLampa.
 4. For the main plugin, open the **ByLampa ↔ Simkl** settings section.
@@ -51,8 +53,8 @@ Repeat the same steps for Watchlist and History Extractor. Plugin URLs and filen
 2. For Device/PIN authorization, choose **TV, devices & command line**.
 3. Copy the application's public **AUTH V2 Client ID**.
 4. In **ByLampa ↔ Simkl** settings, select **Simkl AUTH V2 Client ID** and enter the value.
-5. Select **Подключить Simkl** (Connect Simkl), then approve the connection on Simkl at `simkl.com/pin`. The code and URL can be copied from the authorization dialog.
-6. After connecting, enable **Отправлять прогресс в Simkl** (Send progress to Simkl) to send player events.
+5. Select the Russian UI command **Подключить Simkl**, then approve the connection on Simkl at `simkl.com/pin`. The code and URL can be copied from the authorization dialog.
+6. After connecting, enable the Russian UI option **Отправлять прогресс в Simkl** to send player events.
 
 The plugin uses Simkl AUTH V2 with `media:read media:write` permissions. **A Client Secret is not required.** AUTH V1 client IDs are not compatible.
 
@@ -68,7 +70,7 @@ The main plugin sends playback state **from ByLampa to Simkl**.
 - When the completion threshold is reached, Simkl marks the item as watched. The default threshold is **80%**; values from 50% to 100% are available.
 - Events from Lampa's internal player are tracked. Playback handed off to an external player does not expose that player's video events and is not scrobbled by this plugin.
 
-Configure the threshold with **Порог завершения в Simkl** (Simkl completion threshold). It applies when playback stops; a confirmed `ended` event counts as 100%.
+Configure the threshold with the Russian UI option **Порог завершения в Simkl**. It applies when playback stops; a confirmed `ended` event counts as 100%.
 
 ### Not implemented yet
 
@@ -99,10 +101,7 @@ The current UI can switch an item between the five Simkl statuses. A separate co
 
 ### Watchlist diagnostics
 
-The **ByLampa Simkl Watchlist** settings section provides:
-
-- **Copy Watchlist diagnostics** — copies the status read/update log to the clipboard;
-- **Clear Watchlist diagnostics** — clears the local log.
+The **ByLampa Simkl Watchlist** settings section provides localized actions. In English they are **Copy Watchlist diagnostics** and **Clear Watchlist diagnostics**; in Russian they are **Скопировать диагностику Watchlist** and **Очистить диагностику Watchlist**.
 
 The log keeps up to 120 recent events. Authorization fields and tokens are redacted before storage.
 
@@ -110,7 +109,7 @@ The log keeps up to 120 recent events. Authorization fields and tokens are redac
 
 History Extractor is a separate read-only tool for investigating Lampa's history and progress data. It creates a JSON file and **does not modify viewing history, Timeline, or watch statuses**.
 
-To run it, open **ByLampa History Extractor** settings and select **Экспортировать данные истории Lampa** (Export Lampa history data).
+To run it, open **ByLampa History Extractor** settings and select the Russian UI action **Экспортировать данные истории Lampa (v0.2.4)**.
 
 The export collects data available in the current build:
 
@@ -144,7 +143,7 @@ For playback/scrobbling issues, export the main plugin log first. For status rea
 
 ## Authorization and security
 
-By default, the access token and refresh token stay in the plugin's JavaScript memory. **Запоминать авторизацию на этом устройстве** (Remember authorization on this device) is disabled by default.
+By default, the access token and refresh token stay in the plugin's JavaScript memory. The Russian UI option **Запоминать авторизацию на этом устройстве** is disabled by default.
 
 When enabled, the main plugin stores only the refresh token in Lampa Storage so the connection can be restored after an app restart. The short-lived access token is not persisted and is refreshed when needed.
 
