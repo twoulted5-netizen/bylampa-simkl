@@ -1,14 +1,14 @@
 /*
- * @name ByLampa History Extractor v0.2.3
+ * @name ByLampa History Extractor v0.2.4
  * @description Read-only export of Lampa Timeline, local/CUB history and profile data.
- * @version 0.2.3
+ * @version 0.2.4
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.3';
+    var VERSION = '0.2.4';
     var READY_FLAG = '__bylampa_history_extractor_instance';
-    var APP_COMPONENT = 'bylampa_history_extractor_v023';
+    var APP_COMPONENT = 'bylampa_history_extractor_v024';
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-timeline-diagnostics.js';
     var PLUGIN_NAME = 'ByLampa History Extractor v' + VERSION;
@@ -822,7 +822,7 @@
             }
             else if (card.original_title) {
                 var movieHash = timelineHash(card.original_title);
-                if (movieHash) candidates.push({ hash: movieHash, season: null, episode: null });
+                if (movieHash) candidates.push({ hash: movieHash, season: null, episode: null, sources: [] });
             }
 
             var matches = [];
@@ -958,7 +958,7 @@
                 online_last_episodes_with_timeline_matches: cardMatches.filter(function (item) {
                     if (!item.local_playback || !item.local_playback.online_watched_last) return false;
                     return item.hash_candidates.some(function (candidate) {
-                        return candidate.sources.indexOf('online_watched_last') >= 0 &&
+                        return Array.isArray(candidate.sources) && candidate.sources.indexOf('online_watched_last') >= 0 &&
                             item.timeline_matches.some(function (match) { return match.hash === candidate.hash; });
                     });
                 }).length,
@@ -980,6 +980,7 @@
             'bylampa_history_extractor_v020',
             'bylampa_history_extractor_v021',
             'bylampa_history_extractor_v022',
+            'bylampa_history_extractor_v023',
             APP_COMPONENT
         ].forEach(function (id) {
             safeCall(function () { api.removeComponent(id); }, null);
@@ -1029,13 +1030,13 @@
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_history_export_v023', type: 'trigger', default: false },
+            param: { name: 'bylampa_history_export_v024', type: 'trigger', default: false },
             field: {
                 name: 'Экспортировать данные истории Lampa (v' + VERSION + ')',
                 description: 'Read-only JSON: локальные favorite/online/torrent данные, Timeline из localStorage и IndexedDB reserve, история CUB по профилям и кэши закладок. Токены и учётные данные не экспортируются.'
             },
             onChange: function (value) {
-                Lampa.Storage.set('bylampa_history_export_v023', false);
+                Lampa.Storage.set('bylampa_history_export_v024', false);
                 if (value === true || value === 'true') exportData();
             }
         });
