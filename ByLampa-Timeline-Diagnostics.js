@@ -6,13 +6,14 @@
 (function () {
     'use strict';
 
-    var VERSION = '0.2.0';
+    var VERSION = '0.2.1';
     var READY_FLAG = '__bylampa_history_extractor_instance';
-    var APP_COMPONENT = 'bylampa_history_extractor_v020';
+    var APP_COMPONENT = 'bylampa_history_extractor_v021';
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-timeline-diagnostics.js';
     var PLUGIN_NAME = 'ByLampa History Extractor';
     var MAX_HISTORY_PAGES = 500;
+    var LOCAL_HISTORY_KEYS = ['favorite', 'online_view', 'torrents_view', 'online_watched_last', 'online_last_balanser'];
     var HISTORY_GROUPS = ['history', 'viewed'];
 
     if (window[READY_FLAG] && window[READY_FLAG].version === VERSION) return;
@@ -174,43 +175,94 @@
         };
     }
 
-    function getTimelineStorageKeys(warnings) {
-        var storage = Lampa.Storage;
-        var keys = safeCall(function () {
-            return storage && typeof storage.keys === 'function' ? storage.keys() : null;
-        }, null);
-        var source = 'Lampa.Storage.keys()';
+    function isTimelineStorageKey(key) {
+        return typeof key === 'string' && /^file_view(?:_|$)/.test(key);
+    }
 
-        if (!Array.isArray(keys)) {
-            source = 'window.localStorage fallback (reserve may be missing)';
-            keys = safeCall(function () {
-                var list = [];
-                if (!window.localStorage) return list;
-                for (var i = 0; i < window.localStorage.length; i++) {
-                    list.push(window.localStorage.key(i));
-                }
-                return list;
-            }, []);
-            warnings.push('Lampa.Storage.keys() недоступен; fallback через localStorage не видит резервное хранилище.');
+    function isLocalHistoryStorageKey(key) {
+        return LOCAL_HISTORY_KEYS.indexOf(key) >= 0 || isTimelineStorageKey(key);
+    }
+
+    async function getStorageInventory(warnings) {
+        var keys = [];
+        var reserveKeys = [];
+        var source = [];
+        function addKey(key, target) {
+            if (typeof key === 'string' && target.indexOf(key) < 0) target.push(key);
         }
 
+        var storageKeys = safeCall(function () {
+            return Lampa.Storage && typeof Lampa.Storage.keys === 'function' ? Lampa.Storage.keys() : null;
+        }, null);
+        if (Array.isArray(storageKeys)) {
+            storageKeys.forEach(function (key) { addKey(key, keys); });
+            source.push('Lampa.Storage.keys');
+        }
+
+        safeCall(function () {
+            if (!window.localStorage) return;
+            for (var i = 0; i < window.localStorage.length; i++) addKey(window.localStorage.key(i), keys);
+        }, null);
+        source.push('window.localStorage');
+
+        var reserveAvailable = false;
+        if (Lampa.Cache && typeof Lampa.Cache.getData === 'function') {
+            try {
+                var reserve = await Lampa.Cache.getData('storage');
+                if (Array.isArray(reserve)) {
+                    reserveAvailable = true;
+                    reserve.forEach(function (item) {
+                        if (item && typeof item.key === 'string') {
+                            addKey(item.key, keys);
+                            addKey(item.key, reserveKeys);
+                        }
+                    });
+                    source.push('IndexedDB Cache.getData(storage)');
+                }
+                else {
+                    warnings.push('IndexedDB reserve storage вернул неожиданный формат; тип: ' +
+                        (reserve === null ? 'null' : typeof reserve) + '.');
+                }
+            }
+            catch (error) {
+                warnings.push('Не удалось перечислить резерв Lampa Storage в IndexedDB: ' +
+                    cleanString(error && (error.message || error), 220));
+            }
+        }
+        else warnings.push('Lampa.Cache.getData() недоступен; резервные ключи IndexedDB нельзя перечислить.');
+
+        return { keys: keys, reserve_keys: reserveKeys, reserve_available: reserveAvailable, source: source };
+    }
+
+    async function getTimelineStorageKeys(profiles, warnings) {
+        var inventory = await getStorageInventory(warnings);
         var unique = [];
-        keys.forEach(function (key) {
-            if (typeof key === 'string' && /^file_view(?:_|$)/.test(key) && unique.indexOf(key) < 0) unique.push(key);
+        inventory.keys.forEach(function (key) {
+            if (isTimelineStorageKey(key) && unique.indexOf(key) < 0) unique.push(key);
+        });
+
+        // Probe standard and profile-scoped keys even when key enumeration is unavailable.
+        unique.push('file_view');
+        (profiles || []).forEach(function (profile) {
+            if (profile && profile.id) unique.push('file_view_' + profile.id);
         });
 
         var activeKey = safeCall(function () {
-            return Lampa.Timeline && typeof Lampa.Timeline.filename === 'function'
-                ? Lampa.Timeline.filename()
-                : null;
+            return Lampa.Timeline && typeof Lampa.Timeline.filename === 'function' ? Lampa.Timeline.filename() : null;
         }, null);
+        if (isTimelineStorageKey(activeKey)) unique.push(activeKey);
 
-        if (typeof activeKey === 'string' && /^file_view(?:_|$)/.test(activeKey) && unique.indexOf(activeKey) < 0) {
-            unique.push(activeKey);
-        }
+        unique = unique.filter(function (key, index, all) {
+            return isTimelineStorageKey(key) && all.indexOf(key) === index;
+        }).sort();
 
-        unique.sort();
-        return { keys: unique, active_key: activeKey, source: source };
+        return {
+            keys: unique,
+            active_key: activeKey,
+            key_source: inventory.source,
+            reserve_keys: inventory.reserve_keys,
+            reserve_available: inventory.reserve_available
+        };
     }
 
     function readStorageValue(key) {
@@ -226,8 +278,8 @@
         return value;
     }
 
-    function collectTimeline(warnings) {
-        var keysInfo = getTimelineStorageKeys(warnings);
+    async function collectTimeline(profiles, warnings) {
+        var keysInfo = await getTimelineStorageKeys(profiles, warnings);
         var storages = [];
         var profileIds = [];
 
@@ -267,7 +319,9 @@
 
         return {
             active_storage_key: keysInfo.active_key || null,
-            key_source: keysInfo.source,
+            key_source: keysInfo.key_source,
+            reserve_keys_discovered: keysInfo.reserve_keys.filter(isTimelineStorageKey),
+            reserve_inventory_available: keysInfo.reserve_available,
             storage_count: storages.length,
             total_entries: storages.reduce(function (sum, item) { return sum + item.entry_count; }, 0),
             profile_ids_from_storage: profileIds,
@@ -465,40 +519,80 @@
     }
 
     function collectLocalFavorites(state, warnings) {
-        if (state.sync) {
+        // Read the device-local favorite key directly. Favorite.get() switches to
+        // CUB bookmarks when sync is enabled and would hide stale/local device data.
+        var stored = readStorageValue('favorite');
+        var groups = [];
+
+        if (isObject(stored)) {
+            var cards = Array.isArray(stored.card) ? stored.card : [];
+            HISTORY_GROUPS.forEach(function (group) {
+                var ids = Array.isArray(stored[group]) ? stored[group] : [];
+                var groupCards = ids.map(function (id) {
+                    for (var i = 0; i < cards.length; i++) {
+                        if (cards[i] && String(cards[i].id) === String(id)) return cards[i];
+                    }
+                    return null;
+                }).filter(Boolean);
+                groups.push({
+                    type: group,
+                    count: groupCards.length,
+                    cards: groupCards.map(safeHistoryCard).filter(Boolean)
+                });
+            });
             return {
-                available: false,
-                reason: 'When CUB sync is active, Favorite.get() reads the active CUB bookmark cache; all profile caches are exported separately.'
+                available: true,
+                storage_present: true,
+                source: 'Lampa.Storage.get(favorite) (localStorage or IndexedDB reserve)',
+                stored_card_count: cards.length,
+                groups: groups
             };
         }
 
-        if (!Lampa.Favorite || typeof Lampa.Favorite.get !== 'function') {
-            warnings.push('Lampa.Favorite.get() недоступен; локальные карточки истории не прочитаны.');
-            return { available: false, groups: [] };
+        if (!state.sync && Lampa.Favorite && typeof Lampa.Favorite.get === 'function') {
+            HISTORY_GROUPS.forEach(function (group) {
+                var cards = safeCall(function () { return Lampa.Favorite.get({ type: group }); }, []);
+                if (!Array.isArray(cards)) cards = [];
+                groups.push({ type: group, count: cards.length, cards: cards.map(safeHistoryCard).filter(Boolean) });
+            });
+            return {
+                available: true,
+                storage_present: false,
+                source: 'Lampa.Favorite.get() fallback',
+                stored_card_count: null,
+                groups: groups
+            };
         }
 
-        var groups = [];
-        HISTORY_GROUPS.forEach(function (group) {
-            var cards = safeCall(function () {
-                return Lampa.Favorite.get({ type: group });
-            }, null);
+        warnings.push('Локальный ключ favorite не найден или не является объектом.');
+        return { available: false, storage_present: false, source: 'Lampa.Storage.get(favorite)', groups: groups };
+    }
 
-            if (!Array.isArray(cards)) {
-                warnings.push('Не удалось получить локальную группу Favorite: ' + group);
-                cards = [];
-            }
+    async function collectLocalStores(warnings) {
+        var inventory = await getStorageInventory(warnings);
+        var keys = inventory.keys.filter(isLocalHistoryStorageKey);
+        LOCAL_HISTORY_KEYS.forEach(function (key) { if (keys.indexOf(key) < 0) keys.push(key); });
+        keys.sort();
 
-            groups.push({
-                type: group,
-                count: cards.length,
-                cards: cards.map(safeHistoryCard).filter(Boolean)
+        var stores = [];
+        keys.forEach(function (key) {
+            var value = readStorageValue(key);
+            if (value === null || typeof value === 'undefined') return;
+            var inReserve = inventory.reserve_keys.indexOf(key) >= 0 &&
+                safeCall(function () { return window.localStorage.getItem(key) === null; }, false);
+            stores.push({
+                key: key,
+                source: inReserve ? 'IndexedDB reserve via Lampa.Storage.get()' : 'Lampa.Storage.get()',
+                value: safeClone(value)
             });
         });
 
         return {
             available: true,
-            source: 'Lampa.Favorite.get() / local favorite storage',
-            groups: groups
+            key_inventory_sources: inventory.source,
+            reserve_inventory_available: inventory.reserve_available,
+            store_count: stores.length,
+            stores: stores
         };
     }
 
@@ -683,7 +777,6 @@
     async function collectData() {
         var warnings = [];
         var state = accountState();
-        var timeline = collectTimeline(warnings);
         var profileIds = [];
 
         timeline.profile_ids_from_storage.forEach(function (id) {
@@ -696,6 +789,7 @@
         }
 
         var profiles = await loadProfiles(state, warnings);
+        var timeline = await collectTimeline(profiles, warnings);
         profiles.forEach(function (profile) {
             if (profileIds.indexOf(String(profile.id)) < 0) profileIds.push(String(profile.id));
         });
@@ -708,11 +802,13 @@
         var cubHistory = await collectCubHistory(profiles, state, warnings);
         var cubBookmarks = await collectBookmarkCaches(profileIds, warnings);
         var localFavorites = collectLocalFavorites(state, warnings);
+        var localStores = await collectLocalStores(warnings);
 
         var historySources = {
             cub_history: cubHistory,
             cub_bookmarks: cubBookmarks,
-            local_favorites: localFavorites
+            local_favorites: localFavorites,
+            local_stores: localStores
         };
 
         var cardMatches = buildCardMatches(historySources, timeline);
@@ -723,7 +819,7 @@
                 version: VERSION,
                 exported_at: new Date().toISOString(),
                 read_only: true,
-                description: 'Native Lampa data: all discovered Timeline stores, CUB history per profile, per-profile bookmark caches and local Favorite history.'
+                description: 'Native Lampa data: Timeline stores from localStorage and IndexedDB reserve, local device history stores, CUB history per profile and per-profile bookmark caches.'
             },
             account: state,
             profiles: profiles,
@@ -734,6 +830,7 @@
                 favorite_get: Boolean(Lampa.Favorite && typeof Lampa.Favorite.get === 'function'),
                 account_api_load: Boolean(Lampa.Account && Lampa.Account.Api && typeof Lampa.Account.Api.load === 'function'),
                 cache_get_data: Boolean(Lampa.Cache && typeof Lampa.Cache.getData === 'function'),
+                cache_get_data_storage: Boolean(Lampa.Cache && typeof Lampa.Cache.getData === 'function'),
                 timetable_get: Boolean(Lampa.TimeTable && typeof Lampa.TimeTable.get === 'function'),
                 utils_hash: Boolean(Lampa.Utils && typeof Lampa.Utils.hash === 'function')
             },
@@ -762,6 +859,7 @@
             'bylampa_timeline_diagnostics_v010',
             'bylampa_timeline_diagnostics_v012',
             'bylampa_history_extractor_v019',
+            'bylampa_history_extractor_v020',
             APP_COMPONENT
         ].forEach(function (id) {
             safeCall(function () { api.removeComponent(id); }, null);
@@ -811,13 +909,13 @@
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_history_export_v020', type: 'trigger', default: false },
+            param: { name: 'bylampa_history_export_v021', type: 'trigger', default: false },
             field: {
                 name: 'Экспортировать данные истории Lampa',
-                description: 'Полный read-only JSON: все file_view*, история CUB по каждому профилю, кэши закладок и локальная история. Токены и учётные данные не экспортируются.'
+                description: 'Read-only JSON: локальные favorite/online/torrent данные, Timeline из localStorage и IndexedDB reserve, история CUB по профилям и кэши закладок. Токены и учётные данные не экспортируются.'
             },
             onChange: function (value) {
-                Lampa.Storage.set('bylampa_history_export_v020', false);
+                Lampa.Storage.set('bylampa_history_export_v021', false);
                 if (value === true || value === 'true') exportData();
             }
         });
@@ -837,10 +935,12 @@
             var bytes = downloadJson(payload);
             var profileCount = payload.profiles.length;
             var timelineCount = payload.timeline.total_entries;
+            var localStoreCount = payload.history.local_stores.store_count;
             var cardMatches = payload.matching.cards_with_timeline_matches;
 
             notify('Экспорт готов: Timeline ' + timelineCount +
                 ' записей; профилей ' + profileCount +
+                '; локальных хранилищ ' + localStoreCount +
                 '; карточек с совпадениями ' + cardMatches +
                 '; JSON ' + Math.round(bytes / 1024) + ' КБ.');
         }
