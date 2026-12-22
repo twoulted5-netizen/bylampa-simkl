@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.1.5
+ * @version 0.1.6
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.5';
+    var VERSION = '0.1.6';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -20,6 +20,84 @@
     var SETTINGS_COMPONENT = 'bylampa_simkl_watchlist_settings_v1';
     var MAX_DIAGNOSTIC_ENTRIES = 120;
     var diagnosticLogs = null;
+
+    var TEXT = {
+        ru: {
+            diagnostics_copied: 'Диагностика Watchlist скопирована. Вставьте текст сюда в чат.',
+            diagnostics_copy_failed: 'Не удалось скопировать диагностику. Проверьте разрешение буфера обмена.',
+            diagnostics_cleared: 'Журнал Watchlist очищен.',
+            diagnostics_clear_failed: 'Не удалось очистить журнал Watchlist.',
+            diagnostics_export_name: tr('diagnostics_export_name'),
+            diagnostics_export_description: 'Скопировать журнал чтения и изменения статусов Simkl. При ошибке отправьте скопированный текст в чат. Токены и авторизационные данные исключаются.',
+            diagnostics_clear_name: tr('diagnostics_clear_name'),
+            diagnostics_clear_description: tr('diagnostics_clear_description'),
+            main_plugin_missing: 'Основной плагин ByLampa ↔ Simkl не загружен или не предоставляет API.',
+            card_missing: 'Не удалось получить карточку Lampa.',
+            external_id_missing: 'У карточки нет поддерживаемого внешнего ID.',
+            connect_first: 'Сначала подключите Simkl.',
+            movie_status_unsupported: 'Для фильмов Simkl не поддерживает статусы «Смотрю» и «Отложено».',
+            status_watching: 'Смотрю',
+            status_planned: 'В планах',
+            status_completed: 'Просмотрено',
+            status_on_hold: 'Отложено',
+            status_dropped: 'Брошено',
+            status_changed: 'Статус Simkl изменён: ',
+            status_update_failed: 'Не удалось изменить статус в Simkl: ',
+            status_read_failed: 'Не удалось получить статус Simkl: ',
+            status_loading: 'Получаю статус из Simkl…',
+            current_status: 'Текущий статус Simkl',
+            status_already_set: 'Этот статус уже установлен в Simkl.',
+            status_menu: 'Статус Simkl',
+            context_menu: 'Управление статусом Simkl',
+            context_menu_unavailable: 'В этой сборке Lampa недоступна регистрация контекстных меню.',
+            init_failed: 'Не удалось инициализировать ByLampa Simkl Watchlist: '
+        },
+        en: {
+            diagnostics_copied: 'Watchlist diagnostics copied. Paste the text into this chat.',
+            diagnostics_copy_failed: 'Could not copy diagnostics. Check clipboard permissions.',
+            diagnostics_cleared: 'Watchlist diagnostics cleared.',
+            diagnostics_clear_failed: 'Could not clear Watchlist diagnostics.',
+            diagnostics_export_name: 'Copy Watchlist diagnostics',
+            diagnostics_export_description: 'Copy the log of Simkl status reads and updates. When an error occurs, send the copied text in chat. Tokens and authorization data are excluded.',
+            diagnostics_clear_name: 'Clear Watchlist diagnostics',
+            diagnostics_clear_description: 'Delete the stored diagnostics log.',
+            main_plugin_missing: 'The main ByLampa ↔ Simkl plugin is not loaded or does not expose its API.',
+            card_missing: 'Could not retrieve the Lampa card.',
+            external_id_missing: 'This card has no supported external ID.',
+            connect_first: 'Connect Simkl first.',
+            movie_status_unsupported: 'Simkl does not support “Watching” or “On hold” statuses for movies.',
+            status_watching: 'Watching',
+            status_planned: 'Plan to watch',
+            status_completed: 'Completed',
+            status_on_hold: 'On hold',
+            status_dropped: 'Dropped',
+            status_changed: 'Simkl status changed: ',
+            status_update_failed: 'Could not update the Simkl status: ',
+            status_read_failed: 'Could not read the Simkl status: ',
+            status_loading: 'Loading status from Simkl…',
+            current_status: 'Current Simkl status',
+            status_already_set: 'This status is already set in Simkl.',
+            status_menu: 'Simkl status',
+            context_menu: 'Manage Simkl status',
+            context_menu_unavailable: 'This Lampa build does not support context-menu registration.',
+            init_failed: 'Could not initialize ByLampa Simkl Watchlist: '
+        }
+    };
+
+    function language() {
+        try {
+            var code = String(Lampa.Storage.get('language', 'ru') || 'ru').toLowerCase().split(/[-_]/)[0];
+            return code === 'ru' ? 'ru' : 'en';
+        }
+        catch (error) {
+            return 'ru';
+        }
+    }
+
+    function tr(key) {
+        var lang = language();
+        return TEXT[lang][key] || TEXT.en[key] || key;
+    }
 
     var existing = window[READY_FLAG];
     if (existing && existing.version === VERSION && existing.state === 'initialized') return;
@@ -57,9 +135,9 @@
         if (value === null || typeof value === 'number' || typeof value === 'boolean') return value;
         if (typeof value === 'string') {
             var result = value;
-            result = result.replace(/Bearer\\s+[A-Za-z0-9._~+\\/-]+=*/gi, 'Bearer [REDACTED]');
-            result = result.replace(/((?:access_token|refresh_token|client_secret|authorization)\\s*[:=]\\s*)[^,;\\s&]+/gi, '$1[REDACTED]');
-            result = result.replace(/([?&](?:access_token|refresh_token|client_secret|authorization)=)[^&\\s]+/gi, '$1[REDACTED]');
+            result = result.replace(/Bearer\s+[A-Za-z0-9._~+\\/-]+=*/gi, 'Bearer [REDACTED]');
+            result = result.replace(/((?:access_token|refresh_token|client_secret|authorization)\s*[:=]\\s*)[^,;\\s&]+/gi, '$1[REDACTED]');
+            result = result.replace(/([?&](?:access_token|refresh_token|client_secret|authorization)=)[^&\s]+/gi, '$1[REDACTED]');
             if (result.length > 1600) result = result.slice(0, 1600) + '…';
             return result;
         }
@@ -132,10 +210,10 @@
 
     function copyDiagnosticText(value) {
         var success = function () {
-            notify('Диагностика Watchlist скопирована. Вставьте текст сюда в чат.');
+            notify(tr('diagnostics_copied'));
         };
         var failure = function () {
-            notify('Не удалось скопировать диагностику. Проверьте разрешение буфера обмена.');
+            notify(tr('diagnostics_copy_failed'));
         };
 
         try {
@@ -174,10 +252,10 @@
             if (Lampa.Storage && typeof Lampa.Storage.set === 'function') {
                 Lampa.Storage.set(DIAGNOSTICS_KEY, diagnosticLogs);
             }
-            notify('Журнал Watchlist очищен.');
+            notify(tr('diagnostics_cleared'));
         }
         catch (error) {
-            notify('Не удалось очистить журнал Watchlist.');
+            notify(tr('diagnostics_clear_failed'));
         }
     }
 
@@ -206,8 +284,8 @@
             component: SETTINGS_COMPONENT,
             param: { name: DIAGNOSTICS_EXPORT_PARAM, type: 'trigger', default: false },
             field: {
-                name: 'Скопировать диагностику Watchlist',
-                description: 'Скопировать журнал чтения и изменения статусов Simkl. При ошибке нажмите эту команду и отправьте скопированный текст в чат. Токены и авторизационные данные исключаются.'
+                name: tr('diagnostics_export_name'),
+                description: tr('diagnostics_export_description')
             },
             onChange: function (value) {
                 if (Lampa.Storage) Lampa.Storage.set(DIAGNOSTICS_EXPORT_PARAM, false);
@@ -219,8 +297,8 @@
             component: SETTINGS_COMPONENT,
             param: { name: DIAGNOSTICS_CLEAR_PARAM, type: 'trigger', default: false },
             field: {
-                name: 'Очистить диагностику Watchlist',
-                description: 'Удалить накопленный журнал диагностики.'
+                name: tr('diagnostics_clear_name'),
+                description: tr('diagnostics_clear_description')
             },
             onChange: function (value) {
                 if (Lampa.Storage) Lampa.Storage.set(DIAGNOSTICS_CLEAR_PARAM, false);
@@ -281,7 +359,7 @@
 
     function simklApiRequest(method, path, body) {
         var api = getMainApi();
-        if (!api) return Promise.reject(new Error('Основной плагин ByLampa ↔ Simkl не загружен или не предоставляет API.'));
+        if (!api) return Promise.reject(new Error(tr('main_plugin_missing')));
         return api.request(method, path, body);
     }
 
@@ -294,10 +372,10 @@
     };
 
 function simklWatchlistTarget(card) {
-        if (!isObject(card)) throw new Error('Не удалось получить карточку Lampa');
+        if (!isObject(card)) throw new Error(tr('card_missing'));
 
         var ids = cardIds(card);
-        if (!Object.keys(ids).length) throw new Error('У карточки нет поддерживаемого внешнего ID');
+        if (!Object.keys(ids).length) throw new Error(tr('external_id_missing'));
 
         var mediaType = String(card.media_type || card.type || '').toLowerCase();
         var isAnime = mediaType.indexOf('anime') >= 0 || mediaType.indexOf('аниме') >= 0 ||
@@ -453,12 +531,12 @@ function setSimklWatchlistStatus(card, status) {
         }
 
         if (!getMainApi() || !simklApi.isConnected()) {
-            notify('Сначала подключите Simkl.');
+            notify(tr('connect_first'));
             return;
         }
 
         if (target.isMovie && (status === 'watching' || status === 'hold')) {
-            notify('Для фильмов Simkl не поддерживает статусы «Смотрю» и «Отложено».');
+            notify(tr('movie_status_unsupported'));
             return;
         }
 
@@ -481,13 +559,13 @@ function setSimklWatchlistStatus(card, status) {
                 collection: target.collection,
                 result: pick(result, ['added', 'not_found', 'already_in_list'])
             });
-            var labels = { watching: 'Смотрю', plantowatch: 'В планах', completed: 'Просмотрено', hold: 'Отложено', dropped: 'Брошено' };
+            var labels = { watching: tr('status_watching'), plantowatch: tr('status_planned'), completed: tr('status_completed'), hold: tr('status_on_hold'), dropped: tr('status_dropped') };
             var cache = simklWatchlistCache();
             var block = simklWatchlistBlock(target.collection);
             delete cache[target.collection];
             delete cache[block];
             Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
-            notify('Статус Simkl изменён: ' + (labels[status] || status) + '.');
+            notify(tr('status_changed') + (labels[status] || status) + '.');
         }).catch(function (error) {
             logEvent('WARN', 'simkl.watchlist.update_failed', {
                 status: status,
@@ -497,7 +575,7 @@ function setSimklWatchlistStatus(card, status) {
                 message: cleanString(error && error.message, 180),
                 error: errorDetails(error)
             });
-            notify('Не удалось изменить статус в Simkl: ' + cleanString(error && error.message, 180));
+            notify(tr('status_update_failed') + cleanString(error && error.message, 180));
         });
     }
 
@@ -513,11 +591,11 @@ function showSimklWatchlistMenu(card) {
         }
 
         if (!simklApi.isConnected()) {
-            notify('Сначала подключите Simkl.');
+            notify(tr('connect_first'));
             return;
         }
 
-        notify('Получаю статус из Simkl…');
+        notify(tr('status_loading'));
         simklWatchlistSync(target).then(function (items) {
             var current = null;
             for (var i = 0; i < items.length; i++) {
@@ -528,11 +606,11 @@ function showSimklWatchlistMenu(card) {
             }
 
             var statuses = [
-                { title: 'Смотрю', status: 'watching' },
-                { title: 'В планах', status: 'plantowatch' },
-                { title: 'Просмотрено', status: 'completed' },
-                { title: 'Отложено', status: 'hold' },
-                { title: 'Брошено', status: 'dropped' }
+                { title: tr('status_watching'), status: 'watching' },
+                { title: tr('status_planned'), status: 'plantowatch' },
+                { title: tr('status_completed'), status: 'completed' },
+                { title: tr('status_on_hold'), status: 'hold' },
+                { title: tr('status_dropped'), status: 'dropped' }
             ];
 
             if (target.isMovie) {
@@ -545,11 +623,11 @@ function showSimklWatchlistMenu(card) {
                 var selected = current === entry.status;
                 return {
                     title: (selected ? '✓ ' : '') + entry.title,
-                    subtitle: selected ? 'Текущий статус Simkl' : '',
+                    subtitle: selected ? tr('current_status') : '',
                     selected: selected,
                     onSelect: function () {
                         if (selected) {
-                            notify('Этот статус уже установлен в Simkl.');
+                            notify(tr('status_already_set'));
                             return;
                         }
                         setSimklWatchlistStatus(card, entry.status);
@@ -558,7 +636,7 @@ function showSimklWatchlistMenu(card) {
             });
 
             Lampa.Select.show({
-                title: 'Статус Simkl',
+                title: tr('status_menu'),
                 items: itemsMenu
             });
         }).catch(function (error) {
@@ -569,7 +647,7 @@ function showSimklWatchlistMenu(card) {
                 message: cleanString(error && error.message, 180),
                 error: errorDetails(error)
             });
-            notify('Не удалось получить статус Simkl: ' + cleanString(error && error.message, 180));
+            notify(tr('status_read_failed') + cleanString(error && error.message, 180));
         });
     }
 
@@ -611,7 +689,7 @@ function showSimklWatchlistMenu(card) {
 
     function registerMenu() {
         if (!Lampa.Manifest || !Array.isArray(Lampa.Manifest.plugins)) {
-            throw new Error('В этой сборке Lampa недоступна регистрация контекстных меню.');
+            throw new Error(tr('context_menu_unavailable'));
         }
 
         for (var i = Lampa.Manifest.plugins.length - 1; i >= 0; i--) {
@@ -623,9 +701,9 @@ function showSimklWatchlistMenu(card) {
         Lampa.Manifest.plugins.push({
             id: PLUGIN_ID,
             type: 'video',
-            name: 'Статус Simkl',
+            name: tr('status_menu'),
             onContextMenu: function () {
-                return { title: 'Управление статусом Simkl' };
+                return { title: tr('context_menu') };
             },
             onContextLauch: function (card) {
                 showSimklWatchlistMenu(card);
@@ -655,7 +733,7 @@ function showSimklWatchlistMenu(card) {
         } catch (error) {
             window[READY_FLAG] = { version: VERSION, state: 'failed' };
             logEvent('ERROR', 'plugin.init_failed', { message: cleanString(error && error.message, 200) });
-            notify('Не удалось инициализировать ByLampa Simkl Watchlist: ' + cleanString(error && error.message, 180));
+            notify(tr('init_failed') + cleanString(error && error.message, 180));
         }
     }
 
