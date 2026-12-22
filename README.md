@@ -149,7 +149,7 @@ When enabled, the main plugin stores only the refresh token in Lampa Storage so 
 
 Lampa Storage is not isolated secure storage: other JavaScript code running on the same page may potentially read stored values. Enable remember authorization only on a trusted personal device. Leave it disabled on shared or untrusted devices.
 
-Disconnecting Simkl removes local tokens and initiates session revocation. Disabling remember authorization deletes the stored refresh token but does not terminate the current connection until the app is closed.
+Use the Russian UI action **Отключить Simkl** to remove local tokens and initiate session revocation. Disabling **Запоминать авторизацию на этом устройстве** deletes the stored refresh token but does not terminate the current connection until the app is closed.
 
 History Extractor does not write to history. However, its JSON contains personal viewing and profile data; do not publish it without reviewing the contents.
 
