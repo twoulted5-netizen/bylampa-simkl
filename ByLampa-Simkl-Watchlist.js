@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.1.2
+ * @version 0.1.3
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.2';
+    var VERSION = '0.1.3';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -29,6 +29,18 @@
         result = result.replace(/(Bearer\s+)[A-Za-z0-9._~+\/-]+=*/gi, '$1[REDACTED]');
         if (maxLength && result.length > maxLength) result = result.slice(0, maxLength) + '…';
         return result;
+    }
+
+    function pick(source, keys) {
+        if (!isObject(source)) return undefined;
+        var result = {};
+        keys.forEach(function (key) {
+            var value = source[key];
+            if (typeof value === 'string') result[key] = cleanString(value, 500);
+            else if (typeof value === 'number' && isFinite(value)) result[key] = value;
+            else if (typeof value === 'boolean') result[key] = value;
+        });
+        return Object.keys(result).length ? result : undefined;
     }
 
     function logEvent(level, event, details) {
