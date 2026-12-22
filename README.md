@@ -8,8 +8,8 @@ The project is being developed incrementally. The current implementation sends p
 
 | Component | Status |
 |---|---|
-| Main plugin | v0.2.14; **ByLampa ↔ Simkl**, with a persistent DEBUG switch |
-| ByLampa → Simkl | Outbound scrobbling confirmed on a real ByLampa build and Simkl account |
+| Main plugin | v0.2.15-dev; AUTH V2, scrobbling and a narrow Sync API bridge for companion plugins |
+| ByLampa → Simkl | Outbound scrobbling confirmed on a real ByLampa build and Simkl account |\n| Simkl Watchlist plugin | v0.1.0-dev; separate card context-menu plugin for reading and changing Simkl statuses; runtime test pending |
 | AUTH V2 Device/PIN | Implemented; a public AUTH V2 `client_id` is required |
 | Remember authorization | Optional refresh-token persistence; off by default |
 | Simkl → ByLampa | Not implemented; first step is to inspect the real Lampa history data model |
@@ -112,7 +112,7 @@ No write-back to Lampa's history will be attempted until the exported data model
 
 ## Repository layout
 
-- `ByLampa-Simkl.js` — main plugin source: Simkl AUTH V2, outbound scrobbling and configurable DEBUG logging.
+- `ByLampa-Simkl.js` — main plugin source: Simkl AUTH V2, outbound scrobbling, configurable DEBUG logging and the narrow companion-plugin API bridge.\n- `ByLampa-Simkl-Watchlist.js` — temporary standalone plugin for Simkl library statuses; intended to be merged into the main plugin after runtime validation.
 - `ByLampa-Timeline-Diagnostics.js` — separate read-only Lampa Timeline collector.
 - `README.md` — project status, installation and behavior.
 - `.github/workflows/deploy-pages.yml` — publishes both plugins to GitHub Pages and verifies the published bytes and JavaScript MIME type.
