@@ -30,7 +30,7 @@ async function runScenario(locale) {
     };
     values.set('language', locale);
     values.set('bylampa_simkl_watchlist_cache_v1', {
-        tv_shows: activity,
+        activity_tv_shows: activity,
         shows: [cachedEntry]
     });
 
@@ -185,7 +185,7 @@ async function runScenario(locale) {
 
     const clearedCache = values.get('bylampa_simkl_watchlist_cache_v1');
     assert.equal(clearedCache.shows, undefined, 'Removed item cache was not invalidated');
-    assert.equal(clearedCache.tv_shows, undefined, 'Activity snapshot cache was not invalidated');
+    assert.equal(clearedCache.activity_tv_shows, undefined, 'Activity snapshot cache was not invalidated');
     assert.ok(modalCloseCount >= 2, 'Confirmation dialogs did not close');
     assert.ok(notifications.includes(locale === 'ru_RU' ? 'Тайтл удалён из Simkl.' : 'Removed from Simkl.'));
 
