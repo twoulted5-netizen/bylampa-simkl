@@ -13,6 +13,7 @@ on:
       - "README.ru.md"
       - "tests/main-plugin-smoke.cjs"
       - "tests/watchlist-remove-smoke.cjs"
+      - "tests/watchlist-favorites-sync-smoke.cjs"
   workflow_dispatch:
 
 permissions:
@@ -133,6 +134,29 @@ jobs:
 
           node /tmp/watchlist-remove-smoke.cjs _site/ByLampa-Simkl-Watchlist.js
 
+          watchlist_favorites_test_api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/tests/watchlist-favorites-sync-smoke.cjs?ref=${GH_SHA}"
+
+          curl --fail --silent --show-error \
+            --retry 3 --retry-all-errors \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            "${watchlist_favorites_test_api_url}" \
+            --output /tmp/watchlist-favorites-smoke.json
+
+          python3 - <<'PY'
+          import base64
+          import json
+          import pathlib
+
+          payload = json.loads(pathlib.Path("/tmp/watchlist-favorites-smoke.json").read_text())
+          if payload.get("encoding") != "base64" or not payload.get("content"):
+              raise SystemExit("GitHub Contents API did not return the Watchlist Favorites sync smoke test")
+          source = base64.b64decode("".join(payload["content"].split()), validate=True)
+          pathlib.Path("/tmp/watchlist-favorites-sync-smoke.cjs").write_bytes(source)
+          PY
+
+          node /tmp/watchlist-favorites-sync-smoke.cjs _site/ByLampa-Simkl-Watchlist.js
 
           touch _site/.nojekyll
 
