@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Интеграция ByLampa с Simkl: отправка прогресса воспроизведения.
- * @version 0.2.14
+ * @version 0.2.15
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.14';
+    var VERSION = '0.2.15';
     var READY_FLAG = '__bylampa_simkl_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var DEBUG_LOGGING_KEY = 'bylampa_simkl_debug_enabled';
@@ -809,6 +809,43 @@
         }
 
         return refreshSimklAccessToken();
+    }
+
+    // Narrow API bridge for companion plugins. Tokens remain owned by this plugin.
+    function simklApiRequest(method, path, body) {
+        var clientId = simklClientId();
+        if (!clientId) return Promise.reject(new Error('Не задан Simkl AUTH V2 Client ID'));
+        if (typeof path !== 'string' || path.indexOf('/sync/') !== 0) {
+            return Promise.reject(new Error('Разрешены только Simkl Sync API endpoints'));
+        }
+        method = String(method || 'GET').toUpperCase();
+        if (method !== 'GET' && method !== 'POST') {
+            return Promise.reject(new Error('Метод Simkl API не разрешён'));
+        }
+
+        function send(accessToken) {
+            var query = [
+                'client_id=' + encodeURIComponent(clientId),
+                'app-name=' + encodeURIComponent(SIMKL_APP_NAME),
+                'app-version=' + encodeURIComponent(VERSION)
+            ];
+            var options = {
+                method: method,
+                headers: { 'Authorization': 'Bearer ' + accessToken }
+            };
+            if (typeof body !== 'undefined') {
+                options.headers['Content-Type'] = 'application/json';
+                options.body = JSON.stringify(body);
+            }
+            return fetch(SIMKL_API_BASE + path + '?' + query.join('&'), options).then(parseJsonResponse);
+        }
+
+        return getSimklAccessToken().then(function (token) {
+            return send(token).catch(function (error) {
+                if (error.status !== 401 || error.apiCode === 'user_token_required') throw error;
+                return refreshSimklAccessToken().then(send);
+            });
+        });
     }
 
     function simklApiPost(action, body, onSend) {
@@ -1817,7 +1854,12 @@
             clearLogs: clearLogs,
             getLastError: function () { return lastRuntimeError; },
             startSimklDeviceAuthorization: startSimklDeviceAuthorization,
-            disconnectSimkl: disconnectSimkl
+            disconnectSimkl: disconnectSimkl,
+            api: {
+                version: 1,
+                isConnected: function () { return Boolean(getSimklAuth()); },
+                request: simklApiRequest
+            }
         };
     }
 
