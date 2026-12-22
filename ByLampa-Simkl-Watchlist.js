@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.1.6
+ * @version 0.1.7
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.6';
+    var VERSION = '0.1.7';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -27,10 +27,10 @@
             diagnostics_copy_failed: 'Не удалось скопировать диагностику. Проверьте разрешение буфера обмена.',
             diagnostics_cleared: 'Журнал Watchlist очищен.',
             diagnostics_clear_failed: 'Не удалось очистить журнал Watchlist.',
-            diagnostics_export_name: tr('diagnostics_export_name'),
+            diagnostics_export_name: 'Скопировать диагностику Watchlist',
             diagnostics_export_description: 'Скопировать журнал чтения и изменения статусов Simkl. При ошибке отправьте скопированный текст в чат. Токены и авторизационные данные исключаются.',
-            diagnostics_clear_name: tr('diagnostics_clear_name'),
-            diagnostics_clear_description: tr('diagnostics_clear_description'),
+            diagnostics_clear_name: 'Очистить диагностику Watchlist',
+            diagnostics_clear_description: 'Удалить накопленный журнал диагностики.',
             main_plugin_missing: 'Основной плагин ByLampa ↔ Simkl не загружен или не предоставляет API.',
             card_missing: 'Не удалось получить карточку Lampa.',
             external_id_missing: 'У карточки нет поддерживаемого внешнего ID.',
@@ -96,7 +96,9 @@
 
     function tr(key) {
         var lang = language();
-        return TEXT[lang][key] || TEXT.en[key] || key;
+        var selected = TEXT && TEXT[lang] ? TEXT[lang][key] : undefined;
+        var fallback = TEXT && TEXT.en ? TEXT.en[key] : undefined;
+        return selected || fallback || key;
     }
 
     var existing = window[READY_FLAG];
