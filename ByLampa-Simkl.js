@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description ByLampa ↔ Simkl integration: sends playback progress to Simkl.
- * @version 0.2.19
+ * @version 0.2.20
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.19';
+    var VERSION = '0.2.20';
     var READY_FLAG = '__bylampa_simkl_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var DEBUG_LOGGING_KEY = 'bylampa_simkl_debug_enabled';
@@ -93,6 +93,7 @@
             account_plan_vip: 'VIP',
             client_id_name: 'Simkl AUTH V2 Client ID',
             client_id_description: 'Нажмите, чтобы ввести или изменить публичный Client ID приложения Simkl AUTH V2.',
+            client_id_not_set: 'Не задан',
             connect_name: 'Подключить Simkl',
             connect_description: 'Получить Device Code и подтвердить подключение на simkl.com/pin.',
             remember_name: 'Запоминать авторизацию на этом устройстве',
@@ -194,6 +195,7 @@
             account_plan_vip: 'VIP',
             client_id_name: 'Simkl AUTH V2 Client ID',
             client_id_description: 'Select to enter or change the public Client ID for your Simkl AUTH V2 application.',
+            client_id_not_set: 'Not set',
             connect_name: 'Connect Simkl',
             connect_description: 'Get a Device Code and approve the connection at simkl.com/pin.',
             remember_name: 'Remember authorization on this device',
@@ -278,6 +280,7 @@
     var simklAccountStatusPromise = null;
     var simklAccountStatusRequestId = 0;
     var simklAccountStatusElements = [];
+    var simklClientIdValueElement = null;
     var SIMKL_SCROBBLE_MIN_INTERVAL_MS = 21000;
     // Coalesce ByLampa's initial play/pause/play timeline-restore sequence into one start request.
     var SIMKL_START_SETTLE_MS = 3000;
@@ -526,6 +529,20 @@
         return String(getSetting(SIMKL_CLIENT_ID_KEY, '') || '').trim();
     }
 
+    function renderSimklClientIdValueElement(item) {
+        if (!item || typeof item.append !== 'function') return;
+
+        var valueElement = $('<div class="settings-param__value"></div>');
+        valueElement.text(simklClientId() || tr('client_id_not_set'));
+        item.append(valueElement);
+        simklClientIdValueElement = valueElement;
+    }
+
+    function updateSimklClientIdValueElement() {
+        if (!simklClientIdValueElement || typeof simklClientIdValueElement.text !== 'function') return;
+        simklClientIdValueElement.text(simklClientId() || tr('client_id_not_set'));
+    }
+
     function editSimklClientId() {
         if (!Lampa.Input || typeof Lampa.Input.edit !== 'function') {
             notify(tr('input_unavailable'));
@@ -543,6 +560,7 @@
             var clientId = String(value || '').trim();
             var previousClientId = simklClientId();
             Lampa.Storage.set(SIMKL_CLIENT_ID_KEY, clientId);
+            updateSimklClientIdValueElement();
             if (clientId !== previousClientId) clearSimklAccountStatus();
             notify(clientId ? tr('client_saved') : tr('client_cleared'));
         });
@@ -2124,28 +2142,23 @@
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_simkl_edit_client_id', type: 'trigger', default: false },
+            param: { name: 'bylampa_simkl_edit_client_id', type: 'button' },
             field: {
                 name: tr('client_id_title'),
                 description: tr('client_id_description')
             },
-            onChange: function (value) {
-                Lampa.Storage.set('bylampa_simkl_edit_client_id', false);
-                if (value === true || value === 'true') editSimklClientId();
-            }
+            onRender: renderSimklClientIdValueElement,
+            onChange: editSimklClientId
         });
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_simkl_connect', type: 'trigger', default: false },
+            param: { name: 'bylampa_simkl_connect', type: 'button' },
             field: {
                 name: tr('connect_name'),
                 description: tr('connect_description')
             },
-            onChange: function (value) {
-                Lampa.Storage.set('bylampa_simkl_connect', false);
-                if (value === true || value === 'true') startSimklDeviceAuthorization();
-            }
+            onChange: startSimklDeviceAuthorization
         });
 
         Lampa.SettingsApi.addParam({
@@ -2204,12 +2217,9 @@
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_simkl_disconnect', type: 'trigger', default: false },
+            param: { name: 'bylampa_simkl_disconnect', type: 'button' },
             field: { name: tr('disconnect_name'), description: tr('disconnect_description') },
-            onChange: function (value) {
-                Lampa.Storage.set('bylampa_simkl_disconnect', false);
-                if (value === true || value === 'true') disconnectSimkl();
-            }
+            onChange: disconnectSimkl
         });
 
         Lampa.SettingsApi.addParam({
@@ -2269,41 +2279,32 @@
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_simkl_log_export', type: 'trigger', default: false },
+            param: { name: 'bylampa_simkl_log_export', type: 'button' },
             field: {
                 name: tr('export_name'),
                 description: tr('export_description', { version: VERSION })
             },
-            onChange: function (value) {
-                if (value) exportLogs();
-                Lampa.Storage.set('bylampa_simkl_log_export', false);
-            }
+            onChange: exportLogs
         });
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_simkl_log_clear', type: 'trigger', default: false },
+            param: { name: 'bylampa_simkl_log_clear', type: 'button' },
             field: {
                 name: tr('clear_name'),
                 description: tr('clear_description')
             },
-            onChange: function (value) {
-                if (value) clearLogs();
-                Lampa.Storage.set('bylampa_simkl_log_clear', false);
-            }
+            onChange: clearLogs
         });
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_simkl_last_error', type: 'trigger', default: false },
+            param: { name: 'bylampa_simkl_last_error', type: 'button' },
             field: {
                 name: tr('last_error_name'),
                 description: tr('last_error_description')
             },
-            onChange: function (value) {
-                Lampa.Storage.set('bylampa_simkl_last_error', false);
-                if (value === true || value === 'true') showLastRuntimeError();
-            }
+            onChange: showLastRuntimeError
         });
 
         Lampa.Player.listener.follow('start', onPlayerStart);

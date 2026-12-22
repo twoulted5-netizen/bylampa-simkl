@@ -107,6 +107,17 @@ function smoke(languageValue) {
     const context = {
         window,
         Lampa,
+        $(markup) {
+            let textValue = '';
+            return {
+                markup,
+                text(value) {
+                    if (typeof value === 'undefined') return textValue;
+                    textValue = String(value);
+                    return this;
+                }
+            };
+        },
         setTimeout(callback) {
             callback();
             return 1;
@@ -121,8 +132,37 @@ function smoke(languageValue) {
     assert.equal(components.length, 1, 'Settings component was not registered exactly once');
     assert.equal(params.length, 12, 'Unexpected settings parameter count');
 
-    const connect = params.find(item => item.param && item.param.name === 'bylampa_simkl_connect');
-    assert.ok(connect, 'Connect setting is missing');
+    const setting = name => params.find(item => item.param && item.param.name === name);
+    const actionSettings = [
+        ['bylampa_simkl_edit_client_id', 'Client ID'],
+        ['bylampa_simkl_connect', 'Connect Simkl'],
+        ['bylampa_simkl_disconnect', 'Disconnect Simkl'],
+        ['bylampa_simkl_log_export', 'Export log'],
+        ['bylampa_simkl_log_clear', 'Clear log'],
+        ['bylampa_simkl_last_error', 'Show last JS error']
+    ];
+
+    for (const [name, label] of actionSettings) {
+        const item = setting(name);
+        assert.ok(item, label + ' setting is missing');
+        assert.equal(item.param.type, 'button', label + ' must be a command button, not a toggle');
+        assert.equal(typeof item.onChange, 'function', label + ' action handler is missing');
+    }
+
+    const clientId = setting('bylampa_simkl_edit_client_id');
+    assert.equal(typeof clientId.onRender, 'function', 'Client ID renderer is missing');
+    let renderedValue;
+    clientId.onRender({
+        append(element) { renderedValue = element; }
+    });
+    assert.equal(renderedValue.text(), 'Not set', 'Empty Client ID must display the localized empty state');
+    values.set('bylampa_simkl_client_id', 'test-client-id');
+    clientId.onRender({
+        append(element) { renderedValue = element; }
+    });
+    assert.equal(renderedValue.text(), 'test-client-id', 'Configured Client ID must be displayed');
+
+    const connect = setting('bylampa_simkl_connect');
     const accountStatus = params.find(item => item.param && item.param.name === 'bylampa_simkl_account_status');
     const accountRefresh = params.find(item => item.param && item.param.name === 'bylampa_simkl_account_status_refresh');
     assert.ok(accountStatus, 'Simkl account status setting is missing');
@@ -143,9 +183,11 @@ function smoke(languageValue) {
 
     if (String(languageValue).toLowerCase().startsWith('en') || String(languageValue).toLowerCase() === 'fr') {
         assert.equal(connect.field.name, 'Connect Simkl');
+        assert.equal(clientId.field.name, 'Simkl AUTH V2 Client ID');
         assert.ok(registeredText.every(value => !/[А-Яа-яЁё]/.test(String(value))), 'Russian UI text leaked into English settings');
     } else {
         assert.equal(connect.field.name, 'Подключить Simkl');
+        assert.equal(clientId.field.name, 'Simkl AUTH V2 Client ID');
     }
 
     return {
