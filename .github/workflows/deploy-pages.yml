@@ -10,6 +10,8 @@ on:
       - "ByLampa-Simkl-Watchlist.js"
       - ".github/workflows/deploy-pages.yml"
       - "README.md"
+      - "README.ru.md"
+      - "tests/main-plugin-smoke.cjs"
   workflow_dispatch:
 
 permissions:
@@ -81,6 +83,8 @@ jobs:
 
             node --check "_site/${plugin_file}"
           done
+
+          node tests/main-plugin-smoke.cjs _site/ByLampa-Simkl.js
 
           touch _site/.nojekyll
 

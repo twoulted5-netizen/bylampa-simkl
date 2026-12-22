@@ -12,7 +12,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 
 | Component | Version | Purpose |
 |---|---:|---|
-| **ByLampa ↔ Simkl** | `0.2.16` | Simkl AUTH V2 authorization and outbound playback progress from ByLampa to Simkl. |
+| **ByLampa ↔ Simkl** | `0.2.17` | Simkl AUTH V2 authorization and outbound playback progress from ByLampa to Simkl. |
 | **ByLampa Simkl Watchlist** | `0.1.10` | Read and change Simkl library statuses from ByLampa cards. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 

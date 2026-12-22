@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
- * @description Интеграция ByLampa с Simkl: отправка прогресса воспроизведения.
- * @version 0.2.16
+ * @description ByLampa ↔ Simkl integration: sends playback progress to Simkl.
+ * @version 0.2.17
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.16';
+    var VERSION = '0.2.17';
     var READY_FLAG = '__bylampa_simkl_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var DEBUG_LOGGING_KEY = 'bylampa_simkl_debug_enabled';
@@ -203,11 +203,15 @@
 
     function language() {
         try {
-            var code = String(Lampa.Storage.get('language', 'ru') || 'ru').toLowerCase().split(/[-_]/)[0];
+            var storage = window.Lampa && window.Lampa.Storage;
+            if (!storage || typeof storage.get !== 'function') return 'en';
+
+            var configuredLanguage = storage.get('language', 'en');
+            var code = String(configuredLanguage || 'en').toLowerCase().split(/[-_]/)[0];
             return code === 'ru' ? 'ru' : 'en';
         }
         catch (error) {
-            return 'ru';
+            return 'en';
         }
     }
 
