@@ -1702,7 +1702,7 @@
         }
         appendLog('WARN', 'player.external', {
             playdata: safePlayData(data),
-            note: 'Воспроизведение передано внешнему плееру; внутренние video events недоступны.'
+            note: tr('external_player_note')
         });
     }
 
@@ -2041,7 +2041,7 @@
             simkl_remember_auth_enabled: rememberSimklAuthEnabled(),
             simkl_remembered_refresh_token_present: Boolean(Lampa.Storage.get(SIMKL_REMEMBERED_REFRESH_KEY, null)),
             simkl_scrobbling_enabled: simklIsEnabled(),
-            note: 'ByLampa ↔ Simkl: AUTH V2 и scrobbling. Пользовательские токены не записываются в журнал.'
+            note: tr('log_note')
         });
 
         restoreRememberedSimklAuth();
