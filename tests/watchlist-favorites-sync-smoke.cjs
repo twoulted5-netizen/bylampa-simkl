@@ -276,6 +276,7 @@ async function runScenario(locale) {
     };
 
     vm.runInNewContext(source, context, { timeout: 3000 });
+    await new Promise(resolve => setTimeout(resolve, 950));
     assert.equal(window.__bylampa_simkl_watchlist_plugin.state, 'initialized');
 
     listener.send('activity', {
