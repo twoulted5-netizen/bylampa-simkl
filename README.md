@@ -40,6 +40,14 @@ Use this stable GitHub Pages URL in ByLampa:
 3. Restart the application.
 4. Open the **ByLampa ↔ Simkl** settings section.
 
+### Simkl Watchlist companion plugin
+
+Install the companion plugin from GitHub Pages:
+
+`https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Simkl-Watchlist.js`
+
+Keep the main integration plugin installed from its existing stable URL above. The main plugin owns Simkl authorization and exposes the restricted Sync API used by this companion plugin.
+
 ### Native Lampa History Extractor
 
 This read-only collector replaces the earlier Timeline Diagnostics export, which sampled only the active Timeline and was insufficient for resolving titles and profile boundaries.
