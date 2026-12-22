@@ -1,7 +1,7 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.1.7
+ * @version 0.1.8
  */
 (function () {
     'use strict';
