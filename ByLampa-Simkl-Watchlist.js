@@ -1,18 +1,19 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.1.1
+ * @version 0.1.2
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.1';
+    var VERSION = '0.1.2';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
     var PLUGIN_ID = 'bylampa_simkl_watchlist';
-    var EXTENSION_NAME = 'ByLampa Simkl — Статусы';
-    var EXTENSION_URL_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl/bylampa-simkl-watchlist.js';
+    var PLUGIN_NAME = 'ByLampa Simkl Watchlist v' + VERSION;
+    var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
+    var PLUGIN_FILE_MARKER = 'bylampa-simkl-watchlist.js';
 
     var existing = window[READY_FLAG];
     if (existing && existing.version === VERSION && existing.state === 'initialized') return;
@@ -363,31 +364,38 @@ function showSimklWatchlistMenu(card) {
 
 
 
-    function registerExtensionName() {
-        if (!Lampa.Storage ||
-            typeof Lampa.Storage.get !== 'function' ||
-            typeof Lampa.Storage.set !== 'function') return false;
+    function setInstalledPluginName() {
+        var plugins = Lampa.Plugins;
+        if (!plugins || typeof plugins.get !== 'function') return;
 
-        var installed = Lampa.Storage.get('plugins', []);
-        if (!Array.isArray(installed)) return false;
+        var installed = null;
+        try {
+            installed = plugins.get();
+        }
+        catch (error) {
+            return;
+        }
+        if (!Array.isArray(installed)) return;
 
         var changed = false;
-
-        installed.forEach(function (plugin) {
-            if (!isObject(plugin) || typeof plugin.url !== 'string') return;
-
-            var url = plugin.url.split(/[?#]/)[0].toLowerCase();
-            if (url.indexOf(EXTENSION_URL_MARKER) < 0) return;
-
-            var currentName = String(plugin.name || '').trim();
-            if (!currentName || /^untitled$/i.test(currentName)) {
-                plugin.name = EXTENSION_NAME;
+        installed.forEach(function (item) {
+            if (!item || typeof item.url !== 'string') return;
+            var url = item.url.toLowerCase();
+            if (url.indexOf(PLUGIN_REPO_MARKER) < 0 || url.indexOf(PLUGIN_FILE_MARKER) < 0) return;
+            if (item.name !== PLUGIN_NAME) {
+                item.name = PLUGIN_NAME;
                 changed = true;
             }
         });
 
-        if (changed) Lampa.Storage.set('plugins', installed);
-        return changed;
+        if (changed) {
+            if (typeof plugins.save === 'function') {
+                try { plugins.save(); } catch (error) {}
+            }
+            else if (Lampa.Storage && typeof Lampa.Storage.set === 'function') {
+                try { Lampa.Storage.set('plugins', installed); } catch (error) {}
+            }
+        }
     }
 
     function registerMenu() {
@@ -415,7 +423,7 @@ function showSimklWatchlistMenu(card) {
     }
 
     function init() {
-        registerExtensionName();
+        setInstalledPluginName();
         registerMenu();
         window[READY_FLAG] = {
             version: VERSION,
