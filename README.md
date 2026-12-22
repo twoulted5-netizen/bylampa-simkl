@@ -8,8 +8,9 @@ The project is being developed incrementally. The current implementation sends p
 
 | Component | Status |
 |---|---|
-| Main plugin | v0.2.14; **ByLampa ↔ Simkl**, with a persistent DEBUG switch |
+| Main plugin | v0.2.15-dev; AUTH V2, scrobbling and a narrow Sync API bridge for companion plugins |
 | ByLampa → Simkl | Outbound scrobbling confirmed on a real ByLampa build and Simkl account |
+| Simkl Watchlist plugin | v0.1.0-dev; separate card context-menu plugin for reading and changing Simkl statuses; runtime test pending |
 | AUTH V2 Device/PIN | Implemented; a public AUTH V2 `client_id` is required |
 | Remember authorization | Optional refresh-token persistence; off by default |
 | Simkl → ByLampa | Not implemented; first step is to inspect the real Lampa history data model |
@@ -26,6 +27,20 @@ On 2026-12-22, the project owner confirmed on a real ByLampa installation and Si
 The same integration stage handles playback start, pause and stop/completion events. Simkl's API write cooldown is respected; the plugin does not send periodic heartbeat requests.
 
 Earlier runtime testing also confirmed correct series identification, HTML5 playback-position capture, and automatic episode transitions. The plugin retains the last valid video position because ByLampa may reset the video element before emitting `player.destroy`.
+
+## Development split
+
+Watchlist status management is developed as a separate plugin. The existing main plugin remains installed from its stable URL and owns OAuth, tokens, refresh handling and the restricted Sync API bridge. The companion plugin uses `window.__bylampaSimkl.api`; it does not store or handle tokens.
+
+Keep the existing main-plugin installation unchanged:
+
+`https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Simkl.js`
+
+Add only the separate watchlist plugin for testing:
+
+`https://raw.githubusercontent.com/twoulted5-netizen/bylampa-simkl/feature/separate-watchlist-plugin/ByLampa-Simkl-Watchlist.js`
+
+The raw branch URL is temporary and applies only to the second plugin. After runtime validation, both components are intended to be merged into one distributable plugin.
 
 ## Installation
 
@@ -112,7 +127,7 @@ No write-back to Lampa's history will be attempted until the exported data model
 
 ## Repository layout
 
-- `ByLampa-Simkl.js` — main plugin source: Simkl AUTH V2, outbound scrobbling and configurable DEBUG logging.
+- `ByLampa-Simkl.js` — main plugin source: Simkl AUTH V2, outbound scrobbling, configurable DEBUG logging and the narrow companion-plugin API bridge.\n- `ByLampa-Simkl-Watchlist.js` — temporary standalone plugin for Simkl library statuses; intended to be merged into the main plugin after runtime validation.
 - `ByLampa-Timeline-Diagnostics.js` — separate read-only Lampa Timeline collector.
 - `README.md` — project status, installation and behavior.
 - `.github/workflows/deploy-pages.yml` — publishes both plugins to GitHub Pages and verifies the published bytes and JavaScript MIME type.
