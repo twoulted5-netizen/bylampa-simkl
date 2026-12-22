@@ -1012,7 +1012,8 @@
         if (!Object.keys(ids).length) throw new Error('У карточки нет поддерживаемого внешнего ID');
 
         var mediaType = String(card.media_type || card.type || '').toLowerCase();
-        var isAnime = mediaType.indexOf('anime') >= 0 || mediaType.indexOf('аниме') >= 0;
+        var isAnime = mediaType.indexOf('anime') >= 0 || mediaType.indexOf('аниме') >= 0 ||
+            !!(ids.anidb || ids.mal || ids.anilist || ids.kitsu || ids.animeplanet || ids.anisearch);
         var isMovie = mediaType.indexOf('movie') >= 0 || mediaType === 'film' ||
             (!card.name && !isAnime && mediaType !== 'tv' && mediaType !== 'series');
 
@@ -1177,7 +1178,8 @@
                 collection: target.collection,
                 result: pick(result, ['added', 'not_found', 'already_in_list'])
             });
-            notify('Статус отправлен в Simkl: ' + status + '.');
+            var labels = { watching: 'Смотрю', plantowatch: 'В планах', completed: 'Просмотрено', hold: 'Отложено', dropped: 'Брошено' };
+            notify('Статус Simkl изменён: ' + (labels[status] || status) + '.');
         }).catch(function (error) {
             appendLog('WARN', 'simkl.watchlist.update_failed', {
                 status: status,
