@@ -4,7 +4,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 
 **Language:** [Русский](README.ru.md) · English
 
-**UI language status:** The main ByLampa ↔ Simkl plugin currently has a Russian-only interface. Its UI labels are shown below exactly as they appear in the plugin; the surrounding English text only explains their purpose and is not an additional set of English menu labels. Watchlist is localized in Russian and English and follows Lampa's configured language. The History Extractor export action currently has a Russian label.
+**UI language:** All three plugins support Russian and English. They read the configured Lampa language (`ru` or `en`) when building their interface. The main plugin localizes settings, authorization dialogs, notifications, and diagnostics; Watchlist localizes status labels, icons' accompanying text, menus, and diagnostics; History Extractor localizes its component name, export action, progress messages, and report warnings.
 
 > All installation URLs are stable. Releases are published to the same URLs. Do not use Raw GitHub URLs.
 
@@ -12,9 +12,9 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 
 | Component | Version | Purpose |
 |---|---:|---|
-| **ByLampa ↔ Simkl** | `0.2.15` | Simkl AUTH V2 authorization and outbound playback progress from ByLampa to Simkl. |
+| **ByLampa ↔ Simkl** | `0.2.16` | Simkl AUTH V2 authorization and outbound playback progress from ByLampa to Simkl. |
 | **ByLampa Simkl Watchlist** | `0.1.10` | Read and change Simkl library statuses from ByLampa cards. Requires the main plugin. |
-| **ByLampa History Extractor** | `0.2.4` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
+| **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
 
@@ -53,8 +53,8 @@ Repeat the same steps for Watchlist and History Extractor. Plugin URLs and filen
 2. For Device/PIN authorization, choose **TV, devices & command line**.
 3. Copy the application's public **AUTH V2 Client ID**.
 4. In **ByLampa ↔ Simkl** settings, select **Simkl AUTH V2 Client ID** and enter the value.
-5. Select the Russian UI command **Подключить Simkl**, then approve the connection on Simkl at `simkl.com/pin`. The code and URL can be copied from the authorization dialog.
-6. After connecting, enable the Russian UI option **Отправлять прогресс в Simkl** to send player events.
+5. Select **Подключить Simkl** (Russian) or **Connect Simkl** (English), then approve the connection on Simkl at `simkl.com/pin`. The code and URL can be copied from the localized authorization dialog.
+6. After connecting, enable **Отправлять прогресс в Simkl** (Russian) or **Send progress to Simkl** (English) to send player events.
 
 The plugin uses Simkl AUTH V2 with `media:read media:write` permissions. **A Client Secret is not required.** AUTH V1 client IDs are not compatible.
 
@@ -70,7 +70,7 @@ The main plugin sends playback state **from ByLampa to Simkl**.
 - When the completion threshold is reached, Simkl marks the item as watched. The default threshold is **80%**; values from 50% to 100% are available.
 - Events from Lampa's internal player are tracked. Playback handed off to an external player does not expose that player's video events and is not scrobbled by this plugin.
 
-Configure the threshold with the Russian UI option **Порог завершения в Simkl**. It applies when playback stops; a confirmed `ended` event counts as 100%.
+Configure the threshold with **Порог завершения в Simkl** (Russian) or **Simkl completion threshold** (English). It applies when playback stops; a confirmed `ended` event counts as 100%.
 
 ### Not implemented yet
 
@@ -109,7 +109,7 @@ The log keeps up to 120 recent events. Authorization fields and tokens are redac
 
 History Extractor is a separate read-only tool for investigating Lampa's history and progress data. It creates a JSON file and **does not modify viewing history, Timeline, or watch statuses**.
 
-To run it, open **ByLampa History Extractor** settings and select the Russian UI action **Экспортировать данные истории Lampa (v0.2.4)**.
+To run it, open **ByLampa — Экспорт истории** (Russian) or **ByLampa History Extractor** (English) settings and select **Экспортировать данные истории Lampa (v0.2.5)** (Russian) or **Export Lampa history data (v0.2.5)** (English).
 
 The export collects data available in the current build:
 
@@ -143,13 +143,13 @@ For playback/scrobbling issues, export the main plugin log first. For status rea
 
 ## Authorization and security
 
-By default, the access token and refresh token stay in the plugin's JavaScript memory. The Russian UI option **Запоминать авторизацию на этом устройстве** is disabled by default.
+By default, the access token and refresh token stay in the plugin's JavaScript memory. **Запоминать авторизацию на этом устройстве** (Russian) / **Remember authorization on this device** (English) is disabled by default.
 
 When enabled, the main plugin stores only the refresh token in Lampa Storage so the connection can be restored after an app restart. The short-lived access token is not persisted and is refreshed when needed.
 
 Lampa Storage is not isolated secure storage: other JavaScript code running on the same page may potentially read stored values. Enable remember authorization only on a trusted personal device. Leave it disabled on shared or untrusted devices.
 
-Use the Russian UI action **Отключить Simkl** to remove local tokens and initiate session revocation. Disabling **Запоминать авторизацию на этом устройстве** deletes the stored refresh token but does not terminate the current connection until the app is closed.
+Use **Отключить Simkl** (Russian) / **Disconnect Simkl** (English) to remove local tokens and initiate session revocation. Disabling **Запоминать авторизацию на этом устройстве** / **Remember authorization on this device** deletes the stored refresh token but does not terminate the current connection until the app is closed.
 
 History Extractor does not write to history. However, its JSON contains personal viewing and profile data; do not publish it without reviewing the contents.
 
