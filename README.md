@@ -28,6 +28,17 @@ The same integration stage handles playback start, pause and stop/completion eve
 
 Earlier runtime testing also confirmed correct series identification, HTML5 playback-position capture, and automatic episode transitions. The plugin retains the last valid video position because ByLampa may reset the video element before emitting `player.destroy`.
 
+## Development split
+
+During development, Simkl watchlist status management is kept in a separate plugin so it can be tested without changing the established scrobbling flow. The main plugin owns OAuth, tokens, refresh handling and the restricted Sync API bridge. The companion plugin uses `window.__bylampaSimkl.api` and does not store or handle tokens.
+
+For testing this branch, install the development main plugin first, then the watchlist plugin:
+
+- Main plugin development build: `https://raw.githubusercontent.com/twoulted5-netizen/bylampa-simkl/feature/separate-watchlist-plugin/ByLampa-Simkl.js`
+- Separate watchlist plugin: `https://raw.githubusercontent.com/twoulted5-netizen/bylampa-simkl/feature/separate-watchlist-plugin/ByLampa-Simkl-Watchlist.js`
+
+These temporary branch URLs do not replace the stable installation URL. After runtime validation, the two components are intended to be merged into one distributable plugin.
+
 ## Installation
 
 ### Main integration plugin
