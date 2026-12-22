@@ -104,7 +104,14 @@
             remember_enabled: 'Настройка включена. Авторизация сохранится после следующего подключения Simkl.',
             remember_removed: 'Сохранённый refresh token удалён. Текущее подключение останется активным до закрытия ByLampa.',
             js_error_no_text: 'без текста',
-            log_cleared_by_user: 'Журнал очищен пользователем.'
+            log_cleared_by_user: 'Журнал очищен пользователем.',
+            copy_code_success: 'Код Simkl скопирован.',
+            copy_code_failure: 'Не удалось скопировать код. Он остаётся на экране.',
+            copy_link_success: 'Ссылка Simkl скопирована.',
+            copy_link_failure: 'Не удалось скопировать ссылку.',
+            line_suffix: ' (строка {line})',
+            external_player_note: tr('external_player_note'),
+            log_note: tr('log_note')
         },
         en: {
             input_unavailable: 'Text input is not available in this Lampa build.',
@@ -183,7 +190,14 @@
             remember_enabled: 'The option is enabled. Authorization will be saved after the next Simkl connection.',
             remember_removed: 'The stored refresh token was removed. The current connection remains active until ByLampa closes.',
             js_error_no_text: 'no message',
-            log_cleared_by_user: 'Log cleared by user.'
+            log_cleared_by_user: 'Log cleared by user.',
+            copy_code_success: 'Simkl code copied.',
+            copy_code_failure: 'Could not copy the code. It remains visible in the dialog.',
+            copy_link_success: 'Simkl link copied.',
+            copy_link_failure: 'Could not copy the link.',
+            line_suffix: ' (line {line})',
+            external_player_note: 'Playback was handed off to an external player; internal video events are unavailable.',
+            log_note: 'ByLampa ↔ Simkl: AUTH V2 and scrobbling. User tokens are never written to the log.'
         }
     };
 
@@ -813,13 +827,13 @@
                     {
                         name: tr('copy_code'),
                         onSelect: function () {
-                            copySimklAuthValue(userCode, 'Код Simkl скопирован.', 'Не удалось скопировать код. Он остаётся на экране.');
+                            copySimklAuthValue(userCode, tr('copy_code_success'), tr('copy_code_failure'));
                         }
                     },
                     {
                         name: tr('copy_link'),
                         onSelect: function () {
-                            copySimklAuthValue(verificationUrl, 'Ссылка Simkl скопирована.', 'Не удалось скопировать ссылку.');
+                            copySimklAuthValue(verificationUrl, tr('copy_link_success'), tr('copy_link_failure'));
                         }
                     },
                     {
@@ -1746,7 +1760,7 @@
         lastRuntimeError = details;
         appendLog('ERROR', 'runtime.error', details);
 
-        var suffix = details.line ? ' (строка ' + details.line + ')' : '';
+        var suffix = details.line ? tr('line_suffix', { line: details.line }) : '';
         notify(tr('runtime_error', { message: details.message || tr('js_error_no_text'), suffix: suffix }));
     }
 
@@ -1788,8 +1802,8 @@
             return;
         }
 
-        var message = lastRuntimeError.message || 'Нет текста ошибки';
-        if (lastRuntimeError.line) message += ' (строка ' + lastRuntimeError.line + ')';
+        var message = lastRuntimeError.message || tr('js_error_no_text');
+        if (lastRuntimeError.line) message += tr('line_suffix', { line: lastRuntimeError.line });
         notify(message);
     }
 
