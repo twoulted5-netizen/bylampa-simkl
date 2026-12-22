@@ -7,6 +7,7 @@ on:
     paths:
       - "ByLampa-Simkl.js"
       - "ByLampa-Timeline-Diagnostics.js"
+      - "ByLampa-Simkl-Watchlist.js"
       - ".github/workflows/deploy-pages.yml"
       - "README.md"
   workflow_dispatch:
@@ -42,7 +43,7 @@ jobs:
 
           mkdir -p _site
 
-          for plugin_file in ByLampa-Simkl.js ByLampa-Timeline-Diagnostics.js; do
+          for plugin_file in ByLampa-Simkl.js ByLampa-Timeline-Diagnostics.js ByLampa-Simkl-Watchlist.js; do
             api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/${plugin_file}?ref=${GH_SHA}"
 
             curl --fail --silent --show-error \
