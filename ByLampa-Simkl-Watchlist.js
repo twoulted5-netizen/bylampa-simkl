@@ -1103,8 +1103,8 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
             try {
                 tmdb.get(method, {}, function (data) {
-                    if (isObject(data) && data.id) resolve(data);
-                    else reject(new Error('TMDB returned an incomplete card.'));
+                    if (isObject(data)) resolve(data);
+                    else reject(new Error('TMDB returned an incomplete response.'));
                 }, function () {
                     reject(new Error('TMDB lookup failed.'));
                 }, { life: 10080 });
@@ -1148,6 +1148,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
         function loadDetails(id) {
             return tmdbGet(method + '/' + encodeURIComponent(String(id))).then(function (card) {
+                if (!card.id) throw new Error('TMDB returned an incomplete media card.');
                 card.media_type = collection === 'anime' ? 'anime' : method;
                 card.ids = copySimklIds(card.ids);
                 Object.keys(ids).forEach(function (key) {
@@ -1517,6 +1518,21 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         if (cached && cached.entry && cached.entry.status === 'plantowatch') active = true;
         addSimklFavoriteSuppression(state, target.collection, target.item.ids, active);
         saveSimklFavoritesState(state);
+
+        if (!cached && simklApi.isConnected()) {
+            simklWatchlistSyncCached({ collection: target.collection }).then(function (items) {
+                var currentStatus = simklStatusFromItems(items, target);
+                if (currentStatus === 'plantowatch') {
+                    addSimklFavoriteSuppression(state, target.collection, target.item.ids, true);
+                    saveSimklFavoritesState(state);
+                }
+            }).catch(function (error) {
+                logEvent('WARN', 'favorites.local_remove_status_lookup_failed', {
+                    collection: target.collection,
+                    message: cleanString(error && error.message || error, 180)
+                });
+            });
+        }
 
         logEvent('INFO', 'favorites.local_remove_hidden', {
             collection: target.collection,
