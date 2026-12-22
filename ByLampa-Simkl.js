@@ -811,13 +811,14 @@
         return refreshSimklAccessToken();
     }
 
-    // Narrow API bridge for companion plugins. Tokens remain owned by this plugin.
+    // Companion-plugin bridge: keep credentials and token refresh inside the main plugin.
     function simklApiRequest(method, path, body) {
         var clientId = simklClientId();
         if (!clientId) return Promise.reject(new Error('Не задан Simkl AUTH V2 Client ID'));
         if (typeof path !== 'string' || path.indexOf('/sync/') !== 0) {
             return Promise.reject(new Error('Разрешены только Simkl Sync API endpoints'));
         }
+
         method = String(method || 'GET').toUpperCase();
         if (method !== 'GET' && method !== 'POST') {
             return Promise.reject(new Error('Метод Simkl API не разрешён'));
@@ -837,7 +838,8 @@
                 options.headers['Content-Type'] = 'application/json';
                 options.body = JSON.stringify(body);
             }
-            return fetch(SIMKL_API_BASE + path + (path.indexOf('?') >= 0 ? '&' : '?') + query.join('&'), options).then(parseJsonResponse);
+            var separator = path.indexOf('?') >= 0 ? '&' : '?';
+            return fetch(SIMKL_API_BASE + path + separator + query.join('&'), options).then(parseJsonResponse);
         }
 
         return getSimklAccessToken().then(function (token) {
