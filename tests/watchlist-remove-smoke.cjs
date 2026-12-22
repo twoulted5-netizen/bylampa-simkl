@@ -12,7 +12,7 @@ async function runScenario(locale) {
     const versionRuntime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(versionHeader && versionRuntime, 'Watchlist version metadata is missing');
     assert.equal(versionHeader[1], versionRuntime[1]);
-    assert.equal(versionRuntime[1], '0.1.11');
+    assert.equal(versionRuntime[1], '0.2.0');
 
     const values = new Map();
     const activity = {
