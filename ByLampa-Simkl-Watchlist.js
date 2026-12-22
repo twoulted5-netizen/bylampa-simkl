@@ -482,6 +482,11 @@ function simklWatchlistBlock(type) {
     }
 
 
+function simklWatchlistSnapshotKey(type) {
+        return 'activity_' + simklWatchlistBlock(type);
+    }
+
+
 function simklWatchlistCache() {
         var value = Lampa.Storage.get(SIMKL_WATCHLIST_CACHE_KEY, {});
         return isObject(value) ? value : {};
@@ -553,7 +558,7 @@ function currentSimklAccountId() {
         if (String(cache.account_id || '') === accountId) return false;
 
         var previousAccountId = cache.account_id || '';
-        ['shows', 'movies', 'anime', 'tv_shows'].forEach(function (key) {
+        ['shows', 'movies', 'anime', 'tv_shows', 'activity_tv_shows', 'activity_movies', 'activity_anime'].forEach(function (key) {
             delete cache[key];
         });
         cache.account_id = accountId;
@@ -572,9 +577,10 @@ function currentSimklAccountId() {
     function simklWatchlistSync(target) {
         ensureSimklWatchlistCacheAccount();
         var type = target.collection;
+        var snapshotKey = simklWatchlistSnapshotKey(type);
         var block = simklWatchlistBlock(type);
         var cache = simklWatchlistCache();
-        var cachedSnapshot = cache[block];
+        var cachedSnapshot = cache[snapshotKey];
         var cachedItems = cache[type];
         var previous = isObject(cachedSnapshot) ? cachedSnapshot : null;
         var previousItems = Array.isArray(cachedItems) ? cachedItems : [];
@@ -602,7 +608,7 @@ function currentSimklAccountId() {
                 return simklApi.request('GET', '/sync/all-items/' + type).then(function (response) {
                     var items = response && Array.isArray(response[type]) ? response[type] : [];
                     cache[type] = items;
-                    cache[block] = nowSnapshot;
+                    cache[snapshotKey] = nowSnapshot;
                     Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
                     return items;
                 });
@@ -648,7 +654,7 @@ function currentSimklAccountId() {
                 });
             }).then(function (items) {
                 cache[type] = items;
-                cache[block] = nowSnapshot;
+                cache[snapshotKey] = nowSnapshot;
                 Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
                 return items;
             });
@@ -699,7 +705,7 @@ function clearSimklWatchlistCache(target) {
         try {
             var cache = simklWatchlistCache();
             delete cache[target.collection];
-            delete cache[simklWatchlistBlock(target.collection)];
+            delete cache[simklWatchlistSnapshotKey(target.collection)];
             Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
         }
         catch (error) {
@@ -827,9 +833,9 @@ function setSimklWatchlistStatus(card, status, onUpdated) {
             });
             var labels = { watching: tr('status_watching'), plantowatch: tr('status_planned'), completed: tr('status_completed'), hold: tr('status_on_hold'), dropped: tr('status_dropped') };
             var cache = simklWatchlistCache();
-            var block = simklWatchlistBlock(target.collection);
+            var snapshotKey = simklWatchlistSnapshotKey(target.collection);
             delete cache[target.collection];
-            delete cache[block];
+            delete cache[snapshotKey];
             Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
             invalidateSimklWatchlistSync(target.collection);
             if (typeof onUpdated === 'function') onUpdated(status);
