@@ -91,6 +91,14 @@
         return api.request(method, path, body);
     }
 
+    var simklApi = {
+        isConnected: function () {
+            var api = getMainApi();
+            return Boolean(api && api.isConnected());
+        },
+        request: simklApiRequest
+    };
+
 function simklWatchlistTarget(card) {
         if (!isObject(card)) throw new Error('Не удалось получить карточку Lampa');
 
