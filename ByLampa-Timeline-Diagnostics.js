@@ -6,12 +6,12 @@
 (function () {
     'use strict';
 
-    var VERSION = '0.2.1';
+    var VERSION = '0.2.2';
     var READY_FLAG = '__bylampa_history_extractor_instance';
-    var APP_COMPONENT = 'bylampa_history_extractor_v021';
+    var APP_COMPONENT = 'bylampa_history_extractor_v022';
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-timeline-diagnostics.js';
-    var PLUGIN_NAME = 'ByLampa History Extractor';
+    var PLUGIN_NAME = 'ByLampa History Extractor v' + VERSION;
     var MAX_HISTORY_PAGES = 500;
     var LOCAL_HISTORY_KEYS = ['favorite', 'online_view', 'torrents_view', 'online_watched_last', 'online_last_balanser'];
     var HISTORY_GROUPS = ['history', 'viewed'];
@@ -777,6 +777,10 @@
     async function collectData() {
         var warnings = [];
         var state = accountState();
+
+        // Profiles must be loaded before Timeline so profile-scoped stores can be discovered.
+        var profiles = await loadProfiles(state, warnings);
+        var timeline = await collectTimeline(profiles, warnings);
         var profileIds = [];
 
         timeline.profile_ids_from_storage.forEach(function (id) {
@@ -788,8 +792,6 @@
             profileIds.push(String(state.active_profile.id));
         }
 
-        var profiles = await loadProfiles(state, warnings);
-        var timeline = await collectTimeline(profiles, warnings);
         profiles.forEach(function (profile) {
             if (profileIds.indexOf(String(profile.id)) < 0) profileIds.push(String(profile.id));
         });
@@ -860,6 +862,7 @@
             'bylampa_timeline_diagnostics_v012',
             'bylampa_history_extractor_v019',
             'bylampa_history_extractor_v020',
+            'bylampa_history_extractor_v021',
             APP_COMPONENT
         ].forEach(function (id) {
             safeCall(function () { api.removeComponent(id); }, null);
@@ -909,13 +912,13 @@
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_history_export_v021', type: 'trigger', default: false },
+            param: { name: 'bylampa_history_export_v022', type: 'trigger', default: false },
             field: {
-                name: 'Экспортировать данные истории Lampa',
+                name: 'Экспортировать данные истории Lampa (v' + VERSION + ')',
                 description: 'Read-only JSON: локальные favorite/online/torrent данные, Timeline из localStorage и IndexedDB reserve, история CUB по профилям и кэши закладок. Токены и учётные данные не экспортируются.'
             },
             onChange: function (value) {
-                Lampa.Storage.set('bylampa_history_export_v021', false);
+                Lampa.Storage.set('bylampa_history_export_v022', false);
                 if (value === true || value === 'true') exportData();
             }
         });
