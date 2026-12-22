@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description ByLampa ↔ Simkl integration: sends playback progress to Simkl.
- * @version 0.2.18
+ * @version 0.2.19
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.18';
+    var VERSION = '0.2.19';
     var READY_FLAG = '__bylampa_simkl_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var DEBUG_LOGGING_KEY = 'bylampa_simkl_debug_enabled';
@@ -622,7 +622,7 @@
     function formatSimklAccountCheckedAt(value) {
         var date = new Date(value);
         if (!isFinite(date.getTime())) return String(value || '');
-        return date.toLocaleString(language() === 'ru' ? 'ru-RU' : 'en-US');
+        return Lampa.Utils.parseTime(date.getTime()).briefly;
     }
 
     function simklAccountStatusDescription() {
