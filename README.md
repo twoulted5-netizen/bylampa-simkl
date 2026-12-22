@@ -9,7 +9,7 @@ The project is being developed incrementally. The current implementation sends p
 | Component | Status |
 |---|---|
 | Main plugin | v0.2.15-dev; AUTH V2, scrobbling and a narrow Sync API bridge for companion plugins |
-| ByLampa → Simkl | Outbound scrobbling confirmed on a real ByLampa build and Simkl account 
+| ByLampa → Simkl | Outbound scrobbling confirmed on a real ByLampa build and Simkl account |
 | Simkl Watchlist plugin | v0.1.0-dev; separate card context-menu plugin for reading and changing Simkl statuses; runtime test pending |
 | AUTH V2 Device/PIN | Implemented; a public AUTH V2 `client_id` is required |
 | Remember authorization | Optional refresh-token persistence; off by default |
