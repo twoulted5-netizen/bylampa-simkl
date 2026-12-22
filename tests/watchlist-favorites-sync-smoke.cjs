@@ -300,6 +300,12 @@ async function runScenario(locale) {
     );
 
     const syncStateKey = 'bylampa_simkl_favorites_sync_v1';
+    const simklCache = store.get('bylampa_simkl_watchlist_cache_v1');
+    assert.ok(Array.isArray(simklCache.movies), 'Movie list cache was overwritten by its activity snapshot');
+    assert.ok(Array.isArray(simklCache.anime), 'Anime list cache was overwritten by its activity snapshot');
+    assert.ok(simklCache.activity_movies && typeof simklCache.activity_movies === 'object', 'Movie activity snapshot was not stored separately');
+    assert.ok(simklCache.activity_anime && typeof simklCache.activity_anime === 'object', 'Anime activity snapshot was not stored separately');
+
     const linkState = store.get(syncStateKey);
     assert.equal(linkState.account_id, '42');
     assert.equal(linkState.links['shows:501'].imported, true, 'Imported show ownership was not recorded');
@@ -369,6 +375,13 @@ async function runScenario(locale) {
         apiCalls.some(call => call.method === 'POST' && call.path === '/sync/history/remove'),
         false,
         'Watch Later reconciliation must not delete Simkl library/history records'
+    );
+
+    const diagnostics = store.get('bylampa_simkl_watchlist_diagnostics_v1', []);
+    assert.equal(
+        diagnostics.some(item => item.event === 'simkl.watchlist.cache_reset'),
+        false,
+        'Media item cache and activity snapshot keys must remain separate across syncs'
     );
 
     return {
