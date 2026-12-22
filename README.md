@@ -30,14 +30,17 @@ Earlier runtime testing also confirmed correct series identification, HTML5 play
 
 ## Development split
 
-During development, Simkl watchlist status management is kept in a separate plugin so it can be tested without changing the established scrobbling flow. The main plugin owns OAuth, tokens, refresh handling and the restricted Sync API bridge. The companion plugin uses `window.__bylampaSimkl.api` and does not store or handle tokens.
+Watchlist status management is developed as a separate plugin. The existing main plugin remains installed from its stable URL and owns OAuth, tokens, refresh handling and the restricted Sync API bridge. The companion plugin uses `window.__bylampaSimkl.api`; it does not store or handle tokens.
 
-For testing this branch, install the development main plugin first, then the watchlist plugin:
+Keep the existing main-plugin installation unchanged:
 
-- Main plugin development build: `https://raw.githubusercontent.com/twoulted5-netizen/bylampa-simkl/feature/separate-watchlist-plugin/ByLampa-Simkl.js`
-- Separate watchlist plugin: `https://raw.githubusercontent.com/twoulted5-netizen/bylampa-simkl/feature/separate-watchlist-plugin/ByLampa-Simkl-Watchlist.js`
+`https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Simkl.js`
 
-These temporary branch URLs do not replace the stable installation URL. After runtime validation, the two components are intended to be merged into one distributable plugin.
+Add only the separate watchlist plugin for testing:
+
+`https://raw.githubusercontent.com/twoulted5-netizen/bylampa-simkl/feature/separate-watchlist-plugin/ByLampa-Simkl-Watchlist.js`
+
+The raw branch URL is temporary and applies only to the second plugin. After runtime validation, both components are intended to be merged into one distributable plugin.
 
 ## Installation
 
