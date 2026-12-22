@@ -1011,7 +1011,8 @@
 
         var mediaType = String(card.media_type || card.type || '').toLowerCase();
         var isAnime = mediaType.indexOf('anime') >= 0 || mediaType.indexOf('аниме') >= 0;
-        var isMovie = mediaType.indexOf('movie') >= 0 || (!card.name && mediaType === 'film');
+        var isMovie = mediaType.indexOf('movie') >= 0 || mediaType === 'film' ||
+            (!card.name && !isAnime && mediaType !== 'tv' && mediaType !== 'series');
 
         var item = { ids: ids };
         var title = card.title || card.name || card.original_title || card.original_name;
