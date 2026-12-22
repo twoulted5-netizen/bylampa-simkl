@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.1.3
+ * @version 0.1.4
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.3';
+    var VERSION = '0.1.4';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -14,6 +14,12 @@
     var PLUGIN_NAME = 'ByLampa Simkl Watchlist v' + VERSION;
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
     var PLUGIN_FILE_MARKER = 'bylampa-simkl-watchlist.js';
+    var DIAGNOSTICS_KEY = 'bylampa_simkl_watchlist_diagnostics_v1';
+    var DIAGNOSTICS_EXPORT_PARAM = 'bylampa_simkl_watchlist_export_diagnostics';
+    var DIAGNOSTICS_CLEAR_PARAM = 'bylampa_simkl_watchlist_clear_diagnostics';
+    var SETTINGS_COMPONENT = 'bylampa_simkl_watchlist_settings_v1';
+    var MAX_DIAGNOSTIC_ENTRIES = 120;
+    var diagnosticLogs = null;
 
     var existing = window[READY_FLAG];
     if (existing && existing.version === VERSION && existing.state === 'initialized') return;
@@ -43,13 +49,186 @@
         return Object.keys(result).length ? result : undefined;
     }
 
+    function sanitizeDiagnosticValue(value, depth, key) {
+        if (depth > 8) return '[MAX_DEPTH]';
+        if (key && /(access.?token|refresh.?token|authorization|client.?secret|password)/i.test(key)) {
+            return '[REDACTED]';
+        }
+        if (value === null || typeof value === 'number' || typeof value === 'boolean') return value;
+        if (typeof value === 'string') {
+            var result = value;
+            result = result.replace(/Bearer\\s+[A-Za-z0-9._~+\\/-]+=*/gi, 'Bearer [REDACTED]');
+            result = result.replace(/((?:access_token|refresh_token|client_secret|authorization)\\s*[:=]\\s*)[^,;\\s&]+/gi, '$1[REDACTED]');
+            result = result.replace(/([?&](?:access_token|refresh_token|client_secret|authorization)=)[^&\\s]+/gi, '$1[REDACTED]');
+            if (result.length > 1600) result = result.slice(0, 1600) + '…';
+            return result;
+        }
+        if (Array.isArray(value)) {
+            return value.slice(0, 30).map(function (item) {
+                return sanitizeDiagnosticValue(item, depth + 1, '');
+            });
+        }
+        if (isObject(value)) {
+            var safe = {};
+            Object.keys(value).slice(0, 50).forEach(function (name) {
+                safe[name] = sanitizeDiagnosticValue(value[name], depth + 1, name);
+            });
+            return safe;
+        }
+        return String(value);
+    }
+
+    function getDiagnosticLogs() {
+        if (Array.isArray(diagnosticLogs)) return diagnosticLogs;
+        diagnosticLogs = [];
+        try {
+            var stored = Lampa.Storage && Lampa.Storage.get
+                ? Lampa.Storage.get(DIAGNOSTICS_KEY, [])
+                : [];
+            if (Array.isArray(stored)) diagnosticLogs = stored.slice(-MAX_DIAGNOSTIC_ENTRIES);
+        }
+        catch (error) {}
+        return diagnosticLogs;
+    }
+
     function logEvent(level, event, details) {
+        var entry = {
+            timestamp: new Date().toISOString(),
+            plugin_version: VERSION,
+            level: level,
+            event: event,
+            details: sanitizeDiagnosticValue(details || {}, 0, '')
+        };
+
+        try {
+            var logs = getDiagnosticLogs();
+            logs.push(entry);
+            if (logs.length > MAX_DIAGNOSTIC_ENTRIES) {
+                logs.splice(0, logs.length - MAX_DIAGNOSTIC_ENTRIES);
+            }
+            if (Lampa.Storage && typeof Lampa.Storage.set === 'function') {
+                Lampa.Storage.set(DIAGNOSTICS_KEY, logs);
+            }
+        }
+        catch (error) {}
+
         try {
             var method = level === 'WARN' || level === 'ERROR' ? 'warn' : 'info';
             if (window.console && typeof console[method] === 'function') {
-                console[method]('[ByLampa Simkl Watchlist]', event, details || {});
+                console[method]('[ByLampa Simkl Watchlist]', event, entry.details);
             }
         } catch (error) {}
+    }
+
+    function errorDetails(error) {
+        return {
+            name: cleanString(error && error.name || 'Error', 100),
+            message: cleanString(error && error.message || error || 'Unknown error', 1000),
+            http_status: error && error.status || 0,
+            api_code: cleanString(error && error.apiCode || '', 180),
+            stack: cleanString(error && error.stack || '', 1800)
+        };
+    }
+
+    function copyDiagnosticText(value) {
+        var success = function () {
+            notify('Диагностика Watchlist скопирована. Вставьте текст сюда в чат.');
+        };
+        var failure = function () {
+            notify('Не удалось скопировать диагностику. Проверьте разрешение буфера обмена.');
+        };
+
+        try {
+            if (Lampa.Utils && typeof Lampa.Utils.copyTextToClipboard === 'function') {
+                Lampa.Utils.copyTextToClipboard(value, success, failure);
+                return;
+            }
+        }
+        catch (error) {}
+
+        try {
+            if (window.navigator && navigator.clipboard &&
+                typeof navigator.clipboard.writeText === 'function') {
+                navigator.clipboard.writeText(value).then(success).catch(failure);
+                return;
+            }
+        }
+        catch (error) {}
+
+        failure();
+    }
+
+    function exportDiagnostics() {
+        var payload = {
+            plugin: 'ByLampa Simkl Watchlist',
+            version: VERSION,
+            exported_at: new Date().toISOString(),
+            entries: getDiagnosticLogs()
+        };
+        copyDiagnosticText(JSON.stringify(payload, null, 2));
+    }
+
+    function clearDiagnostics() {
+        diagnosticLogs = [];
+        try {
+            if (Lampa.Storage && typeof Lampa.Storage.set === 'function') {
+                Lampa.Storage.set(DIAGNOSTICS_KEY, diagnosticLogs);
+            }
+            notify('Журнал Watchlist очищен.');
+        }
+        catch (error) {
+            notify('Не удалось очистить журнал Watchlist.');
+        }
+    }
+
+    function installSettings() {
+        var api = Lampa.SettingsApi;
+        if (!api || typeof api.addComponent !== 'function' ||
+            typeof api.addParam !== 'function') {
+            logEvent('WARN', 'settings.unavailable', {});
+            return;
+        }
+
+        try {
+            if (typeof api.removeComponent === 'function') {
+                api.removeComponent(SETTINGS_COMPONENT);
+            }
+        }
+        catch (error) {}
+
+        api.addComponent({
+            component: SETTINGS_COMPONENT,
+            name: 'ByLampa Simkl Watchlist',
+            icon: ''
+        });
+
+        api.addParam({
+            component: SETTINGS_COMPONENT,
+            param: { name: DIAGNOSTICS_EXPORT_PARAM, type: 'trigger', default: false },
+            field: {
+                name: 'Скопировать диагностику Watchlist',
+                description: 'Скопировать журнал чтения и изменения статусов Simkl. При ошибке нажмите эту команду и отправьте скопированный текст в чат. Токены и авторизационные данные исключаются.'
+            },
+            onChange: function (value) {
+                if (Lampa.Storage) Lampa.Storage.set(DIAGNOSTICS_EXPORT_PARAM, false);
+                if (value === true || value === 'true') exportDiagnostics();
+            }
+        });
+
+        api.addParam({
+            component: SETTINGS_COMPONENT,
+            param: { name: DIAGNOSTICS_CLEAR_PARAM, type: 'trigger', default: false },
+            field: {
+                name: 'Очистить диагностику Watchlist',
+                description: 'Удалить накопленный журнал диагностики.'
+            },
+            onChange: function (value) {
+                if (Lampa.Storage) Lampa.Storage.set(DIAGNOSTICS_CLEAR_PARAM, false);
+                if (value === true || value === 'true') clearDiagnostics();
+            }
+        });
+
+        logEvent('INFO', 'settings.registered', { component: SETTINGS_COMPONENT });
     }
 
     function notify(message) {
@@ -297,7 +476,8 @@ function setSimklWatchlistStatus(card, status) {
                 collection: target.collection,
                 http_status: error.status || 0,
                 api_code: error.apiCode || '',
-                message: cleanString(error && error.message, 180)
+                message: cleanString(error && error.message, 180),
+                error: errorDetails(error)
             });
             notify('Не удалось изменить статус в Simkl: ' + cleanString(error && error.message, 180));
         });
@@ -368,7 +548,8 @@ function showSimklWatchlistMenu(card) {
                 collection: target.collection,
                 http_status: error.status || 0,
                 api_code: error.apiCode || '',
-                message: cleanString(error && error.message, 180)
+                message: cleanString(error && error.message, 180),
+                error: errorDetails(error)
             });
             notify('Не удалось получить статус Simkl: ' + cleanString(error && error.message, 180));
         });
@@ -435,7 +616,9 @@ function showSimklWatchlistMenu(card) {
     }
 
     function init() {
+        getDiagnosticLogs();
         setInstalledPluginName();
+        installSettings();
         registerMenu();
         window[READY_FLAG] = {
             version: VERSION,
