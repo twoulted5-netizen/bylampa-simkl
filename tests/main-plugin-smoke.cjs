@@ -38,6 +38,10 @@ const versionHeader = source.match(/@version\s+([^\s*]+)/);
 const versionRuntime = source.match(/var VERSION = '([^']+)';/);
 assert.ok(versionHeader && versionRuntime, 'Plugin version metadata is missing');
 assert.equal(versionHeader[1], versionRuntime[1], 'Header/runtime versions differ');
+assert.match(source, /Lampa\.Utils\.parseTime\(date\.getTime\(\)\)\.briefly/,
+    'Account status timestamp must use Lampa date/time formatting');
+assert.doesNotMatch(source, /date\.toLocaleString\(/,
+    'Plugin must not override Lampa date/time locale formatting');
 
 const dictionarySource = extractObject('var TEXT =');
 assert.doesNotMatch(dictionarySource, /\btr\s*\(/, 'Translation dictionaries must be static data');
