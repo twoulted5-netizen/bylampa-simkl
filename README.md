@@ -8,8 +8,9 @@ The project is being developed incrementally. The current implementation sends p
 
 | Component | Status |
 |---|---|
-| Main plugin | v0.2.14; **ByLampa ↔ Simkl**, with a persistent DEBUG switch |
+| Main plugin | v0.2.15; **ByLampa ↔ Simkl**, with playback scrobbling and Simkl watchlist actions in the card context menu |
 | ByLampa → Simkl | Outbound scrobbling confirmed on a real ByLampa build and Simkl account |
+| Simkl watchlist actions | v0.2.15 adds a card context-menu action for setting Watching, Plan to Watch, Completed, On Hold and Dropped via `POST /sync/add-to-list`; movie-only restrictions are applied |
 | AUTH V2 Device/PIN | Implemented; a public AUTH V2 `client_id` is required |
 | Remember authorization | Optional refresh-token persistence; off by default |
 | Simkl → ByLampa | Not implemented; first step is to inspect the real Lampa history data model |
@@ -23,7 +24,7 @@ On 2026-12-22, the project owner confirmed on a real ByLampa installation and Si
 - restored authorization automatically after restart;
 - correctly changed the Simkl watched status after playback.
 
-The same integration stage handles playback start, pause and stop/completion events. Simkl's API write cooldown is respected; the plugin does not send periodic heartbeat requests.
+The same integration stage handles playback start, pause and stop/completion events. The v0.2.15 watchlist action is available from a media card's context menu under **Статус Simkl**. It writes the selected status directly to Simkl; fetching and displaying the item's current Simkl status is not implemented yet. Simkl's API write cooldown is respected; the plugin does not send periodic heartbeat requests.
 
 Earlier runtime testing also confirmed correct series identification, HTML5 playback-position capture, and automatic episode transitions. The plugin retains the last valid video position because ByLampa may reset the video element before emitting `player.destroy`.
 
