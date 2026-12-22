@@ -1,126 +1,181 @@
 # ByLampa ↔ Simkl
 
-A public ByLampa plugin for synchronizing playback state with Simkl.
+A plugin integration between **ByLampa/Lampa and Simkl**. The project contains three independent add-ons: playback scrobbling, Simkl library status management, and a read-only Lampa history diagnostic exporter.
 
-The project is being developed incrementally. The current implementation sends playback progress from ByLampa to Simkl. Importing Simkl history and resumable progress back into ByLampa is a separate next stage and is not implemented yet.
+**Language:** [Русский](README.ru.md) · English
 
-## Current status
+> All installation URLs are stable. Releases are published to the same URLs. Do not use Raw GitHub URLs.
 
-| Component | Status |
-|---|---|
-| Main plugin | v0.2.14; **ByLampa ↔ Simkl**, with a persistent DEBUG switch |
-| ByLampa → Simkl | Outbound scrobbling confirmed on a real ByLampa build and Simkl account |
-| AUTH V2 Device/PIN | Implemented; a public AUTH V2 `client_id` is required |
-| Remember authorization | Optional refresh-token persistence; off by default |
-| Simkl → ByLampa | Not implemented; first step is to inspect the real Lampa history data model |
-| Native History Extractor | v0.2.4; fixes movie-card crash in the final online last-episode statistics exports local history stores, Timeline from localStorage and IndexedDB reserve, CUB history per profile and bookmark caches |
-| Token broker | Possible future architecture direction only; not implemented |
+## Project components
 
-## Verified behavior
+| Component | Version | Purpose |
+|---|---:|---|
+| **ByLampa ↔ Simkl** | `0.2.15` | Simkl AUTH V2 authorization and outbound playback progress from ByLampa to Simkl. |
+| **ByLampa Simkl Watchlist** | `0.1.10` | Read and change Simkl library statuses from ByLampa cards. Requires the main plugin. |
+| **ByLampa History Extractor** | `0.2.4` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
-On 2026-12-22, the project owner confirmed on a real ByLampa installation and Simkl account that v0.2.12:
-- retained the Simkl connection across a full ByLampa restart when **Запоминать авторизацию на этом устройстве** was enabled;
-- restored authorization automatically after restart;
-- correctly changed the Simkl watched status after playback.
-
-The same integration stage handles playback start, pause and stop/completion events. Simkl's API write cooldown is respected; the plugin does not send periodic heartbeat requests.
-
-Earlier runtime testing also confirmed correct series identification, HTML5 playback-position capture, and automatic episode transitions. The plugin retains the last valid video position because ByLampa may reset the video element before emitting `player.destroy`.
+Versions are read from the source files on the `main` branch.
 
 ## Installation
 
-### Main integration plugin
+All three add-ons are installed through **GitHub Pages**.
 
-Use this stable GitHub Pages URL in ByLampa:
+### 1. Main plugin — required
 
 `https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Simkl.js`
 
-1. Open **Settings → Extensions → Add plugin** in ByLampa/Lampa (wording may differ between builds).
-2. Paste the URL above and confirm.
-3. Restart the application.
-4. Open the **ByLampa ↔ Simkl** settings section.
-
-### Simkl Watchlist companion plugin
-
-Install the companion plugin from GitHub Pages:
+### 2. Simkl Watchlist — status management
 
 `https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Simkl-Watchlist.js`
 
-Keep the main integration plugin installed from its existing stable URL above. The main plugin owns Simkl authorization and exposes the restricted Sync API used by this companion plugin.
+Install it after the main plugin. Watchlist uses the main plugin's authorization and its internal API bridge for Simkl requests.
 
-### Native Lampa History Extractor
-
-This read-only collector replaces the earlier Timeline Diagnostics export, which sampled only the active Timeline and was insufficient for resolving titles and profile boundaries.
-
-Install or update it through the same stable URL:
+### 3. History Extractor — Lampa history diagnostics
 
 `https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Timeline-Diagnostics.js`
 
-After installing and restarting, open **ByLampa History Extractor v0.2.4** and choose **Экспортировать данные истории Lampa (v0.2.4)**. It creates one JSON file containing:
+This add-on is optional. Install it when you need a diagnostic snapshot of Lampa history and playback progress.
 
-- every `file_view` and `file_view_<profile_id>` store found in `localStorage` or the Lampa Storage IndexedDB reserve; standard and known profile-scoped keys are also probed directly when enumeration is unavailable;
-- device-local `favorite`, `online_view`, `torrents_view`, `online_watched_last` and `online_last_balanser` stores, read through `Lampa.Storage.get()` so reserve values are included;
-- the raw local `favorite` store even when CUB sync is enabled (it may be stale, but remains separate and labelled as device-local data);
-- CUB `history/list` results for every known profile, using the profile header without changing the selected profile in the UI;
-- per-profile CUB bookmark caches from `Lampa.Cache.getData('other', 'account_bookmarks_<profile_id>')`, including `history` and `viewed`;
-- `online_watched_last` metadata joined to catalog cards using Lampa's `Utils.hash()` rule, including the last season/episode and selected provider/voice when present;
-- `online_last_balanser` values joined by catalog card ID;
-- a deduplicated matching index that retains all source labels while avoiding double-counting the same CUB card from both `history/list` and bookmark cache;
-- card metadata and candidate matches between titles, Lampa's `Timeline.link()` card keys, legacy content hashes and stored progress records.
+### Installation steps
 
-The export does not write to Lampa's viewing history or call `Lampa.Timeline.update()`. It does not export account tokens, email addresses or credentials. CUB history is fetched read-only; profile identity is supplied in the request header, so profiles are not switched in the UI.
+1. Open **Settings → Extensions → Add plugin**. The wording may differ between Lampa builds.
+2. Paste the required GitHub Pages URL and confirm.
+3. Restart Lampa/ByLampa.
+4. For the main plugin, open the **ByLampa ↔ Simkl** settings section.
 
-The plugin URL and filename remain stable across releases. New versions are published to the same URL. GitHub Pages must be configured once with **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+Repeat the same steps for Watchlist and History Extractor. Plugin URLs and filenames remain unchanged between releases. After an update, restarting the app is enough; you do not need to add the plugins again.
 
 ## Simkl setup
 
-1. Register an application in [Simkl Developer Settings](https://simkl.com/settings/developer/).
-2. Choose **TV, devices & command line** for Device/PIN authorization.
-3. Enter its public AUTH V2 `client_id` in the main plugin settings.
-4. Use **Подключить Simkl** and approve the connection at `simkl.com/pin`.
-5. Enable **Отправлять прогресс в Simkl**.
+1. Open [Simkl Developer Settings](https://simkl.com/settings/developer/) and register an application.
+2. For Device/PIN authorization, choose **TV, devices & command line**.
+3. Copy the application's public **AUTH V2 Client ID**.
+4. In **ByLampa ↔ Simkl** settings, select **Simkl AUTH V2 Client ID** and enter the value.
+5. Select **Подключить Simkl** (Connect Simkl), then approve the connection on Simkl at `simkl.com/pin`. The code and URL can be copied from the authorization dialog.
+6. After connecting, enable **Отправлять прогресс в Simkl** (Send progress to Simkl) to send player events.
 
-AUTH V1 client IDs are not accepted by AUTH V2. The application does not need a client secret. The plugin requests `media:read media:write`.
+The plugin uses Simkl AUTH V2 with `media:read media:write` permissions. **A Client Secret is not required.** AUTH V1 client IDs are not compatible.
 
-## Authorization storage and security
+## Main plugin: playback scrobbling
 
-By default, user tokens are kept in JavaScript memory. The optional setting **Запоминать авторизацию на этом устройстве** allows the main plugin to persist only the AUTH V2 refresh token in Lampa Storage and restore the connection after a restart. The short-lived access token is refreshed when needed and is not persisted.
+The main plugin sends playback state **from ByLampa to Simkl**.
 
-This is a convenience option, not isolated secure storage: other JavaScript executing in the same ByLampa page may be able to read data in Lampa Storage. Keep the option disabled on shared or untrusted devices. Disabling it removes the stored refresh token; disconnecting Simkl also removes the local copy and attempts token revocation.
+- Sends playback start, pause, and stop/completion events.
+- Uses the actual HTML5 video position and duration.
+- Does not send periodic heartbeat requests.
+- A serialized queue keeps at least 21 seconds between scrobble requests to account for Simkl's 20-second lock.
+- Pending actions for the same playback session are coalesced; a limited retry is used for rate-limit responses.
+- When the completion threshold is reached, Simkl marks the item as watched. The default threshold is **80%**; values from 50% to 100% are available.
+- Events from Lampa's internal player are tracked. Playback handed off to an external player does not expose that player's video events and is not scrobbled by this plugin.
 
-### Possible future token broker
+Configure the threshold with **Порог завершения в Simkl** (Simkl completion threshold). It applies when playback stops; a confirmed `ended` event counts as 100%.
 
-A server-side token broker is a possible future direction for improving token custody: the plugin would not need to retain long-lived refresh tokens in browser-accessible storage, and token refresh/revocation could be handled by a separately secured service. This is an architectural intention only. There is no broker, server-side token storage, or broker dependency in the current project; its trust model and operational requirements would need to be designed before implementation.
+### Not implemented yet
 
-## DEBUG logging in the main plugin
+Reverse synchronization **from Simkl to ByLampa** is not implemented. The plugin does not import Simkl statuses, watch history, or playback position into Lampa. Current playback progress synchronization is one-way: ByLampa → Simkl.
 
-**DEBUG — подробный журнал** is enabled by default.
+## Watchlist: manage Simkl statuses
 
-When enabled, the main plugin records routine `INFO` and `DEBUG` events, including player lifecycle, sampled video events, and successful Simkl actions. `timeupdate` events are sampled at 15-second intervals.
+Watchlist lets you read and change the status of a movie, show, or anime from ByLampa without opening the Simkl website.
 
-When DEBUG is disabled, routine `INFO` and `DEBUG` entries are not written. `WARN` and `ERROR` entries continue to be recorded so authorization, network/API failures and runtime errors remain visible.
+1. Open a movie or show full card.
+2. Select the Simkl button in the action row.
+3. The button shows the current status with a dedicated icon and label. If the item is not in the library, it offers the add action.
+4. Choose a status in the side menu. Menu icons match the card button icons; Lampa's native selection marker also indicates the current status.
 
-The journal is stored locally in Lampa Storage and limited to 600 entries. Use **Экспортировать журнал** to download a JSON file or **Очистить журнал** to remove stored entries. Stream URLs and common token/authorization fields are redacted before log data is stored or exported. The main plugin never logs the Device Code or user tokens.
+| Simkl status | Meaning |
+|---|---|
+| `watching` | Watching |
+| `plantowatch` | Plan to watch |
+| `completed` | Completed |
+| `hold` | On hold |
+| `dropped` | Dropped |
 
-## Scrobbling behavior
+Simkl does not support `watching` or `hold` for movies, so these options are hidden for movie cards. Shows and anime have all five statuses available.
 
-The main plugin sends events on actual playback actions: `play`, `pause`, player close/stop and valid `ended` events. It does not send periodic progress heartbeats. Seek events update the local position used by the next playback action.
+Watchlist uses the main plugin API and does not replace native CUB/Lampa buttons, write statuses to Lampa's local lists, or require CUB synchronization to be enabled. Lampa's context-menu entry remains available as a fallback way to open the status picker.
 
-Requests are serialized and spaced by at least 21 seconds to avoid Simkl's per-user 20-second scrobble lock. Pending actions for the same playback session are coalesced. Simkl marks an item watched when the stop request reaches the configured threshold (80% by default); below that threshold, it saves a resumable position.
+The current UI can switch an item between the five Simkl statuses. A separate command to remove an item from all Simkl lists is not provided yet.
 
-## Timeline research and reverse synchronization
+### Watchlist diagnostics
 
-The reverse-sync investigation needs both the progress store and the metadata sources used by Lampa's History screen. The native History Extractor reads all discovered Timeline stores, local Favorite cards, CUB bookmark caches, CUB watch-history records and local online last-episode metadata for every known profile. It calculates candidate hashes with Lampa's own `Utils.hash()`, joins `online_watched_last` to cards, and reports matching progress records without counting the same card twice across the API and bookmark cache.
+The **ByLampa Simkl Watchlist** settings section provides:
 
-In the public Lampa source, Timeline uses `file_view` when `Account.Permit.sync` is false and `file_view_<profile_id>` when it is true. Records may be legacy numeric percentages or objects containing `percent`, `time`, `duration`, `profile`, `updated`, and optional `card`, `season`, `episode`. Separately, the History screen uses CUB `history/list` when account access is enabled and falls back to Favorite history cards when it is not. CUB bookmark caches are stored by profile in the IndexedDB cache under `account_bookmarks_<profile_id>`.
+- **Copy Watchlist diagnostics** — copies the status read/update log to the clipboard;
+- **Clear Watchlist diagnostics** — clears the local log.
 
-The export distinguishes account access enabled/disabled; Timeline sync enabled/disabled; shared device Timeline versus profile-scoped Timeline; CUB server history versus CUB bookmark cache versus device-local Favorite/online/torrent stores; and current versus non-current profiles. Local device data is exported even when CUB is active, because it may contain older history that is no longer shown by the active account. The target ByLampa runtime must still be checked against the first real export before the model is treated as verified.
+The log keeps up to 120 recent events. Authorization fields and tokens are redacted before storage.
 
-No write-back to Lampa's history will be attempted until the exported data model and runtime behavior are confirmed.
+## History Extractor: export Lampa history
 
-## Repository layout
+History Extractor is a separate read-only tool for investigating Lampa's history and progress data. It creates a JSON file and **does not modify viewing history, Timeline, or watch statuses**.
 
-- `ByLampa-Simkl.js` — main plugin source: Simkl AUTH V2, outbound scrobbling and configurable DEBUG logging.
-- `ByLampa-Timeline-Diagnostics.js` — separate read-only Lampa Timeline collector.
-- `README.md` — project status, installation and behavior.
-- `.github/workflows/deploy-pages.yml` — publishes both plugins to GitHub Pages and verifies the published bytes and JavaScript MIME type.
+To run it, open **ByLampa History Extractor** settings and select **Экспортировать данные истории Lampa** (Export Lampa history data).
+
+The export collects data available in the current build:
+
+- all discovered Timeline stores, `file_view` and `file_view_<profile_id>`, from localStorage and the IndexedDB reserve;
+- local `favorite`, `online_view`, `torrents_view`, `online_watched_last`, and `online_last_balanser` stores;
+- CUB `history/list` history for known profiles;
+- per-profile CUB bookmark caches, including `history` and `viewed` lists;
+- card metadata and matches between cards, Timeline records, and local last-playback sources;
+- warnings and API/storage availability details observed during collection.
+
+The exporter queries CUB history for each known profile using a profile header; it does not switch the active profile in the UI. Local stores are exported separately even when CUB sync is enabled, because local history may differ from server history.
+
+**Important:** The JSON contains viewing history, card titles, and profile identifiers/metadata. Treat it as personal data and review it before sharing with anyone. Tokens and account credentials are not included.
+
+This tool gathers evidence for reverse-sync research. It does not automatically import or reconcile history with Simkl.
+
+## Main plugin logging and diagnostics
+
+The **ByLampa ↔ Simkl** settings section provides:
+
+| Setting | Purpose |
+|---|---|
+| **DEBUG — подробный журнал** | Enabled by default. When disabled, routine INFO/DEBUG entries are skipped; WARN/ERROR entries are still stored. |
+| **Экспортировать журнал** | Downloads a JSON log with player events, Simkl activity, and diagnostics. |
+| **Очистить журнал** | Deletes stored log entries. |
+| **Показать последнюю ошибку JavaScript** | Shows the last runtime error captured after the plugin started. |
+
+The log is limited to 600 entries. `timeupdate` events are sampled rather than recorded for every position update. Stream URLs, the Device Code, and tokens must not be included in the log; sensitive fields are sanitized before storage/export.
+
+For playback/scrobbling issues, export the main plugin log first. For status read/update issues, export Watchlist diagnostics.
+
+## Authorization and security
+
+By default, the access token and refresh token stay in the plugin's JavaScript memory. **Запоминать авторизацию на этом устройстве** (Remember authorization on this device) is disabled by default.
+
+When enabled, the main plugin stores only the refresh token in Lampa Storage so the connection can be restored after an app restart. The short-lived access token is not persisted and is refreshed when needed.
+
+Lampa Storage is not isolated secure storage: other JavaScript code running on the same page may potentially read stored values. Enable remember authorization only on a trusted personal device. Leave it disabled on shared or untrusted devices.
+
+Disconnecting Simkl removes local tokens and initiates session revocation. Disabling remember authorization deletes the stored refresh token but does not terminate the current connection until the app is closed.
+
+History Extractor does not write to history. However, its JSON contains personal viewing and profile data; do not publish it without reviewing the contents.
+
+## Verified behavior and test boundaries
+
+- On a real ByLampa build and Simkl account, version **0.2.12** was confirmed to restore authorization after a full restart when remember authorization was enabled, and to send start/pause/stop scrobble events. This evidence applies to that version; it does not automatically validate every later change.
+- Watchlist status updates and reading an existing `completed` status have been checked in ByLampa.
+- For current sources, GitHub Actions checks the header/runtime version match, runs `node --check`, deploys GitHub Pages, and compares the published bytes with the source file. These are syntax and deployment checks, not full runtime tests of every scenario inside ByLampa.
+
+## Development and deployment
+
+The repository publishes plugins directly from the `main` branch.
+
+| Path | Purpose |
+|---|---|
+| `ByLampa-Simkl.js` | Main plugin: AUTH V2, scrobbling, and logging. |
+| `ByLampa-Simkl-Watchlist.js` | Card-based Simkl status management and Watchlist diagnostics. |
+| `ByLampa-Timeline-Diagnostics.js` | Read-only Lampa history and Timeline export. |
+| `.github/workflows/deploy-pages.yml` | Source validation and GitHub Pages deployment. |
+
+The workflow checks JavaScript syntax, uploads a Pages artifact, and verifies the published MIME type and byte-for-byte match with the sources. GitHub Pages must be configured once under **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+
+### Architecture
+
+- The main plugin owns Simkl AUTH V2 and the tokens.
+- Watchlist uses a narrow internal API bridge exposed by the main plugin. It provides connection status and requests to approved Sync API endpoints; it does not expose tokens.
+- History Extractor works independently of Simkl and only reads Lampa data.
+- There is no server-side token broker in this project. It is not part of the current architecture or an installation dependency.
