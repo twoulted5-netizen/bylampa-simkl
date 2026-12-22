@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.1.4
+ * @version 0.1.5
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.1.4';
+    var VERSION = '0.1.5';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -359,9 +359,27 @@ function simklWatchlistSync(target) {
         var type = target.collection;
         var block = simklWatchlistBlock(type);
         var cache = simklWatchlistCache();
-        var previous = cache[block];
-        var previousItems = cache[type] || [];
+        var cachedSnapshot = cache[block];
+        var cachedItems = cache[type];
+        var previous = isObject(cachedSnapshot) ? cachedSnapshot : null;
+        var previousItems = Array.isArray(cachedItems) ? cachedItems : [];
         var nowSnapshot;
+
+        // Older or malformed cache values must never enter the delta merge path.
+        // Without both a valid activity snapshot and an item array, rebuild this media type.
+        var hasCachedState = typeof cachedSnapshot !== 'undefined' || typeof cachedItems !== 'undefined';
+        var cacheValid = isObject(cachedSnapshot) && Array.isArray(cachedItems);
+        if (!cacheValid) {
+            previous = null;
+            if (hasCachedState) {
+                logEvent('WARN', 'simkl.watchlist.cache_reset', {
+                    collection: type,
+                    activity_snapshot_type: Array.isArray(cachedSnapshot) ? 'array' : typeof cachedSnapshot,
+                    items_type: Array.isArray(cachedItems) ? 'array' : typeof cachedItems,
+                    reason: 'invalid_local_cache_shape'
+                });
+            }
+        }
 
         return simklApi.request('GET', '/sync/activities').then(function (activities) {
             nowSnapshot = activities && activities[block] ? activities[block] : {};
