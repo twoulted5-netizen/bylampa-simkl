@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description Интеграция ByLampa с Simkl: отправка прогресса воспроизведения.
- * @version 0.2.15
+ * @version 0.2.16
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.15';
+    var VERSION = '0.2.16';
     var READY_FLAG = '__bylampa_simkl_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var DEBUG_LOGGING_KEY = 'bylampa_simkl_debug_enabled';
@@ -1085,9 +1085,9 @@
             });
             var removedChanged = (nowSnapshot.removed_from_list || null) !== (previous.removed_from_list || null);
 
+            var deltaPath = '/sync/all-items/' + type + (previous.all ? '?date_from=' + encodeURIComponent(previous.all) : '');
             var update = listChanged
-                ? simklApiRequest('GET', '/sync/all-items/' + type + '?date_from=' +
-                    encodeURIComponent(previous.all || '')).then(function (response) {
+                ? simklApiRequest('GET', deltaPath).then(function (response) {
                     var delta = response && Array.isArray(response[type]) ? response[type] : [];
                     var byId = {};
                     previousItems.forEach(function (entry) {
@@ -1245,14 +1245,6 @@
                 };
             });
 
-            itemsMenu.push({
-                title: 'Убрать из списков Simkl',
-                subtitle: current ? 'Текущий статус: ' + simklStatusLabel(current) : 'Элемент не добавлен',
-                onSelect: function () {
-                    removeSimklWatchlistItem(target);
-                }
-            });
-
             Lampa.Select.show({
                 title: 'Статус Simkl',
                 items: itemsMenu
@@ -1265,26 +1257,6 @@
                 message: cleanString(error.message, 180)
             });
             notify('Не удалось получить статус Simkl: ' + cleanString(error.message, 180));
-        });
-    }
-
-    function removeSimklWatchlistItem(target) {
-        var cache = simklWatchlistCache();
-        var payload = {};
-        var item = { ids: target.item.ids };
-        payload[target.collection] = [item];
-
-        simklApiRequest('POST', '/sync/remove-from-list', payload).then(function () {
-            var type = target.collection;
-            var block = simklWatchlistBlock(type);
-            var items = cache[type] || [];
-            cache[type] = items.filter(function (entry) {
-                return !simklWatchlistEntryMatches(entry, target);
-            });
-            Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
-            notify('Удалено из списков Simkl.');
-        }).catch(function (error) {
-            notify('Не удалось удалить из Simkl: ' + cleanString(error.message, 180));
         });
     }
 
