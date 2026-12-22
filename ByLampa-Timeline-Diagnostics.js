@@ -1,12 +1,12 @@
 /*
- * @name ByLampa History Extractor v0.2.4
+ * @name ByLampa History Extractor v0.2.5
  * @description Read-only export of Lampa Timeline, local/CUB history and profile data.
- * @version 0.2.4
+ * @version 0.2.5
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.4';
+    var VERSION = '0.2.5';
     var READY_FLAG = '__bylampa_history_extractor_instance';
     var APP_COMPONENT = 'bylampa_history_extractor_v024';
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
@@ -15,6 +15,78 @@
     var MAX_HISTORY_PAGES = 500;
     var LOCAL_HISTORY_KEYS = ['favorite', 'online_view', 'torrents_view', 'online_watched_last', 'online_last_balanser'];
     var HISTORY_GROUPS = ['history', 'viewed'];
+
+    var TEXT = {
+        ru: {
+            cache_keys_unavailable: 'Lampa.Cache.getData() недоступен; резервные ключи IndexedDB нельзя перечислить.',
+            indexeddb_bad_format: 'Резервное хранилище IndexedDB вернуло неожиданный формат; тип: {type}.',
+            indexeddb_list_failed: 'Не удалось перечислить резерв Lampa Storage в IndexedDB: {error}',
+            timeline_wrong_type: 'Хранилище Timeline {key} не является объектом; тип: {type}.',
+            timeline_read_failed: 'Хранилище Timeline {key} обнаружено, но прочитать его значение не удалось.',
+            cub_profiles_failed: 'Не удалось получить список профилей CUB: {error}',
+            cub_access_disabled: 'Доступ к аккаунту CUB отключён или недоступен.',
+            cub_history_limit: 'История CUB профиля {profile} превышает лимит страниц сборщика ({limit}).',
+            cub_history_progress: 'Читаю историю CUB: профиль {profile}, страница {page}/{total}',
+            cub_history_failed: 'Не удалось полностью прочитать историю CUB профиля {profile}: {error}',
+            cub_bookmarks_unavailable: 'Lampa.Cache.getData() недоступен; кэши закладок CUB по профилям не прочитаны.',
+            cub_cache_failed: 'Не удалось прочитать Cache account_bookmarks_{profile}: {error}',
+            favorite_store_missing: 'Локальный ключ favorite не найден или не является объектом.',
+            export_action: 'Экспортировать данные истории Lampa (v{version})',
+            export_description: 'Экспорт JSON только для чтения: локальные favorite/online/torrent данные, Timeline из localStorage и резерва IndexedDB, история CUB по профилям и кэши закладок. Токены и учётные данные не экспортируются.',
+            payload_description: 'Нативные данные Lampa: хранилища Timeline из localStorage и резерва IndexedDB, локальная история устройства, история CUB по профилям и профильные кэши закладок.',
+            export_in_progress: 'Экспорт уже выполняется.',
+            export_started: 'Собираю нативные данные Lampa. История не изменяется.',
+            export_complete: 'Экспорт готов: Timeline — {timeline} записей; профилей — {profiles}; локальных хранилищ — {stores}; карточек с совпадениями — {cards}; JSON — {size} КБ.',
+            export_failed: 'Не удалось собрать историю Lampa: {error}',
+            init_failed: 'Ошибка ByLampa History Extractor: {error}',
+            settings_api_unavailable: 'SettingsApi недоступен в этой сборке Lampa.'
+        },
+        en: {
+            cache_keys_unavailable: 'Lampa.Cache.getData() is unavailable; IndexedDB reserve keys cannot be enumerated.',
+            indexeddb_bad_format: 'IndexedDB reserve storage returned an unexpected format; type: {type}.',
+            indexeddb_list_failed: 'Could not enumerate the Lampa Storage reserve in IndexedDB: {error}',
+            timeline_wrong_type: 'Timeline storage {key} is not an object; type: {type}.',
+            timeline_read_failed: 'Timeline storage {key} was found, but its value could not be read.',
+            cub_profiles_failed: 'Could not retrieve the CUB profile list: {error}',
+            cub_access_disabled: 'CUB account access is disabled or unavailable.',
+            cub_history_limit: 'CUB history for profile {profile} exceeds the collector page limit ({limit}).',
+            cub_history_progress: 'Reading CUB history: profile {profile}, page {page}/{total}',
+            cub_history_failed: 'Could not fully read CUB history for profile {profile}: {error}',
+            cub_bookmarks_unavailable: 'Lampa.Cache.getData() is unavailable; per-profile CUB bookmark caches were not read.',
+            cub_cache_failed: 'Could not read Cache account_bookmarks_{profile}: {error}',
+            favorite_store_missing: 'The local favorite key was not found or is not an object.',
+            export_action: 'Export Lampa history data (v{version})',
+            export_description: 'Read-only JSON export: local favorite/online/torrent data, Timeline from localStorage and the IndexedDB reserve, per-profile CUB history and bookmark caches. Tokens and account credentials are not exported.',
+            payload_description: 'Native Lampa data: Timeline stores from localStorage and the IndexedDB reserve, local device history stores, per-profile CUB history and bookmark caches.',
+            export_in_progress: 'An export is already in progress.',
+            export_started: 'Collecting native Lampa data. Viewing history will not be modified.',
+            export_complete: 'Export complete: Timeline entries — {timeline}; profiles — {profiles}; local stores — {stores}; matched cards — {cards}; JSON — {size} KB.',
+            export_failed: 'Could not collect Lampa history: {error}',
+            init_failed: 'ByLampa History Extractor error: {error}',
+            settings_api_unavailable: 'SettingsApi is unavailable in this Lampa build.'
+        }
+    };
+
+    function language() {
+        try {
+            var code = String(Lampa.Storage.get('language', 'ru') || 'ru').toLowerCase().split(/[-_]/)[0];
+            return code === 'ru' ? 'ru' : 'en';
+        }
+        catch (error) {
+            return 'ru';
+        }
+    }
+
+    function tr(key, values) {
+        var lang = language();
+        var value = (TEXT[lang] && TEXT[lang][key]) || TEXT.en[key] || key;
+        if (values) {
+            Object.keys(values).forEach(function (name) {
+                value = value.replace(new RegExp('\\{' + name + '\\}', 'g'), String(values[name]));
+            });
+        }
+        return value;
+    }
 
     if (window[READY_FLAG] && window[READY_FLAG].version === VERSION) return;
     window[READY_FLAG] = { version: VERSION, state: 'loading' };
@@ -220,16 +292,14 @@
                     source.push('IndexedDB Cache.getData(storage)');
                 }
                 else {
-                    warnings.push('IndexedDB reserve storage вернул неожиданный формат; тип: ' +
-                        (reserve === null ? 'null' : typeof reserve) + '.');
+                    warnings.push(tr('indexeddb_bad_format', { type: reserve === null ? 'null' : typeof reserve }));
                 }
             }
             catch (error) {
-                warnings.push('Не удалось перечислить резерв Lampa Storage в IndexedDB: ' +
-                    cleanString(error && (error.message || error), 220));
+                warnings.push(tr('indexeddb_list_failed', { error: cleanString(error && (error.message || error), 220) }));
             }
         }
-        else warnings.push('Lampa.Cache.getData() недоступен; резервные ключи IndexedDB нельзя перечислить.');
+        else warnings.push(tr('cache_keys_unavailable'));
 
         return { keys: keys, reserve_keys: reserveKeys, reserve_available: reserveAvailable, source: source };
     }
@@ -300,11 +370,10 @@
                 });
             }
             else if (value !== null && typeof value !== 'undefined') {
-                warnings.push('Timeline storage ' + key + ' не является объектом; тип: ' +
-                    (Array.isArray(value) ? 'array' : typeof value) + '.');
+                warnings.push(tr('timeline_wrong_type', { key: key, type: Array.isArray(value) ? 'array' : typeof value }));
             }
             else {
-                warnings.push('Timeline storage ' + key + ' обнаружен, но прочитать его значение не удалось.');
+                warnings.push(tr('timeline_read_failed', { key: key }));
             }
 
             storages.push({
@@ -350,8 +419,7 @@
                     : [];
             }
             catch (error) {
-                warnings.push('Не удалось получить список профилей CUB: ' +
-                    cleanString(error && (error.message || error.decode_code || error), 200));
+                warnings.push(tr('cub_profiles_failed', { error: cleanString(error && (error.message || error.decode_code || error), 200) }));
             }
         }
 
@@ -397,7 +465,7 @@
             typeof Lampa.Account.Api.load !== 'function') {
             return {
                 available: false,
-                reason: 'CUB account access is disabled or unavailable.',
+                reason: tr('cub_access_disabled'),
                 profiles: result
             };
         }
@@ -421,8 +489,7 @@
                 if (totalPages > MAX_HISTORY_PAGES) {
                     totalPages = MAX_HISTORY_PAGES;
                     complete = false;
-                    warnings.push('История CUB профиля ' + profile.id +
-                        ' превышает лимит страниц сборщика (' + MAX_HISTORY_PAGES + ').');
+                    warnings.push(tr('cub_history_limit', { profile: profile.id, limit: MAX_HISTORY_PAGES }));
                 }
 
                 for (var page = 2; page <= totalPages; page++) {
@@ -431,15 +498,13 @@
                         var card = normalizeCubHistoryItem(item);
                         if (card) records.push(card);
                     });
-                    if (page % 10 === 0) notify('Читаю историю CUB: профиль ' +
-                        (profile.name || profile.id) + ', страница ' + page + '/' + totalPages);
+                    if (page % 10 === 0) notify(tr('cub_history_progress', { profile: profile.name || profile.id, page: page, total: totalPages }));
                 }
             }
             catch (error) {
                 complete = false;
                 errorText = cleanString(error && (error.message || error.decode_code || error), 240);
-                warnings.push('Не удалось полностью прочитать историю CUB профиля ' +
-                    profile.id + ': ' + errorText);
+                warnings.push(tr('cub_history_failed', { profile: profile.id, error: errorText }));
             }
 
             pages.push({
@@ -471,7 +536,7 @@
         var cache = Lampa.Cache;
 
         if (!cache || typeof cache.getData !== 'function') {
-            warnings.push('Lampa.Cache.getData() недоступен; кэши закладок CUB по профилям не прочитаны.');
+            warnings.push(tr('cub_bookmarks_unavailable'));
             return { available: false, profiles: result };
         }
 
@@ -505,8 +570,7 @@
                 });
             }
             catch (error) {
-                warnings.push('Не удалось прочитать Cache account_bookmarks_' + profileId + ': ' +
-                    cleanString(error && (error.message || error), 200));
+                warnings.push(tr('cub_cache_failed', { profile: profileId, error: cleanString(error && (error.message || error), 200) }));
                 result.push({ profile_id: profileId, available: false, error: cleanString(error && error.message, 200) });
             }
         }
@@ -564,7 +628,7 @@
             };
         }
 
-        warnings.push('Локальный ключ favorite не найден или не является объектом.');
+        warnings.push(tr('favorite_store_missing'));
         return { available: false, storage_present: false, source: 'Lampa.Storage.get(favorite)', groups: groups };
     }
 
@@ -917,7 +981,7 @@
                 version: VERSION,
                 exported_at: new Date().toISOString(),
                 read_only: true,
-                description: 'Native Lampa data: Timeline stores from localStorage and IndexedDB reserve, local device history stores, CUB history per profile and per-profile bookmark caches.'
+                description: tr('payload_description')
             },
             account: state,
             profiles: profiles,
@@ -1016,7 +1080,7 @@
     function installSettings() {
         if (!Lampa.SettingsApi || typeof Lampa.SettingsApi.addComponent !== 'function' ||
             typeof Lampa.SettingsApi.addParam !== 'function') {
-            throw new Error('SettingsApi unavailable');
+            throw new Error(tr('settings_api_unavailable'));
         }
 
         resetSettingsComponent();
@@ -1032,8 +1096,8 @@
             component: APP_COMPONENT,
             param: { name: 'bylampa_history_export_v024', type: 'trigger', default: false },
             field: {
-                name: 'Экспортировать данные истории Lampa (v' + VERSION + ')',
-                description: 'Read-only JSON: локальные favorite/online/torrent данные, Timeline из localStorage и IndexedDB reserve, история CUB по профилям и кэши закладок. Токены и учётные данные не экспортируются.'
+                name: tr('export_action', { version: VERSION }),
+                description: tr('export_description')
             },
             onChange: function (value) {
                 Lampa.Storage.set('bylampa_history_export_v024', false);
@@ -1044,12 +1108,12 @@
 
     async function exportData() {
         if (exporting) {
-            notify('Экспорт уже выполняется.');
+            notify(tr('export_in_progress'));
             return;
         }
 
         exporting = true;
-        notify('Собираю нативные данные Lampa. История не изменяется.');
+        notify(tr('export_started'));
 
         try {
             var payload = await collectData();
@@ -1059,15 +1123,10 @@
             var localStoreCount = payload.history.local_stores.store_count;
             var cardMatches = payload.matching.cards_with_timeline_matches;
 
-            notify('Экспорт готов: Timeline ' + timelineCount +
-                ' записей; профилей ' + profileCount +
-                '; локальных хранилищ ' + localStoreCount +
-                '; карточек с совпадениями ' + cardMatches +
-                '; JSON ' + Math.round(bytes / 1024) + ' КБ.');
+            notify(tr('export_complete', { timeline: timelineCount, profiles: profileCount, stores: localStoreCount, cards: cardMatches, size: Math.round(bytes / 1024) }));
         }
         catch (error) {
-            notify('Не удалось собрать историю Lampa: ' +
-                cleanString(error && (error.message || error.stack || error), 260));
+            notify(tr('export_failed', { error: cleanString(error && (error.message || error.stack || error), 260) }));
         }
         finally {
             exporting = false;
@@ -1092,8 +1151,7 @@
         }
         catch (error) {
             window[READY_FLAG] = { version: VERSION, state: 'failed' };
-            notify('Ошибка ByLampa History Extractor: ' +
-                cleanString(error && (error.message || error), 240));
+            notify(tr('init_failed', { error: cleanString(error && (error.message || error), 240) }));
         }
     }
 
