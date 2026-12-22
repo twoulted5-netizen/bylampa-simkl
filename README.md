@@ -13,7 +13,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 | Component | Version | Purpose |
 |---|---:|---|
 | **ByLampa ↔ Simkl** | `0.2.20` | Simkl AUTH V2 authorization and outbound playback progress from ByLampa to Simkl. |
-| **ByLampa Simkl Watchlist** | `0.1.11` | Read and change Simkl library statuses from ByLampa cards. Requires the main plugin. |
+| **ByLampa Simkl Watchlist** | `0.2.0` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
@@ -76,7 +76,7 @@ Configure the threshold with **Порог завершения в Simkl** (Russi
 
 ### Not implemented yet
 
-Reverse synchronization **from Simkl to ByLampa** is not implemented. The plugin does not import Simkl statuses, watch history, or playback position into Lampa. Current playback progress synchronization is one-way: ByLampa → Simkl.
+Full reverse synchronization of statuses, watch history, and playback position **from Simkl to ByLampa** is not implemented yet. The Watchlist companion is an exception: it imports Simkl Plan to Watch into Lampa Watch Later (`wath`) and sends new additions to that Lampa list back to Simkl.
 
 ## Watchlist: manage Simkl statuses
 
@@ -97,7 +97,19 @@ Watchlist lets you read and change the status of a movie, show, or anime from By
 
 Simkl does not support `watching` or `hold` for movies, so these options are hidden for movie cards. Shows and anime have all five statuses available.
 
-Watchlist uses the main plugin API and does not replace native CUB/Lampa buttons, write statuses to Lampa's local lists, or require CUB synchronization to be enabled. Lampa's context-menu entry remains available as a fallback way to open the status picker.
+Watchlist uses the main plugin API, does not replace native CUB/Lampa buttons, and does not require CUB synchronization to be enabled. Lampa's context-menu entry remains available as a fallback way to open the status picker.
+
+### Simkl Plan to Watch ↔ Lampa Watch Later
+
+When the built-in **Watch Later** list (`wath`) is opened, Watchlist syncs Simkl items with the `plantowatch` status into the existing Lampa list. It fetches full TMDB cards, so the result remains a native Lampa list: open a card and start playback directly.
+
+- Movies, shows, and anime are handled separately. Matching uses TMDB IDs, or IMDb/TVDB IDs when TMDB returns an unambiguous result.
+- Existing Lampa cards are preserved and not duplicated. They are not bulk-uploaded to Simkl on first run; only new Watch Later additions made after this version is installed are sent to Simkl.
+- When an item's Simkl status changes, a card imported by this plugin is removed from Watch Later. Cards that were already in Lampa before import are not removed.
+- Manually removing a card from Watch Later hides it locally; it does not delete the Simkl library entry or watch history. Adding the card again clears the hide and sends it to Simkl as `plantowatch`.
+- Items without usable identifiers or with ambiguous TMDB matches are skipped and recorded in diagnostics.
+
+Synchronization runs when Watch Later is opened or revisited. It uses a local cache and Simkl activity/delta API; there is no continuous background polling.
 
 The menu also offers **Remove from Simkl** for items already in the library. After confirmation, this removes the title from the library and watch history; Simkl also deletes its rating and memo. This is a destructive removal, not another status.
 
