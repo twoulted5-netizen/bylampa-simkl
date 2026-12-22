@@ -22,8 +22,8 @@
 
     function cleanString(value, maxLength) {
         var result = String(value == null ? '' : value);
-        result = result.replace(/https?:\\/\\/\\S+/gi, '[URL_REDACTED]');
-        result = result.replace(/(Bearer\\s+)[A-Za-z0-9._~+\\/-]+=*/gi, '$1[REDACTED]');
+        result = result.replace(/https?:\/\/\S+/gi, '[URL_REDACTED]');
+        result = result.replace(/(Bearer\s+)[A-Za-z0-9._~+\/-]+=*/gi, '$1[REDACTED]');
         if (maxLength && result.length > maxLength) result = result.slice(0, maxLength) + '…';
         return result;
     }
@@ -81,7 +81,7 @@
         if (!isObject(card)) return undefined;
         if (parseInteger(card.year)) return parseInteger(card.year);
         var date = String(card.first_air_date || card.release_date || '');
-        var match = date.match(/^(\\d{4})/);
+        var match = date.match(/^(\d{4})/);
         return match ? parseInt(match[1], 10) : undefined;
     }
 
