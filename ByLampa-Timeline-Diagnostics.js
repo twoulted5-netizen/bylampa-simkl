@@ -1,5 +1,5 @@
 /*
- * @name ByLampa History Extractor
+ * @name ByLampa History Extractor v0.2.2
  * @description Read-only export of Lampa Timeline, local/CUB history and profile data.
  * @version 0.2.2
  */
