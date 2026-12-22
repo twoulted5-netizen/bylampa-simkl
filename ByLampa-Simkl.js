@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description ByLampa ↔ Simkl integration: sends playback progress to Simkl.
- * @version 0.2.17
+ * @version 0.2.18
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.17';
+    var VERSION = '0.2.18';
     var READY_FLAG = '__bylampa_simkl_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var DEBUG_LOGGING_KEY = 'bylampa_simkl_debug_enabled';
@@ -25,6 +25,7 @@
     var SIMKL_REFRESH_TOKEN_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
     var SIMKL_SCROBBLE_ENABLED_KEY = 'bylampa_simkl_scrobble_enabled';
     var SIMKL_MIN_PROGRESS_KEY = 'bylampa_simkl_min_progress';
+    var SIMKL_ACCOUNT_STATUS_KEY = 'bylampa_simkl_account_status';
 
     var TEXT = {
         ru: {
@@ -75,6 +76,21 @@
             no_runtime_errors: 'После запуска v{version} ошибки JavaScript ещё не перехватывались.',
             plugin_init_failed: 'Не удалось инициализировать ByLampa ↔ Simkl v{version}: {error}',
             settings_component: 'ByLampa ↔ Simkl',
+            account_status_name: 'Подписка Simkl',
+            account_status_not_connected: 'Подключите Simkl, чтобы проверить тариф.',
+            account_status_unknown: 'Статус аккаунта ещё не проверен.',
+            account_status_checking: 'Проверяю статус аккаунта…',
+            account_status_checking_last: 'Проверяю статус… Последнее значение: {plan} · {date}',
+            account_status_value: '{plan} · проверено: {date}',
+            account_status_stale: 'Не удалось обновить. Последнее значение: {plan} · {date}',
+            account_status_unavailable: 'Не удалось получить статус аккаунта Simkl.',
+            account_refresh_name: 'Обновить статус аккаунта',
+            account_refresh_success: 'Статус Simkl обновлён: {plan}.',
+            account_refresh_not_connected: 'Сначала подключите Simkl.',
+            account_refresh_failed: 'Не удалось обновить статус Simkl: {error}',
+            account_plan_free: 'FREE',
+            account_plan_pro: 'PRO',
+            account_plan_vip: 'VIP',
             client_id_name: 'Simkl AUTH V2 Client ID',
             client_id_description: 'Нажмите, чтобы ввести или изменить публичный Client ID приложения Simkl AUTH V2.',
             connect_name: 'Подключить Simkl',
@@ -161,6 +177,21 @@
             no_runtime_errors: 'No JavaScript errors have been captured since v{version} started.',
             plugin_init_failed: 'Could not initialize ByLampa ↔ Simkl v{version}: {error}',
             settings_component: 'ByLampa ↔ Simkl',
+            account_status_name: 'Simkl subscription',
+            account_status_not_connected: 'Connect Simkl to check the account plan.',
+            account_status_unknown: 'The account plan has not been checked yet.',
+            account_status_checking: 'Checking the Simkl account plan…',
+            account_status_checking_last: 'Checking… Last known value: {plan} · {date}',
+            account_status_value: '{plan} · checked: {date}',
+            account_status_stale: 'Could not refresh. Last known value: {plan} · {date}',
+            account_status_unavailable: 'Could not retrieve the Simkl account status.',
+            account_refresh_name: 'Refresh account status',
+            account_refresh_success: 'Simkl account status updated: {plan}.',
+            account_refresh_not_connected: 'Connect Simkl first.',
+            account_refresh_failed: 'Could not refresh the Simkl account status: {error}',
+            account_plan_free: 'FREE',
+            account_plan_pro: 'PRO',
+            account_plan_vip: 'VIP',
             client_id_name: 'Simkl AUTH V2 Client ID',
             client_id_description: 'Select to enter or change the public Client ID for your Simkl AUTH V2 application.',
             connect_name: 'Connect Simkl',
@@ -241,6 +272,12 @@
     var simklRefreshPromise = null;
     var simklAuthMemory = null;
     var simklLegacyStorageMigrated = false;
+    var simklAccountStatus = null;
+    var simklAccountStatusLoading = false;
+    var simklAccountStatusError = false;
+    var simklAccountStatusPromise = null;
+    var simklAccountStatusRequestId = 0;
+    var simklAccountStatusElements = [];
     var SIMKL_SCROBBLE_MIN_INTERVAL_MS = 21000;
     // Coalesce ByLampa's initial play/pause/play timeline-restore sequence into one start request.
     var SIMKL_START_SETTLE_MS = 3000;
@@ -504,7 +541,9 @@
             confirmOnly: true
         }, function (value) {
             var clientId = String(value || '').trim();
+            var previousClientId = simklClientId();
             Lampa.Storage.set(SIMKL_CLIENT_ID_KEY, clientId);
+            if (clientId !== previousClientId) clearSimklAccountStatus();
             notify(clientId ? tr('client_saved') : tr('client_cleared'));
         });
     }
@@ -518,6 +557,110 @@
         var value = parseInt(getSetting(SIMKL_MIN_PROGRESS_KEY, 80), 10);
         if (!isFinite(value) || value < 50 || value > 100) return 80;
         return value;
+    }
+
+    function isValidSimklAccountPlan(plan) {
+        return plan === 'free' || plan === 'pro' || plan === 'vip';
+    }
+
+    function loadSimklAccountStatus() {
+        try {
+            var saved = Lampa.Storage.get(SIMKL_ACCOUNT_STATUS_KEY, null);
+            if (!isObject(saved) ||
+                saved.client_id !== simklClientId() ||
+                !isValidSimklAccountPlan(saved.plan) ||
+                !isFinite(Number(saved.account_id)) ||
+                Number(saved.account_id) <= 0 ||
+                !saved.checked_at ||
+                !isFinite(Date.parse(saved.checked_at))) {
+                simklAccountStatus = null;
+                Lampa.Storage.set(SIMKL_ACCOUNT_STATUS_KEY, null);
+                return;
+            }
+
+            simklAccountStatus = {
+                client_id: String(saved.client_id),
+                account_id: Number(saved.account_id),
+                plan: saved.plan,
+                checked_at: String(saved.checked_at)
+            };
+        }
+        catch (error) {
+            simklAccountStatus = null;
+            appendLog('WARN', 'simkl.account_status.cache_read_failed', {
+                message: cleanString(error && error.message, 180)
+            });
+        }
+    }
+
+    function clearSimklAccountStatus() {
+        simklAccountStatusRequestId += 1;
+        simklAccountStatusPromise = null;
+        simklAccountStatus = null;
+        simklAccountStatusLoading = false;
+        simklAccountStatusError = false;
+
+        try {
+            Lampa.Storage.set(SIMKL_ACCOUNT_STATUS_KEY, null);
+        }
+        catch (error) {
+            appendLog('WARN', 'simkl.account_status.cache_clear_failed', {
+                message: cleanString(error && error.message, 180)
+            });
+        }
+
+        updateSimklAccountStatusElements();
+    }
+
+    function simklAccountPlanLabel(plan) {
+        return isValidSimklAccountPlan(plan) ? tr('account_plan_' + plan) : '';
+    }
+
+    function formatSimklAccountCheckedAt(value) {
+        var date = new Date(value);
+        if (!isFinite(date.getTime())) return String(value || '');
+        return date.toLocaleString(language() === 'ru' ? 'ru-RU' : 'en-US');
+    }
+
+    function simklAccountStatusDescription() {
+        if (!getSimklAuth()) return tr('account_status_not_connected');
+
+        var lastKnown = simklAccountStatus;
+        var lastValues = lastKnown ? {
+            plan: simklAccountPlanLabel(lastKnown.plan),
+            date: formatSimklAccountCheckedAt(lastKnown.checked_at)
+        } : null;
+
+        if (simklAccountStatusLoading) {
+            return lastValues
+                ? tr('account_status_checking_last', lastValues)
+                : tr('account_status_checking');
+        }
+
+        if (simklAccountStatusError) {
+            return lastValues
+                ? tr('account_status_stale', lastValues)
+                : tr('account_status_unavailable');
+        }
+
+        if (!lastValues) return tr('account_status_unknown');
+        return tr('account_status_value', lastValues);
+    }
+
+    function renderSimklAccountStatusElement(item) {
+        if (!item || !item.length) return;
+        if (typeof item.removeClass === 'function') item.removeClass('selector');
+        item.find('.settings-param__descr').text(simklAccountStatusDescription());
+    }
+
+    function updateSimklAccountStatusElements() {
+        var body = typeof document !== 'undefined' ? document.body : null;
+        simklAccountStatusElements = simklAccountStatusElements.filter(function (item) {
+            if (!item || !item.length) return false;
+            if (body && typeof body.contains === 'function' && !body.contains(item[0])) return false;
+            renderSimklAccountStatusElement(item);
+            return true;
+        });
     }
 
     // Simkl's security guidance explicitly forbids persisting browser refresh
@@ -611,6 +754,7 @@
                 token_storage: 'remembered_refresh_token'
             });
             notify(tr('auth_restored'));
+            refreshSimklAccountStatus(false);
         }).catch(function (error) {
             appendLog('WARN', 'simkl.auth.restore_failed', {
                 status: error.status || 0,
@@ -935,6 +1079,7 @@
             device_code: state.device_code
         }).then(function (tokenData) {
             var auth = storeSimklTokenResponse(tokenData, state.client_id);
+            clearSimklAccountStatus();
             cancelSimklDevicePoll();
             closeSimklAuthModal();
             appendLog('INFO', 'simkl.auth.connected', {
@@ -943,6 +1088,7 @@
                 token_storage: 'memory_only'
             });
             notify(tr('connected_until_close'));
+            refreshSimklAccountStatus(false);
         }).catch(function (error) {
             if (!simklDevicePollState) return;
 
@@ -1051,6 +1197,120 @@
         });
     }
 
+    function requestSimklUserSettings() {
+        var clientId = simklClientId();
+        if (!clientId) return Promise.reject(new Error(tr('client_id_required')));
+
+        function send(accessToken) {
+            var query = [
+                'client_id=' + encodeURIComponent(clientId),
+                'app-name=' + encodeURIComponent(SIMKL_APP_NAME),
+                'app-version=' + encodeURIComponent(VERSION)
+            ];
+
+            return fetch(SIMKL_API_BASE + '/users/settings?' + query.join('&'), {
+                method: 'GET',
+                headers: {
+                    'Authorization': 'Bearer ' + accessToken,
+                    'Accept': 'application/json'
+                }
+            }).then(parseJsonResponse);
+        }
+
+        return getSimklAccessToken().then(function (accessToken) {
+            return send(accessToken).catch(function (error) {
+                if (error.status !== 401 || error.apiCode === 'user_token_required') throw error;
+                return refreshSimklAccessToken().then(send);
+            });
+        });
+    }
+
+    function refreshSimklAccountStatus(manual) {
+        if (!getSimklAuth()) {
+            if (manual) notify(tr('account_refresh_not_connected'));
+            updateSimklAccountStatusElements();
+            return Promise.resolve(false);
+        }
+
+        if (simklAccountStatusPromise) return simklAccountStatusPromise;
+
+        var requestId = ++simklAccountStatusRequestId;
+        simklAccountStatusLoading = true;
+        simklAccountStatusError = false;
+        updateSimklAccountStatusElements();
+
+        simklAccountStatusPromise = requestSimklUserSettings().then(function (data) {
+            if (requestId !== simklAccountStatusRequestId) return false;
+
+            var account = data && data.account;
+            var accountId = account ? Number(account.id) : NaN;
+            var plan = account && typeof account.type === 'string'
+                ? account.type.toLowerCase()
+                : '';
+
+            if (!isFinite(accountId) || accountId <= 0 || !isValidSimklAccountPlan(plan)) {
+                throw new Error('Simkl returned an invalid account settings response.');
+            }
+
+            var status = {
+                client_id: simklClientId(),
+                account_id: accountId,
+                plan: plan,
+                checked_at: nowIso()
+            };
+
+            simklAccountStatus = status;
+            simklAccountStatusError = false;
+
+            try {
+                Lampa.Storage.set(SIMKL_ACCOUNT_STATUS_KEY, status);
+            }
+            catch (storageError) {
+                appendLog('WARN', 'simkl.account_status.cache_write_failed', {
+                    message: cleanString(storageError && storageError.message, 180)
+                });
+            }
+
+            appendLog('INFO', 'simkl.account_status.updated', {
+                account_id: accountId,
+                plan: plan,
+                checked_at: status.checked_at
+            });
+
+            if (manual) notify(tr('account_refresh_success', {
+                plan: simklAccountPlanLabel(plan)
+            }));
+
+            return true;
+        }).catch(function (error) {
+            if (requestId !== simklAccountStatusRequestId) return false;
+
+            simklAccountStatusError = true;
+            appendLog('WARN', 'simkl.account_status.refresh_failed', {
+                status: error.status || 0,
+                code: error.apiCode || '',
+                message: cleanString(error && error.message, 220)
+            });
+
+            if (manual) {
+                notify(tr('account_refresh_failed', {
+                    error: cleanString(error && error.message ? error.message : 'Unknown error', 120)
+                }));
+            }
+
+            return false;
+        }).then(function (result) {
+            if (requestId === simklAccountStatusRequestId) {
+                simklAccountStatusLoading = false;
+                simklAccountStatusPromise = null;
+                updateSimklAccountStatusElements();
+            }
+            return result;
+        });
+
+        return simklAccountStatusPromise;
+    }
+
     function simklApiPost(action, body, onSend) {
         var clientId = simklClientId();
         if (!clientId) return Promise.reject(new Error(tr('client_id_required')));
@@ -1095,6 +1355,7 @@
         var auth = getSimklAuth();
 
         clearRememberedSimklAuth();
+        clearSimklAccountStatus();
 
         if (!auth) {
             simklAuthMemory = null;
@@ -1840,6 +2101,7 @@
     function init() {
         installRuntimeErrorCapture();
         migrateLegacySimklAuth();
+        loadSimklAccountStatus();
         var storedLogs = Lampa.Storage.get(STORAGE_KEY, []);
         logs = Array.isArray(storedLogs) ? storedLogs.map(function (entry) {
             return sanitizeStoredValue(entry, 0);
@@ -1880,6 +2142,30 @@
             onChange: function (value) {
                 Lampa.Storage.set('bylampa_simkl_connect', false);
                 if (value === true || value === 'true') startSimklDeviceAuthorization();
+            }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: APP_COMPONENT,
+            param: { name: SIMKL_ACCOUNT_STATUS_KEY, type: 'static', default: false },
+            field: {
+                name: tr('account_status_name'),
+                description: ' '
+            },
+            onRender: function (item) {
+                simklAccountStatusElements.push(item);
+                renderSimklAccountStatusElement(item);
+            }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: APP_COMPONENT,
+            param: { name: 'bylampa_simkl_account_status_refresh', type: 'button', default: false },
+            field: {
+                name: tr('account_refresh_name')
+            },
+            onChange: function () {
+                refreshSimklAccountStatus(true);
             }
         });
 
@@ -2049,6 +2335,9 @@
         });
 
         restoreRememberedSimklAuth();
+        if (!rememberSimklAuthEnabled() && getSimklAuth()) {
+            refreshSimklAccountStatus(false);
+        }
 
         window.__bylampaSimkl = {
             version: VERSION,
