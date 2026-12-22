@@ -570,7 +570,7 @@
 
     async function collectLocalStores(warnings) {
         var inventory = await getStorageInventory(warnings);
-        var keys = inventory.keys.filter(isLocalHistoryStorageKey);
+        var keys = inventory.keys.filter(function (key) { return LOCAL_HISTORY_KEYS.indexOf(key) >= 0; });
         LOCAL_HISTORY_KEYS.forEach(function (key) { if (keys.indexOf(key) < 0) keys.push(key); });
         keys.sort();
 
