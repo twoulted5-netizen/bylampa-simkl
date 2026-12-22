@@ -837,7 +837,7 @@
                 options.headers['Content-Type'] = 'application/json';
                 options.body = JSON.stringify(body);
             }
-            return fetch(SIMKL_API_BASE + path + '?' + query.join('&'), options).then(parseJsonResponse);
+            return fetch(SIMKL_API_BASE + path + (path.indexOf('?') >= 0 ? '&' : '?') + query.join('&'), options).then(parseJsonResponse);
         }
 
         return getSimklAccessToken().then(function (token) {
