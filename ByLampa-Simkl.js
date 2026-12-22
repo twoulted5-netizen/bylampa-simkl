@@ -20,6 +20,7 @@
     var SIMKL_APP_NAME = 'bylampa-simkl';
     var SIMKL_CLIENT_ID_KEY = 'bylampa_simkl_client_id';
     var SIMKL_AUTH_STORAGE_KEY = 'bylampa_simkl_auth_v2';
+    var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var SIMKL_REMEMBER_AUTH_KEY = 'bylampa_simkl_remember_auth';
     var SIMKL_REMEMBERED_REFRESH_KEY = 'bylampa_simkl_remembered_refresh_v1';
     var SIMKL_REFRESH_TOKEN_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
@@ -522,35 +523,6 @@
         }).then(parseJsonResponse);
     }
 
-    function simklApiPost(path, body) {
-        var clientId = simklClientId();
-        if (!clientId) return Promise.reject(new Error('Не задан Simkl AUTH V2 Client ID'));
-
-        function send(accessToken) {
-            var query = [
-                'client_id=' + encodeURIComponent(clientId),
-                'app-name=' + encodeURIComponent(SIMKL_APP_NAME),
-                'app-version=' + encodeURIComponent(VERSION)
-            ];
-
-            return fetch(SIMKL_API_BASE + path + '?' + query.join('&'), {
-                method: 'POST',
-                headers: {
-                    'Authorization': 'Bearer ' + accessToken,
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify(body)
-            }).then(parseJsonResponse);
-        }
-
-        return getSimklAccessToken().then(function (token) {
-            return send(token).catch(function (error) {
-                if (error.status !== 401 || error.apiCode === 'user_token_required') throw error;
-                return refreshSimklAccessToken().then(send);
-            });
-        });
-    }
-
     function notify(text) {
         if (Lampa.Noty && typeof Lampa.Noty.show === 'function') Lampa.Noty.show(text);
         else if (window.console && typeof console.log === 'function') console.log('[ByLampa-Simkl]', text);
@@ -840,7 +812,37 @@
         return refreshSimklAccessToken();
     }
 
-    function simklApiPost(action, body, onSend) {
+    function simklApiRequest(method, path, body) {
+        var clientId = simklClientId();
+        if (!clientId) return Promise.reject(new Error('Не задан Simkl AUTH V2 Client ID'));
+
+        function send(accessToken) {
+            var query = [
+                'client_id=' + encodeURIComponent(clientId),
+                'app-name=' + encodeURIComponent(SIMKL_APP_NAME),
+                'app-version=' + encodeURIComponent(VERSION)
+            ];
+            var options = {
+                method: method,
+                headers: { 'Authorization': 'Bearer ' + accessToken }
+            };
+            if (typeof body !== 'undefined') {
+                options.headers['Content-Type'] = 'application/json';
+                options.body = JSON.stringify(body);
+            }
+
+            return fetch(SIMKL_API_BASE + path + '?' + query.join('&'), options).then(parseJsonResponse);
+        }
+
+        return getSimklAccessToken().then(function (token) {
+            return send(token).catch(function (error) {
+                if (error.status !== 401 || error.apiCode === 'user_token_required') throw error;
+                return refreshSimklAccessToken().then(send);
+            });
+        });
+    }
+
+    function simklScrobblePost(action, body, onSend) {
         var clientId = simklClientId();
         if (!clientId) return Promise.reject(new Error('Не задан Simkl AUTH V2 Client ID'));
 
@@ -1027,6 +1029,114 @@
         };
     }
 
+    function simklWatchlistBlock(type) {
+        return type === 'shows' ? 'tv_shows' : type;
+    }
+
+    function simklWatchlistCache() {
+        var value = Lampa.Storage.get(SIMKL_WATCHLIST_CACHE_KEY, {});
+        return isObject(value) ? value : {};
+    }
+
+    function simklItemKey(entry) {
+        var media = entry && (entry.movie || entry.show || entry.anime);
+        return media && media.ids && media.ids.simkl !== undefined ? String(media.ids.simkl) : '';
+    }
+
+    function simklIdsMatch(left, right) {
+        if (!isObject(left) || !isObject(right)) return false;
+        var keys = Object.keys(left);
+        for (var i = 0; i < keys.length; i++) {
+            var key = keys[i];
+            if (right[key] !== undefined && right[key] !== null &&
+                String(left[key]) === String(right[key])) return true;
+        }
+        return false;
+    }
+
+    function simklWatchlistEntryMatches(entry, target) {
+        var media = entry && (entry.movie || entry.show || entry.anime);
+        return !!(media && simklIdsMatch(media.ids || {}, target.item.ids || {}));
+    }
+
+    function simklWatchlistSync(target) {
+        var type = target.collection;
+        var block = simklWatchlistBlock(type);
+        var cache = simklWatchlistCache();
+        var previous = cache[block];
+        var previousItems = cache[type] || [];
+        var nowSnapshot;
+
+        return simklApiRequest('GET', '/sync/activities').then(function (activities) {
+            nowSnapshot = activities && activities[block] ? activities[block] : {};
+            if (!previous) {
+                return simklApiRequest('GET', '/sync/all-items/' + type).then(function (response) {
+                    var items = response && Array.isArray(response[type]) ? response[type] : [];
+                    cache[type] = items;
+                    cache[block] = nowSnapshot;
+                    Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
+                    return items;
+                });
+            }
+
+            var statusKeys = ['watching', 'plantowatch', 'hold', 'completed', 'dropped'];
+            var listChanged = statusKeys.some(function (key) {
+                return (nowSnapshot[key] || null) !== (previous[key] || null);
+            });
+            var removedChanged = (nowSnapshot.removed_from_list || null) !== (previous.removed_from_list || null);
+
+            var update = listChanged
+                ? simklApiRequest('GET', '/sync/all-items/' + type + '?date_from=' +
+                    encodeURIComponent(previous.all || '')).then(function (response) {
+                    var delta = response && Array.isArray(response[type]) ? response[type] : [];
+                    var byId = {};
+                    previousItems.forEach(function (entry) {
+                        var key = simklItemKey(entry);
+                        if (key) byId[key] = entry;
+                    });
+                    delta.forEach(function (entry) {
+                        var key = simklItemKey(entry);
+                        if (key) byId[key] = entry;
+                    });
+                    previousItems = Object.keys(byId).map(function (key) { return byId[key]; });
+                })
+                : Promise.resolve();
+
+            return update.then(function () {
+                if (!removedChanged) return previousItems;
+                return simklApiRequest('GET', '/sync/all-items/' + type + '?extended=simkl_ids_only').then(function (response) {
+                    var ids = {};
+                    var rows = response && Array.isArray(response[type]) ? response[type] : [];
+                    rows.forEach(function (entry) {
+                        var key = simklItemKey(entry);
+                        if (key) ids[key] = true;
+                    });
+                    previousItems = previousItems.filter(function (entry) {
+                        var key = simklItemKey(entry);
+                        return key && ids[key];
+                    });
+                    return previousItems;
+                });
+            }).then(function (items) {
+                cache[type] = items;
+                cache[block] = nowSnapshot;
+                Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
+                return items;
+            });
+        });
+    }
+
+    function simklStatusLabel(status) {
+        var labels = {
+            watching: 'Смотрю',
+            plantowatch: 'В планах',
+            completed: 'Просмотрено',
+            hold: 'Отложено',
+            dropped: 'Брошено'
+        };
+        return labels[status] || 'Не добавлено в списки Simkl';
+    }
+
     function setSimklWatchlistStatus(card, status) {
         var target;
 
@@ -1061,7 +1171,7 @@
             ids: target.item.ids
         });
 
-        simklApiPost('/sync/add-to-list', payload).then(function (result) {
+        simklApiRequest('POST', '/sync/add-to-list', payload).then(function (result) {
             appendLog('INFO', 'simkl.watchlist.update_succeeded', {
                 status: status,
                 collection: target.collection,
@@ -1090,30 +1200,91 @@
             return;
         }
 
-        var statuses = [
-            { title: 'Смотрю', status: 'watching' },
-            { title: 'В планах', status: 'plantowatch' },
-            { title: 'Просмотрено', status: 'completed' },
-            { title: 'Отложено', status: 'hold' },
-            { title: 'Брошено', status: 'dropped' }
-        ];
-
-        if (target.isMovie) {
-            statuses = statuses.filter(function (entry) {
-                return entry.status !== 'watching' && entry.status !== 'hold';
-            });
+        if (!getSimklAuth()) {
+            notify('Сначала подключите Simkl.');
+            return;
         }
 
-        Lampa.Select.show({
-            title: 'Статус Simkl',
-            items: statuses.map(function (entry) {
+        notify('Получаю статус из Simkl…');
+        simklWatchlistSync(target).then(function (items) {
+            var current = null;
+            for (var i = 0; i < items.length; i++) {
+                if (simklWatchlistEntryMatches(items[i], target)) {
+                    current = items[i].status || null;
+                    break;
+                }
+            }
+
+            var statuses = [
+                { title: 'Смотрю', status: 'watching' },
+                { title: 'В планах', status: 'plantowatch' },
+                { title: 'Просмотрено', status: 'completed' },
+                { title: 'Отложено', status: 'hold' },
+                { title: 'Брошено', status: 'dropped' }
+            ];
+
+            if (target.isMovie) {
+                statuses = statuses.filter(function (entry) {
+                    return entry.status !== 'watching' && entry.status !== 'hold';
+                });
+            }
+
+            var itemsMenu = statuses.map(function (entry) {
+                var selected = current === entry.status;
                 return {
-                    title: entry.title,
+                    title: (selected ? '✓ ' : '') + entry.title,
+                    subtitle: selected ? 'Текущий статус Simkl' : '',
+                    selected: selected,
                     onSelect: function () {
+                        if (selected) {
+                            notify('Этот статус уже установлен в Simkl.');
+                            return;
+                        }
                         setSimklWatchlistStatus(card, entry.status);
                     }
                 };
-            })
+            });
+
+            itemsMenu.push({
+                title: 'Убрать из списков Simkl',
+                subtitle: current ? 'Текущий статус: ' + simklStatusLabel(current) : 'Элемент не добавлен',
+                onSelect: function () {
+                    removeSimklWatchlistItem(target);
+                }
+            });
+
+            Lampa.Select.show({
+                title: 'Статус Simkl',
+                items: itemsMenu
+            });
+        }).catch(function (error) {
+            appendLog('WARN', 'simkl.watchlist.read_failed', {
+                collection: target.collection,
+                http_status: error.status || 0,
+                api_code: error.apiCode || '',
+                message: cleanString(error.message, 180)
+            });
+            notify('Не удалось получить статус Simkl: ' + cleanString(error.message, 180));
+        });
+    }
+
+    function removeSimklWatchlistItem(target) {
+        var cache = simklWatchlistCache();
+        var payload = {};
+        var item = { ids: target.item.ids };
+        payload[target.collection] = [item];
+
+        simklApiRequest('POST', '/sync/remove-from-list', payload).then(function () {
+            var type = target.collection;
+            var block = simklWatchlistBlock(type);
+            var items = cache[type] || [];
+            cache[type] = items.filter(function (entry) {
+                return !simklWatchlistEntryMatches(entry, target);
+            });
+            Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
+            notify('Удалено из списков Simkl.');
+        }).catch(function (error) {
+            notify('Не удалось удалить из Simkl: ' + cleanString(error.message, 180));
         });
     }
 
@@ -1227,7 +1398,7 @@
         // Simkl applies a 20-second per-user scrobble write lock. Start requests
         // from the same player, pauses, final stops and next-episode starts must
         // therefore be spaced. 21 seconds gives a small margin over the lock.
-        simklApiPost(item.action, body, function () {
+        simklScrobblePost(item.action, body, function () {
             // Start the cooldown at the actual HTTP attempt, after any token refresh.
             simklLastScrobbleRequestAt = Date.now();
         }).then(function (response) {
