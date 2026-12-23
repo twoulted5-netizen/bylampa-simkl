@@ -227,23 +227,20 @@ async function runScenario(locale) {
     assert.equal(linkState.links['shows:555'].imported, false,
         'A card added by the user must not be treated as an automatically imported card');
 
-    // A repeated status action must not create a duplicate in the local list.
-    planEntry.onSelect();
+    // Reopen the menu to verify Plan to Watch is now the selected status.
+    const plannedMenu = await openMenu();
+    const selectedPlanEntry = plannedMenu.items.find(item => item.title === expectedPlannedLabel);
+    assert.ok(selectedPlanEntry && selectedPlanEntry.selected,
+        'Plan to Watch must be selected after the Simkl status update');
+    selectedPlanEntry.onSelect();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(laterCards.length, 1, 'Repeated Plan to Watch action must not duplicate Watch Later cards');
+    assert.equal(laterCards.length, 1, 'Reopening an already planned card must not duplicate Watch Later');
     assert.equal(favoriteAddCalls, 1, 'An existing Watch Later card must not be added again');
-    assert.equal(Object.keys(values.get('bylampa_simkl_favorites_sync_v1').links).length, 1,
-        'Repeated status selection must not create duplicate Lampa-Simkl links');
+    assert.equal(calls.filter(item => item.method === 'POST' && item.path === '/sync/add-to-list').length, 1,
+        'Selecting the already active status must not send another Simkl update');
 
-    // Removing the local card later must retain the existing local-hide behavior.
-    Favorite.remove('wath', laterCards[0]);
-    const hiddenState = values.get('bylampa_simkl_favorites_sync_v1');
-    assert.equal(laterCards.length, 0, 'Manual Watch Later removal did not remove the local card');
-    assert.ok(hiddenState.suppressed.some(item =>
-        item.active && item.ids && String(item.ids.simkl) === '555'),
-        'Manual removal must create a local suppression for the Plan to Watch item');
-
-    const removeEntry = menu.items.find(item => item.title === expectedRemoveLabel);
+    const removeMenu = await openMenu();
+    const removeEntry = removeMenu.items.find(item => item.title === expectedRemoveLabel);
     assert.ok(removeEntry, 'Remove action is missing for an item with a status');
 
     removeEntry.onSelect();
@@ -257,6 +254,7 @@ async function runScenario(locale) {
     assert.ok(cancelButton, 'Cancel action is missing');
     cancelButton.onSelect();
     assert.equal(calls.filter(item => item.path === '/sync/history/remove').length, 0, 'Cancel must not call Simkl');
+    assert.equal(laterCards.length, 1, 'Cancelling Simkl deletion must keep the Lampa Watch Later card');
 
     const secondMenu = await openMenu();
     const secondRemoveEntry = secondMenu.items.find(item => item.title === expectedRemoveLabel);
@@ -271,6 +269,15 @@ async function runScenario(locale) {
 
     await new Promise(resolve => setImmediate(resolve));
 
+    assert.equal(laterCards.length, 0,
+        'Removing the item from Simkl must also remove its card from Lampa Watch Later');
+    const cleanedState = values.get('bylampa_simkl_favorites_sync_v1');
+    assert.equal(Object.keys(cleanedState.links).length, 0,
+        'Paired Simkl deletion must clear the local Lampa-Simkl link');
+    assert.equal(cleanedState.suppressed.length, 0,
+        'Paired Simkl deletion must not leave a local-hide suppression');
+    assert.equal(favoriteAddCalls, 1, 'Paired deletion must not create additional local cards');
+
     const removeCalls = calls.filter(item => item.method === 'POST' && item.path === '/sync/history/remove');
     assert.equal(removeCalls.length, 1, 'Expected exactly one remove request');
     assert.deepEqual(JSON.parse(JSON.stringify(removeCalls[0].body)), {
@@ -281,7 +288,9 @@ async function runScenario(locale) {
     assert.equal(clearedCache.shows, undefined, 'Removed item cache was not invalidated');
     assert.equal(clearedCache.activity_tv_shows, undefined, 'Activity snapshot cache was not invalidated');
     assert.ok(modalCloseCount >= 2, 'Confirmation dialogs did not close');
-    assert.ok(notifications.includes(locale === 'ru_RU' ? 'Тайтл удалён из Simkl.' : 'Removed from Simkl.'));
+    assert.ok(notifications.includes(locale === 'ru_RU'
+        ? 'Тайтл удалён из Simkl. Карточка удалена из Lampa Watch Later.'
+        : 'Removed from Simkl. The card was also removed from Lampa Watch Later.'));
 
     const menuAfterRemoval = await openMenu();
     assert.equal(menuAfterRemoval.items.some(item => item.title === expectedRemoveLabel), false, 'Remove action should be hidden when the title is no longer in the library');
@@ -291,7 +300,8 @@ async function runScenario(locale) {
         version: versionRuntime[1],
         removeEndpoint: removeCalls[0].path,
         statusToLater: true,
-        localHidePreserved: true,
+        localLaterRemoval: true,
+        linkCleanup: true,
         confirmation: true,
         cancelSafe: true,
         cacheInvalidated: true,
@@ -307,7 +317,7 @@ async function runScenario(locale) {
     process.stdout.write(
         'Watchlist removal smoke tests passed: ' +
         results.map(item => item.locale + ' (' + item.removeEndpoint + ')').join(', ') +
-        '. Confirmation, cancel safety, request payload, cache invalidation and hidden-after-removal state verified.\n'
+        '. Plan to Watch adds to Later, Simkl deletion removes from Later, cancel safety, link cleanup and cache invalidation verified.\n'
     );
 })().catch(error => {
     console.error(error);
