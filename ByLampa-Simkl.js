@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description ByLampa ↔ Simkl integration: sends playback progress to Simkl.
- * @version 0.2.21
+ * @version 0.2.22
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.21';
+    var VERSION = '0.2.22';
     var READY_FLAG = '__bylampa_simkl_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var DEBUG_LOGGING_KEY = 'bylampa_simkl_debug_enabled';
@@ -47,6 +47,7 @@
             not_connected_or_client_changed: 'Simkl не подключён или Client ID изменился.',
             client_id_required: 'Не задан Simkl AUTH V2 Client ID.',
             sync_endpoints_only: 'Разрешены только Simkl Sync API endpoints.',
+            search_endpoints_only: 'Разрешены только поисковые endpoints Simkl Search API.',
             method_not_allowed: 'Метод Simkl API не разрешён.',
             auth_modal_unavailable: 'В этой сборке ByLampa недоступно модальное окно авторизации.',
             auth_intro: 'Откройте Simkl на этом или другом устройстве и подтвердите подключение.',
@@ -151,6 +152,7 @@
             not_connected_or_client_changed: 'Simkl is not connected or the Client ID has changed.',
             client_id_required: 'Simkl AUTH V2 Client ID is not configured.',
             sync_endpoints_only: 'Only Simkl Sync API endpoints are allowed.',
+            search_endpoints_only: 'Only Simkl Search API media endpoints are allowed.',
             method_not_allowed: 'This Simkl API method is not allowed.',
             auth_modal_unavailable: 'The authorization dialog is not available in this ByLampa build.',
             auth_intro: 'Open Simkl on this device or another device and approve the connection.',
@@ -1185,28 +1187,16 @@
     }
 
     // Companion-plugin bridge: keep credentials and token refresh inside the main plugin.
-    function simklApiRequest(method, path, body) {
+    function simklApiFetch(method, path, body) {
         var clientId = simklClientId();
         if (!clientId) return Promise.reject(new Error(tr('client_id_required')));
-        if (typeof path !== 'string' || path.indexOf('/sync/') !== 0) {
-            return Promise.reject(new Error(tr('sync_endpoints_only')));
-        }
-
-        method = String(method || 'GET').toUpperCase();
-        if (method !== 'GET' && method !== 'POST') {
-            return Promise.reject(new Error(tr('method_not_allowed')));
-        }
-
         function send(accessToken) {
             var query = [
                 'client_id=' + encodeURIComponent(clientId),
                 'app-name=' + encodeURIComponent(SIMKL_APP_NAME),
                 'app-version=' + encodeURIComponent(VERSION)
             ];
-            var options = {
-                method: method,
-                headers: { 'Authorization': 'Bearer ' + accessToken }
-            };
+            var options = { method: method, headers: { 'Authorization': 'Bearer ' + accessToken } };
             if (typeof body !== 'undefined') {
                 options.headers['Content-Type'] = 'application/json';
                 options.body = JSON.stringify(body);
@@ -1214,7 +1204,6 @@
             var separator = path.indexOf('?') >= 0 ? '&' : '?';
             return fetch(SIMKL_API_BASE + path + separator + query.join('&'), options).then(parseJsonResponse);
         }
-
         return getSimklAccessToken().then(function (token) {
             return send(token).catch(function (error) {
                 if (error.status !== 401 || error.apiCode === 'user_token_required') throw error;
@@ -1222,6 +1211,41 @@
             });
         });
     }
+
+
+    function simklApiRequest(method, path, body) {
+        if (!simklClientId()) return Promise.reject(new Error(tr('client_id_required')));
+        if (typeof path !== 'string' || path.indexOf('/sync/') !== 0) {
+            return Promise.reject(new Error(tr('sync_endpoints_only')));
+        }
+        method = String(method || 'GET').toUpperCase();
+        if (method !== 'GET' && method !== 'POST') {
+            return Promise.reject(new Error(tr('method_not_allowed')));
+        }
+        return simklApiFetch(method, path, body);
+    }
+
+
+    // Public catalog search is read-only; it needs the app Client ID, not a user token.
+    // Keep it separate from the authenticated Sync bridge and restrict its routes.
+    function simklApiSearch(path) {
+        var clientId = simklClientId();
+        if (!clientId) return Promise.reject(new Error(tr('client_id_required')));
+        if (typeof path !== 'string' || !/^\/search\/(?:movie|tv|anime|id)(?:\?|$)/.test(path)) {
+            return Promise.reject(new Error(tr('search_endpoints_only')));
+        }
+        var separator = path.indexOf('?') >= 0 ? '&' : '?';
+        var query = [
+            'client_id=' + encodeURIComponent(clientId),
+            'app-name=' + encodeURIComponent(SIMKL_APP_NAME),
+            'app-version=' + encodeURIComponent(VERSION)
+        ];
+        return fetch(SIMKL_API_BASE + path + separator + query.join('&'), {
+            method: 'GET',
+            headers: { 'Accept': 'application/json' }
+        }).then(parseJsonResponse);
+    }
+
 
     function requestSimklUserSettings() {
         var clientId = simklClientId();
@@ -2448,7 +2472,8 @@
             api: {
                 version: 1,
                 isConnected: function () { return Boolean(getSimklAuth()); },
-                request: simklApiRequest
+                request: simklApiRequest,
+                search: simklApiSearch
             }
         };
     }
