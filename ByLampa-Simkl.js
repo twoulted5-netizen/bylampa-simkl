@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description ByLampa ↔ Simkl integration: sends playback progress to Simkl.
- * @version 0.2.20
+ * @version 0.2.21
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.20';
+    var VERSION = '0.2.21';
     var READY_FLAG = '__bylampa_simkl_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var DEBUG_LOGGING_KEY = 'bylampa_simkl_debug_enabled';
@@ -24,6 +24,7 @@
     var SIMKL_REMEMBERED_REFRESH_KEY = 'bylampa_simkl_remembered_refresh_v1';
     var SIMKL_REFRESH_TOKEN_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
     var SIMKL_SCROBBLE_ENABLED_KEY = 'bylampa_simkl_scrobble_enabled';
+    var SIMKL_AUTO_ADD_SHOW_WATCHING_KEY = 'bylampa_simkl_auto_add_show_watching';
     var SIMKL_MIN_PROGRESS_KEY = 'bylampa_simkl_min_progress';
     var SIMKL_ACCOUNT_STATUS_KEY = 'bylampa_simkl_account_status';
 
@@ -101,6 +102,8 @@
             disconnect_name: 'Отключить Simkl',
             disconnect_description: 'Отозвать текущую сессию и удалить токены из памяти приложения.',
             scrobble_name: 'Отправлять прогресс в Simkl',
+            auto_add_show_watching_name: 'Добавлять новые сериалы в Watching',
+            auto_add_show_watching_description: 'При первом запуске сериала, которого ещё нет в библиотеке Simkl, автоматически добавлять его в Watching. Существующие статусы не изменяются.',
             scrobble_description: 'Отправлять start/pause/stop по событиям плеера. Запросы разнесены с учётом 20-секундного лимита Simkl; heartbeat нет.',
             connect_first: 'Сначала подключите Simkl.',
             threshold_name: 'Порог завершения в Simkl',
@@ -203,6 +206,8 @@
             disconnect_name: 'Disconnect Simkl',
             disconnect_description: 'Revoke the current session and remove tokens from the application memory.',
             scrobble_name: 'Send progress to Simkl',
+            auto_add_show_watching_name: 'Add new shows to Watching',
+            auto_add_show_watching_description: 'When a show not yet in your Simkl library is played for the first time, automatically add it to Watching. Existing statuses are not changed.',
             scrobble_description: 'Send start/pause/stop on player events. Requests respect Simkl’s 20-second limit; no heartbeat requests are sent.',
             connect_first: 'Connect Simkl first.',
             threshold_name: 'Simkl completion threshold',
@@ -1332,6 +1337,77 @@
         return simklAccountStatusPromise;
     }
 
+    function addNewShowsToWatchingEnabled() {
+        var value = Lampa.Storage.get(SIMKL_AUTO_ADD_SHOW_WATCHING_KEY, true);
+        return value !== false && value !== 'false';
+    }
+
+    function showIdsMatch(left, right) {
+        if (!isObject(left) || !isObject(right)) return false;
+        var keys = ['simkl', 'imdb', 'tmdb', 'tvdb', 'mal', 'anidb', 'anilist', 'kitsu'];
+        return keys.some(function (key) {
+            if (left[key] === null || typeof left[key] === 'undefined' || left[key] === '') return false;
+            if (right[key] === null || typeof right[key] === 'undefined' || right[key] === '') return false;
+            return String(left[key]).toLowerCase() === String(right[key]).toLowerCase();
+        });
+    }
+
+    function ensureShowWatching(session) {
+        var show = session && session.simkl_item && session.simkl_item.show;
+        if (!show) return Promise.resolve(false);
+
+        var ids = isObject(show.ids) ? show.ids : {};
+        if (!Object.keys(ids).some(function (key) {
+            return ids[key] !== null && typeof ids[key] !== 'undefined' && ids[key] !== '';
+        })) {
+            appendLog('WARN', 'simkl.auto_add_show.skipped', {
+                playback_session_id: session.id,
+                reason: 'No supported external IDs on the Lampa card.'
+            });
+            return Promise.resolve(false);
+        }
+
+        return simklApiRequest('GET', '/sync/all-items/shows').then(function (data) {
+            var items;
+            if (data === null) items = [];
+            else if (isObject(data) && (data.shows === null || Array.isArray(data.shows))) items = data.shows || [];
+            else throw new Error('Simkl returned an invalid shows library response.');
+
+            var existing = items.some(function (item) {
+                return isObject(item) && showIdsMatch(ids, item.ids);
+            });
+
+            if (existing) {
+                appendLog('INFO', 'simkl.auto_add_show.already_in_library', {
+                    playback_session_id: session.id
+                });
+                return false;
+            }
+
+            return simklApiRequest('POST', '/sync/add-to-list', {
+                to: 'watching',
+                shows: [{ ids: ids }]
+            }).then(function (response) {
+                appendLog('INFO', 'simkl.auto_add_show.added_to_watching', {
+                    playback_session_id: session.id,
+                    response_status: response && response.added && response.added.shows &&
+                        response.added.shows.status && response.added.shows.status[0]
+                        ? response.added.shows.status[0].status || ''
+                        : ''
+                });
+                return true;
+            });
+        }).catch(function (error) {
+            appendLog('WARN', 'simkl.auto_add_show.failed', {
+                playback_session_id: session.id,
+                status: error.status || 0,
+                code: error.apiCode || '',
+                message: cleanString(error.message, 180)
+            });
+            return false;
+        });
+    }
+
     function simklApiPost(action, body, onSend) {
         var clientId = simklClientId();
         if (!clientId) return Promise.reject(new Error(tr('client_id_required')));
@@ -1726,6 +1802,11 @@
             session.scrobble_active = true;
             session.last_play_event_at = Date.now();
             queueSimklScrobble(session, 'start', progress);
+            if (addNewShowsToWatchingEnabled() && !session.show_watching_check_started &&
+                session.simkl_item && session.simkl_item.show) {
+                session.show_watching_check_started = true;
+                ensureShowWatching(session);
+            }
             return;
         }
 
@@ -2235,6 +2316,19 @@
                     Lampa.Storage.set(SIMKL_SCROBBLE_ENABLED_KEY, false);
                     notify(tr('connect_first'));
                 }
+            }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: APP_COMPONENT,
+            param: { name: SIMKL_AUTO_ADD_SHOW_WATCHING_KEY, type: 'trigger', default: true },
+            field: {
+                name: tr('auto_add_show_watching_name'),
+                description: tr('auto_add_show_watching_description')
+            },
+            onChange: function (value) {
+                var enabled = value === true || value === 'true';
+                Lampa.Storage.set(SIMKL_AUTO_ADD_SHOW_WATCHING_KEY, enabled);
             }
         });
 
