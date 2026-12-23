@@ -101,6 +101,7 @@ async function runScenario(locale) {
     const modalCalls = [];
     let modalCloseCount = 0;
     let copiedDiagnostics = '';
+    let copiedSyncReport = '';
     const pluginRegistry = [];
     const settingsParams = [];
     const favoriteCards = [{
@@ -206,7 +207,8 @@ async function runScenario(locale) {
         },
         Utils: {
             copyTextToClipboard(value, onSuccess) {
-                copiedDiagnostics = value;
+                if (String(value).indexOf('ByLampa Simkl Watchlist v') === 0) copiedSyncReport = value;
+                else copiedDiagnostics = value;
                 if (typeof onSuccess === 'function') onSuccess();
             }
         },
@@ -435,7 +437,8 @@ async function runScenario(locale) {
     assert.equal(modal.title, locale === 'ru_RU'
         ? 'Синхронизация завершена с пропусками'
         : 'Sync completed with skipped items');
-    assert.equal(modal.buttons[0].name, locale === 'ru_RU' ? 'Закрыть' : 'Close');
+    assert.equal(modal.buttons[0].name, locale === 'ru_RU' ? 'Скопировать отчёт' : 'Copy report');
+    assert.equal(modal.buttons[1].name, locale === 'ru_RU' ? 'Закрыть' : 'Close');
     assert.match(modal.html.markup, /Lampa-only Movie/);
     assert.match(modal.html.markup, /Local Card Without External IDs/);
     const ministryMatch = store.get(diagnosticsKey, []).find(item =>
@@ -444,6 +447,12 @@ async function runScenario(locale) {
     assert.ok(ministryMatch, 'The CUB Watch Later card was not matched to the existing Simkl show');
     assert.equal(ministryMatch.details.collection, 'shows');
     modal.buttons[0].onSelect();
+    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.4/);
+    assert.match(copiedSyncReport, /Lampa-only Movie/);
+    assert.match(copiedSyncReport, /Local Card Without External IDs/);
+    assert.match(copiedSyncReport, /Simkl could not resolve this title/);
+    assert.equal(modalCloseCount, 0, 'Copying the report must leave the result modal open');
+    modal.buttons[1].onSelect();
     assert.equal(modalCloseCount, 1, 'The explicit modal close button must close the result window');
 
     const syncStateKey = 'bylampa_simkl_favorites_sync_v1';
@@ -551,6 +560,7 @@ async function runScenario(locale) {
         cubBookmarkMatched: true,
         batchUploadAndNotFound: true,
         resultModal: true,
+        copyableResultReport: true,
         preservedPreExisting: true,
         externalIdResolution: true,
         manualAddSyncedToSimkl: true,

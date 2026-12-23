@@ -11,7 +11,7 @@
 | Компонент | Версия | Назначение |
 |---|---:|---|
 | **ByLampa ↔ Simkl** | `0.2.21` | Авторизация Simkl AUTH V2, scrobbling и настраиваемое автоматическое добавление новых сериалов в Watching. |
-| **ByLampa Simkl Watchlist** | `0.3.3` | Управление статусами Simkl и синхронизация Plan to Watch со списком Lampa Watch Later. Требует основной плагин. |
+| **ByLampa Simkl Watchlist** | `0.3.4` | Управление статусами Simkl и синхронизация Plan to Watch со списком Lampa Watch Later. Требует основной плагин. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only экспорт Timeline, локальной истории и истории CUB для исследования модели данных Lampa. Не синхронизирует историю. |
 
 Версии указаны по исходникам в ветке `main`.

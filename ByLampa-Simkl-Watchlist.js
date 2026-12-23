@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.3.3
+ * @version 0.3.4
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.3.3';
+    var VERSION = '0.3.4';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -68,6 +68,9 @@
             sync_result_title_success: 'Начальная синхронизация завершена',
             sync_result_title_partial: 'Синхронизация завершена с пропусками',
             sync_result_title_failed: 'Синхронизация не завершена',
+            sync_result_copy: 'Скопировать отчёт',
+            sync_result_copy_success: 'Отчёт синхронизации скопирован.',
+            sync_result_copy_failed: 'Не удалось скопировать отчёт синхронизации.',
             sync_result_close: 'Закрыть',
             sync_result_lampa_total: 'Карточек в Lampa Watch Later',
             sync_result_supported: 'Распознано для синхронизации',
@@ -144,6 +147,9 @@
             sync_result_title_success: 'Initial sync completed',
             sync_result_title_partial: 'Sync completed with skipped items',
             sync_result_title_failed: 'Sync incomplete',
+            sync_result_copy: 'Copy report',
+            sync_result_copy_success: 'Sync report copied.',
+            sync_result_copy_failed: 'Could not copy the sync report.',
             sync_result_close: 'Close',
             sync_result_lampa_total: 'Cards in Lampa Watch Later',
             sync_result_supported: 'Recognized for synchronization',
@@ -1373,6 +1379,72 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
+    function buildInitialSyncReport(summary, issues) {
+        var rows = [
+            [tr('sync_result_lampa_total'), summary.local_total || 0],
+            [tr('sync_result_supported'), summary.local_supported || 0],
+            [tr('sync_result_uploaded'), summary.uploaded || 0],
+            [tr('sync_result_matched'), summary.matched || 0],
+            [tr('sync_result_preserved'), summary.preserved || 0],
+            [tr('sync_result_imported'), summary.imported || 0],
+            [tr('sync_result_not_found'), summary.upload_not_found || 0],
+            [tr('sync_result_unsupported'), summary.local_unsupported || 0],
+            [tr('sync_result_skipped'), summary.skipped || 0],
+            [tr('sync_result_failed_count'), summary.failed || 0]
+        ];
+        var lines = [
+            'ByLampa Simkl Watchlist v' + VERSION,
+            new Date().toISOString(),
+            '',
+            rows.map(function (row) { return row[0] + ': ' + row[1]; }).join('\n')
+        ];
+        var problemList = Array.isArray(issues) ? issues : [];
+        lines.push('', tr('sync_result_problems') + ':');
+        if (!problemList.length) {
+            lines.push(tr('sync_result_no_problems'));
+        }
+        else {
+            problemList.forEach(function (issue, index) {
+                var label = cleanString(issue.title || tr('sync_result_problems'), 180);
+                if (issue.year) label += ' (' + issue.year + ')';
+                lines.push((index + 1) + '. ' + label);
+                if (issue.reason) lines.push('   ' + cleanString(issue.reason, 500));
+            });
+        }
+        return lines.join('\n');
+    }
+
+
+    function copyInitialSyncReport(summary, issues) {
+        var report = buildInitialSyncReport(summary, issues);
+        var success = function () {
+            notify(tr('sync_result_copy_success'));
+        };
+        var failure = function () {
+            notify(tr('sync_result_copy_failed'));
+        };
+
+        try {
+            if (Lampa.Utils && typeof Lampa.Utils.copyTextToClipboard === 'function') {
+                Lampa.Utils.copyTextToClipboard(report, success, failure);
+                return;
+            }
+        }
+        catch (error) {}
+
+        try {
+            if (window.navigator && navigator.clipboard &&
+                typeof navigator.clipboard.writeText === 'function') {
+                navigator.clipboard.writeText(report).then(success).catch(failure);
+                return;
+            }
+        }
+        catch (error) {}
+
+        failure();
+    }
+
+
     function showInitialSyncResult(summary, issues) {
         var titleKey = summary.failed > 0
             ? 'sync_result_title_failed'
@@ -1433,6 +1505,11 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     mask: true,
                     buttons_position: 'outside',
                     buttons: [{
+                        name: tr('sync_result_copy'),
+                        onSelect: function () {
+                            copyInitialSyncReport(summary, issues);
+                        }
+                    }, {
                         name: tr('sync_result_close'),
                         onSelect: function () {
                             if (Lampa.Modal && typeof Lampa.Modal.close === 'function') {
