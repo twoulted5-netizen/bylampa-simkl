@@ -501,7 +501,7 @@ async function runScenario(locale) {
     assert.ok(exportedNoIdCard, 'Watch Later snapshot omitted the card without external IDs');
     assert.equal(exportedNoIdCard.title, 'Local Card Without External IDs');
     assert.equal(exportedNoIdCard.media_type, 'movie');
-    assert.equal(exportedNoIdCard.year, 'undefined');
+    assert.equal(exportedNoIdCard.year, undefined, 'Export omits a missing release year');
     assert.deepEqual(JSON.parse(JSON.stringify(exportedNoIdCard.ids)), {});
     assert.equal(
         exportedDiagnostics.watch_later_snapshot.without_supported_external_ids,
