@@ -69,8 +69,18 @@ for (const key of ruKeys) {
     assert.equal(placeholders(dictionaries.ru[key]), placeholders(dictionaries.en[key]), 'Placeholder mismatch: ' + key);
 }
 
-async function smoke(languageValue) {
+async function smoke(languageValue, withAuth = false) {
     const values = new Map([['language', languageValue]]);
+    if (withAuth) {
+        values.set('bylampa_simkl_client_id', 'test-client-id');
+        values.set('bylampa_simkl_auth_v2', {
+            client_id: 'test-client-id',
+            access_token: 'test-access-token',
+            refresh_token: 'test-refresh-token',
+            expires_at: Date.now() + 60 * 60 * 1000,
+            scope: 'media:read media:write'
+        });
+    }
     const components = [];
     const params = [];
     const fetchCalls = [];
@@ -140,6 +150,7 @@ async function smoke(languageValue) {
 
     assert.equal(window.__bylampa_simkl_instance.state, 'initialized', 'Plugin did not initialize for ' + languageValue);
     assert.equal(window.__bylampaSimkl.version, versionRuntime[1], 'Public API version mismatch');
+    assert.equal(window.__bylampaSimkl.api.version, 2, 'AUTH V2 API bridge contract version mismatch');
     assert.equal(components.length, 1, 'Settings component was not registered exactly once');
     assert.equal(params.length, 13, 'Unexpected settings parameter count');
 
@@ -166,34 +177,51 @@ async function smoke(languageValue) {
     clientId.onRender({
         append(element) { renderedValue = element; }
     });
-    const expectedClientIdNotSet = String(languageValue).toLowerCase().startsWith('en') || String(languageValue).toLowerCase() === 'fr'
-        ? 'Not set'
-        : 'Не задан';
-    assert.equal(renderedValue.text(), expectedClientIdNotSet, 'Empty Client ID must display the localized empty state');
-    values.set('bylampa_simkl_client_id', 'test-client-id');
-    clientId.onRender({
-        append(element) { renderedValue = element; }
-    });
-    assert.equal(renderedValue.text(), 'test-client-id', 'Configured Client ID must be displayed');
+    if (withAuth) {
+        assert.equal(renderedValue.text(), 'test-client-id', 'Configured Client ID must display for the authenticated fixture');
+    }
+    else {
+        const expectedClientIdNotSet = String(languageValue).toLowerCase().startsWith('en') || String(languageValue).toLowerCase() === 'fr'
+            ? 'Not set'
+            : 'Не задан';
+        assert.equal(renderedValue.text(), expectedClientIdNotSet, 'Empty Client ID must display the localized empty state');
+        values.set('bylampa_simkl_client_id', 'test-client-id');
+        clientId.onRender({
+            append(element) { renderedValue = element; }
+        });
+        assert.equal(renderedValue.text(), 'test-client-id', 'Configured Client ID must be displayed');
+    }
 
     const companionApi = window.__bylampaSimkl.api;
-    assert.equal(typeof companionApi.search, 'function', 'Read-only Simkl Search bridge is missing');
-    const searchResult = await companionApi.search('/search/movie?q=Snow%20Queen');
-    assert.equal(searchResult.length, 0, 'Public catalog Search response was not returned');
-    assert.equal(fetchCalls.length, 1, 'Expected exactly one catalog request');
-    assert.match(fetchCalls[0].url, /\/search\/movie\?q=Snow%20Queen&client_id=test-client-id/);
-    assert.equal(fetchCalls[0].options.method, 'GET');
-    assert.equal(Object.prototype.hasOwnProperty.call(fetchCalls[0].options.headers, 'Authorization'), false,
-        'Public catalog Search must not receive a user bearer token');
+    assert.equal(typeof companionApi.search, 'function', 'Simkl Search bridge is missing');
+    if (withAuth) {
+        assert.equal(companionApi.isConnected(), true, 'Seeded AUTH V2 connection was not restored');
+        const searchResult = await companionApi.search('/search/movie?q=Snow%20Queen');
+        assert.equal(searchResult.length, 0, 'Authenticated Search response was not returned');
+        assert.equal(fetchCalls.length, 1, 'Expected exactly one authenticated Search request');
+        assert.match(fetchCalls[0].url, /\/search\/movie\?q=Snow%20Queen&client_id=test-client-id/);
+        assert.equal(fetchCalls[0].options.method, 'GET');
+        assert.equal(fetchCalls[0].options.headers.Authorization, 'Bearer test-access-token',
+            'AUTH V2 Search request must carry the user access token');
+    }
+    else {
+        await assert.rejects(
+            companionApi.search('/search/movie?q=Snow%20Queen'),
+            /No Simkl connection|Нет подключения Simkl/,
+            'Search must not run anonymously under AUTH V2'
+        );
+        assert.equal(fetchCalls.length, 0, 'Unauthenticated Search must not make a network request');
+    }
+    const requestsBeforeRejectedPaths = fetchCalls.length;
     await assert.rejects(
         companionApi.search('/search/person?q=test'),
         /Only Simkl Search API media endpoints are allowed|Разрешены только поисковые endpoints Simkl Search API/,
         'Search bridge must reject non-media routes'
     );
-    assert.equal(fetchCalls.length, 1, 'Rejected Search route must not make a network request');
+    assert.equal(fetchCalls.length, requestsBeforeRejectedPaths, 'Rejected Search route must not make a network request');
     await assert.rejects(
         companionApi.request('GET', '/search/movie?q=Snow%20Queen'),
-        /Only Simkl Sync API endpoints are allowed|Разрешены только Simkl Sync API endpoints/,
+        /Only Simkl Sync API endpoints are allowed|Разрешены только Simkl API endpoints/,
         'Existing request bridge must remain restricted to /sync/'
     );
 
@@ -239,7 +267,8 @@ async function smoke(languageValue) {
         locale: languageValue,
         version: window.__bylampaSimkl.version,
         settings: params.length,
-        initialized: window.__bylampa_simkl_instance.state
+        initialized: window.__bylampa_simkl_instance.state,
+        authenticated: withAuth
     };
 }
 
@@ -247,12 +276,13 @@ async function smoke(languageValue) {
     const results = await Promise.all([
         smoke('en-US'),
         smoke('ru_RU'),
-        smoke('fr')
+        smoke('fr'),
+        smoke('en-US', true)
     ]);
 
     process.stdout.write(
         'Main plugin smoke tests passed: ' +
-        results.map(item => item.locale + ' (' + item.settings + ' settings)').join(', ') +
+        results.map(item => item.locale + (item.authenticated ? ' (AUTH V2 Search)' : ' (' + item.settings + ' settings)')).join(', ') +
         '; ' + ruKeys.length + ' RU/EN translation keys validated.\\n'
     );
 })().catch(error => {
