@@ -87,6 +87,7 @@ async function runScenario(locale) {
     const apiCalls = [];
     const tmdbCalls = [];
     const notifications = [];
+    let copiedDiagnostics = '';
     const pluginRegistry = [];
     const settingsParams = [];
     const favoriteCards = [{
@@ -106,6 +107,14 @@ async function runScenario(locale) {
         release_date: '2023-03-03',
         year: 2023,
         ids: { tmdb: 1701 }
+    }, {
+        id: 1888,
+        source: 'local',
+        media_type: 'movie',
+        title: 'Local Card Without External IDs',
+        original_title: 'Local Card Without External IDs',
+        release_date: '2024-08-09',
+        year: 2024
     }];
 
     function bus() {
@@ -165,6 +174,12 @@ async function runScenario(locale) {
             },
             set(key, value) {
                 store.set(key, value);
+            }
+        },
+        Utils: {
+            copyTextToClipboard(value, onSuccess) {
+                copiedDiagnostics = value;
+                if (typeof onSuccess === 'function') onSuccess();
             }
         },
         SettingsApi: {
@@ -304,6 +319,46 @@ async function runScenario(locale) {
     const importedMovie = favoriteCards.find(card => card.id === 1602);
     assert.ok(importedShow, 'Simkl Plan to Watch show was not imported into Lampa wath');
     assert.ok(importedMovie, 'Simkl Plan to Watch movie was not imported into Lampa wath');
+
+    const diagnosticsKey = 'bylampa_simkl_watchlist_diagnostics_v1';
+    const skippedCardEvent = store.get(diagnosticsKey, []).find(item =>
+        item.event === 'favorites.initial_sync_local_item_skipped' &&
+        item.details.card && item.details.card.lampa_id === 1888);
+    assert.ok(skippedCardEvent, 'Skipped local card diagnostics were not recorded');
+    assert.equal(
+        skippedCardEvent.details.card.title,
+        'Local Card Without External IDs',
+        'Skipped local card title was not recorded'
+    );
+    assert.equal(skippedCardEvent.details.card.year, 2024, 'Skipped local card year was not recorded');
+    assert.equal(
+        skippedCardEvent.details.card.has_supported_external_ids,
+        false,
+        'Skipped local card must be marked as missing supported external IDs'
+    );
+
+    const exportAction = settingsParams.find(item =>
+        item.param && item.param.name === 'bylampa_simkl_watchlist_export_diagnostics');
+    assert.ok(exportAction, 'Diagnostics export action was not registered');
+    exportAction.onChange(true);
+    const exportedDiagnostics = JSON.parse(copiedDiagnostics);
+    assert.equal(
+        exportedDiagnostics.watch_later_snapshot.count,
+        favoriteCards.length,
+        'Diagnostics export must include the current complete Watch Later list'
+    );
+    const exportedNoIdCard = exportedDiagnostics.watch_later_snapshot.entries.find(item => item.lampa_id === 1888);
+    assert.ok(exportedNoIdCard, 'Watch Later snapshot omitted the card without external IDs');
+    assert.equal(exportedNoIdCard.title, 'Local Card Without External IDs');
+    assert.equal(exportedNoIdCard.media_type, 'movie');
+    assert.equal(exportedNoIdCard.year, 2024);
+    assert.deepEqual(JSON.parse(JSON.stringify(exportedNoIdCard.ids)), {});
+    assert.equal(
+        exportedDiagnostics.watch_later_snapshot.without_supported_external_ids,
+        1,
+        'Snapshot summary must count cards without supported external IDs'
+    );
+
     assert.ok(favoriteCards.some(card => card.id === 1601), 'Pre-existing Lampa Watch Later entry was not preserved');
     assert.ok(favoriteCards.some(card => card.id === 1701), 'Lampa-only card was removed during initial sync');
     assert.equal(favoriteCards.filter(card => card.id === 1601).length, 1, 'Pre-existing Lampa entry was duplicated');
