@@ -1686,7 +1686,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             var existing = allEntries.some(function (entry) {
                 return simklWatchlistEntryMatches(entry, target);
             });
-            if (existing || Object.keys(target.item.ids || {}).length) return Promise.resolve();
+            if (existing) return Promise.resolve();
             return resolveInitialSyncTargetBySimklSearch(target).then(function () {});
         });
     }

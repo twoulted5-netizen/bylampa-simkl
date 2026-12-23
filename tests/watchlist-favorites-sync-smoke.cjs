@@ -185,7 +185,6 @@ async function runScenario(locale) {
         source: 'tmdb',
         media_type: 'movie',
         title: 'Снежная Королева: Разморозка',
-        original_title: 'The Snow Queen and the Princess',
         year: 2023,
         ids: { tmdb: 999999 }
     }];
@@ -339,6 +338,13 @@ async function runScenario(locale) {
                             title: 'Triangle of Sadness', year: 2022, endpoint_type: 'movies',
                             ids: { simkl_id: 604, slug: 'triangle-of-sadness', tmdb: '898231' },
                             all_titles: ['Треугольник печали']
+                        }]);
+                    }
+                    if (query.includes('снежная')) {
+                        return Promise.resolve([{
+                            title: 'The Snow Queen and the Princess', year: 2023, endpoint_type: 'movies',
+                            ids: { simkl_id: 605, slug: 'the-snow-queen-and-the-princess', tmdb: '898230' },
+                            all_titles: ['Снежная Королева: Разморозка']
                         }]);
                     }
                     return Promise.resolve([]);
@@ -552,7 +558,14 @@ async function runScenario(locale) {
     assert.ok(ministryMatch, 'The CUB Watch Later card was not matched to the existing Simkl show');
     assert.equal(ministryMatch.details.collection, 'shows');
     const titleSearchCalls = apiCalls.filter(call => call.method === 'GET' && call.path.indexOf('/search/movie?') === 0);
-    assert.equal(titleSearchCalls.length, 1, 'Only the PUB card without a supported external ID should use Simkl title search');
+    assert.ok(titleSearchCalls.length >= 2, 'PUB and the unresolved Snow Queen ID must use Simkl title search');
+    const requestedTitles = titleSearchCalls.map(call =>
+        decodeURIComponent(call.path.split('q=')[1].split('&')[0]).toLowerCase()
+    );
+    assert.ok(requestedTitles.some(title => title.includes('треугольник печали')),
+        'PUB card must be searched by its Russian title');
+    assert.ok(requestedTitles.some(title => title.includes('снежная королева')),
+        'Snow Queen with an unresolved TMDB ID must be searched by its Russian title');
     assert.equal(favoriteCards.filter(card => card.id === 1889).length, 1,
         'The PUB card must remain as a single Lampa Watch Later entry');
     assert.equal(favoriteCards.filter(card => card.id === 1890).length, 1,
