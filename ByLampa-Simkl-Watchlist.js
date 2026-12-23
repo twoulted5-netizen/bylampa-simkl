@@ -373,7 +373,8 @@
 
         api.addParam({
             component: SETTINGS_COMPONENT,
-            param: { name: INITIAL_SYNC_PARAM, type: 'button', default: false },
+            // Action buttons invoke their handlers directly; do not gate on a toggle value.
+        param: { name: INITIAL_SYNC_PARAM, type: 'button', default: false },
             field: {
                 name: tr('initial_sync_name'),
                 description: tr('initial_sync_description')
