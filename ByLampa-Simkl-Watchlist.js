@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.3.5
+ * @version 0.3.6
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.3.5';
+    var VERSION = '0.3.6';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -75,9 +75,11 @@
             sync_result_close: 'Закрыть',
             sync_result_lampa_total: 'Карточек в Lampa Watch Later',
             sync_result_supported: 'Распознано для синхронизации',
-            sync_result_uploaded: 'Фактически добавлено в Simkl',
+            sync_result_uploaded: 'Добавлено или обновлено в Simkl',
             sync_result_matched: 'Уже было в Plan to Watch',
-            sync_result_preserved: 'Сохранены другие статусы Simkl',
+            sync_result_conflicts_total: 'Конфликтов статусов',
+            sync_result_conflicts_to_lampa: 'Выбрано в пользу Lampa',
+            sync_result_conflicts_to_simkl: 'Выбрано в пользу Simkl',
             sync_result_imported: 'Добавлено в Lampa',
             sync_result_not_found: 'Simkl не смог распознать',
             sync_result_unsupported: 'Без поддерживаемого ID',
@@ -94,6 +96,21 @@
             sync_issue_upload_failed: 'Не удалось отправить в Simkl: {error}',
             sync_issue_import_failed: 'Не удалось добавить карточку в Lampa: {error}',
             sync_issue_unaccounted: 'Simkl не вернул результат для этой карточки.',
+            sync_issue_conflict_update_not_found: 'Simkl не подтвердил изменение статуса на «В планах».',
+            sync_issue_conflict_remove_failed: 'Не удалось убрать карточку из Lampa Watch Later: {error}',
+            sync_conflict_title: 'Разрешение конфликтов статусов',
+            sync_conflict_description: 'Эти карточки есть в Lampa Watch Later, но в Simkl имеют другой статус. Выбери, какая система должна быть авторитетной для каждой карточки. Массовый выбор можно изменить отдельно для любой строки.',
+            sync_conflict_bulk_lampa: 'Использовать Lampa для всех',
+            sync_conflict_bulk_simkl: 'Использовать Simkl для всех',
+            sync_conflict_lampa_choice: 'Оставить в Lampa и изменить статус Simkl на «В планах»',
+            sync_conflict_simkl_choice: 'Оставить статус Simkl и убрать карточку из Lampa Watch Later',
+            sync_conflict_lampa_status: 'Lampa: В планах',
+            sync_conflict_simkl_status: 'Simkl: {status}',
+            sync_conflict_selected_count: 'Выбрано решений: {selected} из {total}',
+            sync_conflict_apply: 'Применить решения',
+            sync_conflict_cancel: 'Отмена',
+            sync_conflict_choose_all: 'Сначала выбери решение для каждой карточки или примени массовый выбор.',
+            sync_conflicts_cancelled: 'Начальная синхронизация отменена. Изменения не применялись.',
             initial_sync_name: 'Начальная синхронизация Watch Later',
             initial_sync_description: 'Однократно сопоставить Lampa Watch Later и Simkl Plan to Watch. Отсутствующие элементы будут добавлены в соответствующий список. Удаление записей в Simkl не выполняется.',
             initial_sync_already_done: 'Начальная синхронизация для этого аккаунта Simkl уже выполнена.',
@@ -166,9 +183,11 @@
             sync_result_close: 'Close',
             sync_result_lampa_total: 'Cards in Lampa Watch Later',
             sync_result_supported: 'Recognized for synchronization',
-            sync_result_uploaded: 'Actually added to Simkl',
+            sync_result_uploaded: 'Added or updated in Simkl',
             sync_result_matched: 'Already in Plan to Watch',
-            sync_result_preserved: 'Other Simkl statuses preserved',
+            sync_result_conflicts_total: 'Status conflicts',
+            sync_result_conflicts_to_lampa: 'Lampa chosen as authority',
+            sync_result_conflicts_to_simkl: 'Simkl chosen as authority',
             sync_result_imported: 'Added to Lampa',
             sync_result_not_found: 'Not resolved by Simkl',
             sync_result_unsupported: 'Without a supported ID',
@@ -185,6 +204,21 @@
             sync_issue_upload_failed: 'Could not send to Simkl: {error}',
             sync_issue_import_failed: 'Could not add the card to Lampa: {error}',
             sync_issue_unaccounted: 'Simkl did not return a result for this card.',
+            sync_issue_conflict_update_not_found: 'Simkl did not confirm the change to Plan to watch.',
+            sync_issue_conflict_remove_failed: 'Could not remove the Lampa Watch Later card: {error}',
+            sync_conflict_title: 'Resolve status conflicts',
+            sync_conflict_description: 'These cards are in Lampa Watch Later but have a different status in Simkl. Choose which system is authoritative for each card. You can apply one choice to all cards and then override individual rows.',
+            sync_conflict_bulk_lampa: 'Use Lampa for all',
+            sync_conflict_bulk_simkl: 'Use Simkl for all',
+            sync_conflict_lampa_choice: 'Keep in Lampa and change the Simkl status to Plan to watch',
+            sync_conflict_simkl_choice: 'Keep the Simkl status and remove the card from Lampa Watch Later',
+            sync_conflict_lampa_status: 'Lampa: Plan to watch',
+            sync_conflict_simkl_status: 'Simkl: {status}',
+            sync_conflict_selected_count: 'Decisions selected: {selected} of {total}',
+            sync_conflict_apply: 'Apply decisions',
+            sync_conflict_cancel: 'Cancel',
+            sync_conflict_choose_all: 'Choose a decision for each card or apply one choice to all cards first.',
+            sync_conflicts_cancelled: 'Initial sync cancelled. No changes were applied.',
             initial_sync_name: 'Initial Watch Later sync',
             initial_sync_description: 'Compare Lampa Watch Later with Simkl Plan to Watch once. Missing items are added to the corresponding list. No Simkl entries are deleted.',
             initial_sync_already_done: 'Initial sync has already been completed for this Simkl account.',
@@ -1422,7 +1456,9 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             [tr('sync_result_supported'), summary.local_supported || 0],
             [tr('sync_result_uploaded'), summary.uploaded || 0],
             [tr('sync_result_matched'), summary.matched || 0],
-            [tr('sync_result_preserved'), summary.preserved || 0],
+            [tr('sync_result_conflicts_total'), summary.conflicts_total || 0],
+            [tr('sync_result_conflicts_to_lampa'), summary.conflicts_to_lampa || 0],
+            [tr('sync_result_conflicts_to_simkl'), summary.conflicts_to_simkl || 0],
             [tr('sync_result_imported'), summary.imported || 0],
             [tr('sync_result_not_found'), summary.upload_not_found || 0],
             [tr('sync_result_unsupported'), summary.local_unsupported || 0],
@@ -1494,7 +1530,9 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             [tr('sync_result_supported'), summary.local_supported || 0],
             [tr('sync_result_uploaded'), summary.uploaded || 0],
             [tr('sync_result_matched'), summary.matched || 0],
-            [tr('sync_result_preserved'), summary.preserved || 0],
+            [tr('sync_result_conflicts_total'), summary.conflicts_total || 0],
+            [tr('sync_result_conflicts_to_lampa'), summary.conflicts_to_lampa || 0],
+            [tr('sync_result_conflicts_to_simkl'), summary.conflicts_to_simkl || 0],
             [tr('sync_result_imported'), summary.imported || 0],
             [tr('sync_result_not_found'), summary.upload_not_found || 0],
             [tr('sync_result_unsupported'), summary.local_unsupported || 0],
@@ -1619,11 +1657,13 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     var diagnostic = target && target.diagnostic || {};
                     var title = entry && (entry.title || entry.name) || diagnostic.title || '';
                     var year = parseInteger(entry && entry.year) || diagnostic.year || undefined;
+                    var isConflictUpdate = Boolean(target && target.isConflict);
                     var issue = {
                         title: cleanString(title, 180),
                         year: year,
-                        reason: tr('sync_issue_simkl_not_found')
+                        reason: isConflictUpdate ? tr('sync_issue_conflict_update_not_found') : tr('sync_issue_simkl_not_found')
                     };
+                    if (isConflictUpdate) summary.failed++;
                     issues.push(issue);
                     logEvent('WARN', 'favorites.initial_sync_upload_not_found', {
                         collection: collection,
@@ -1684,6 +1724,146 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         });
     }
 
+
+
+    function simklStatusLabel(status) {
+        var labels = {
+            watching: tr('status_watching'),
+            plantowatch: tr('status_planned'),
+            completed: tr('status_completed'),
+            hold: tr('status_on_hold'),
+            dropped: tr('status_dropped')
+        };
+        return labels[status] || cleanString(status || '', 80) || String(status || '');
+    }
+
+
+    function buildInitialSyncConflictHtml(conflicts) {
+        var html = '<div class="bylampa-simkl-conflicts" style="line-height:1.45;padding:4px 2px;">';
+        html += '<style>.bylampa-simkl-conflict-choice.selected,.bylampa-simkl-conflict-action.selected{border-width:2px!important;background:rgba(128,128,128,.18)}</style>';
+        html += '<p style="margin:0 0 12px;">' + escapeHtml(tr('sync_conflict_description')) + '</p>';
+        html += '<div class="bylampa-simkl-conflict-bulk" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;">';
+        html += '<div class="selector bylampa-simkl-conflict-action" data-sync-action="bulk" data-choice="lampa" tabindex="0" style="padding:10px;border:1px solid currentColor;border-radius:4px;">' + escapeHtml(tr('sync_conflict_bulk_lampa')) + '</div>';
+        html += '<div class="selector bylampa-simkl-conflict-action" data-sync-action="bulk" data-choice="simkl" tabindex="0" style="padding:10px;border:1px solid currentColor;border-radius:4px;">' + escapeHtml(tr('sync_conflict_bulk_simkl')) + '</div>';
+        html += '</div>';
+        html += '<div class="selector bylampa-simkl-conflict-action" data-sync-action="apply" tabindex="0" style="padding:10px;margin:0 0 12px;border:1px solid currentColor;border-radius:4px;font-weight:600;">' + escapeHtml(tr('sync_conflict_apply')) + '</div>';
+        html += '<p class="bylampa-simkl-conflict-count" style="margin:0 0 12px;opacity:.8;">' + escapeHtml(tr('sync_conflict_selected_count').replace('{selected}', '0').replace('{total}', String(conflicts.length))) + '</p>';
+        conflicts.forEach(function (conflict, index) {
+            var diagnostic = conflict.target.diagnostic || {};
+            var title = cleanString(diagnostic.title || conflict.media.title || conflict.media.name || '', 180);
+            if (diagnostic.year) title += ' (' + diagnostic.year + ')';
+            var simklStatus = simklStatusLabel(conflict.entry.status);
+            html += '<div class="bylampa-simkl-conflict-row" data-conflict-row="' + index + '" style="padding:12px 0;border-top:1px solid rgba(127,127,127,.4);">';
+            html += '<div style="font-weight:600;margin-bottom:6px;">' + escapeHtml(title) + '</div>';
+            html += '<div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:9px;opacity:.85;">';
+            html += '<span>' + escapeHtml(tr('sync_conflict_lampa_status')) + '</span>';
+            html += '<span>' + escapeHtml(tr('sync_conflict_simkl_status').replace('{status}', simklStatus)) + '</span>';
+            html += '</div>';
+            html += '<div style="display:flex;flex-direction:column;gap:6px;">';
+            html += '<div class="selector bylampa-simkl-conflict-choice" data-sync-action="choice" data-conflict-index="' + index + '" data-choice="lampa" tabindex="0" style="padding:8px;border:1px solid rgba(127,127,127,.5);border-radius:4px;">' + escapeHtml(tr('sync_conflict_lampa_choice')) + '</div>';
+            html += '<div class="selector bylampa-simkl-conflict-choice" data-sync-action="choice" data-conflict-index="' + index + '" data-choice="simkl" tabindex="0" style="padding:8px;border:1px solid rgba(127,127,127,.5);border-radius:4px;">' + escapeHtml(tr('sync_conflict_simkl_choice')) + '</div>';
+            html += '</div></div>';
+        });
+        html += '</div>';
+        return html;
+    }
+
+
+    function showInitialSyncConflictResolver(conflicts) {
+        if (!conflicts.length) return Promise.resolve([]);
+        if (!Lampa.Modal || typeof Lampa.Modal.open !== 'function') {
+            return Promise.reject(new Error('Lampa conflict-resolution dialog is unavailable.'));
+        }
+
+        return new Promise(function (resolve, reject) {
+            var choices = {};
+            var settled = false;
+            var content = $(buildInitialSyncConflictHtml(conflicts));
+
+            function closeWith(result) {
+                if (settled) return;
+                settled = true;
+                if (Lampa.Modal && typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+                resolve(result);
+            }
+
+            function updateSelectionUi() {
+                var selected = Object.keys(choices).filter(function (key) { return key !== '__bulk'; }).length;
+                conflicts.forEach(function (conflict, index) {
+                    ['lampa', 'simkl'].forEach(function (choice) {
+                        content.find('[data-sync-action="choice"][data-conflict-index="' + index + '"][data-choice="' + choice + '"]').toggleClass('selected', choices[index] === choice);
+                    });
+                });
+                ['lampa', 'simkl'].forEach(function (choice) {
+                    content.find('[data-sync-action="bulk"][data-choice="' + choice + '"]').toggleClass('selected', choices.__bulk === choice);
+                });
+                content.find('.bylampa-simkl-conflict-count').text(
+                    tr('sync_conflict_selected_count').replace('{selected}', String(selected)).replace('{total}', String(conflicts.length))
+                );
+            }
+
+            function applyChoices() {
+                var selected = conflicts.filter(function (conflict, index) {
+                    return choices[index] === 'lampa' || choices[index] === 'simkl';
+                }).length;
+                if (selected < conflicts.length) {
+                    notify(tr('sync_conflict_choose_all'));
+                    return;
+                }
+                var decisions = conflicts.map(function (conflict, index) {
+                    return { index: index, choice: choices[index] };
+                });
+                closeWith(decisions);
+            }
+
+            var options = {
+                title: tr('sync_conflict_title') + ' (' + conflicts.length + ')',
+                html: content,
+                size: 'full',
+                mask: true,
+                buttons_position: 'outside',
+                onSelect: function (element) {
+                    var action = element && typeof element.attr === 'function' ? element.attr('data-sync-action') : '';
+                    var choice = element && typeof element.attr === 'function' ? element.attr('data-choice') : '';
+                    if (action === 'apply') {
+                        applyChoices();
+                        return;
+                    }
+                    if (action === 'bulk' && (choice === 'lampa' || choice === 'simkl')) {
+                        choices = { __bulk: choice };
+                        conflicts.forEach(function (conflict, index) { choices[index] = choice; });
+                        updateSelectionUi();
+                        return;
+                    }
+                    if (action === 'choice' && (choice === 'lampa' || choice === 'simkl')) {
+                        var index = parseInteger(element.attr('data-conflict-index'));
+                        if (index === null || index < 0 || index >= conflicts.length) return;
+                        choices[index] = choice;
+                        updateSelectionUi();
+                    }
+                },
+                buttons: [{
+                    name: tr('sync_conflict_apply'),
+                    onSelect: applyChoices
+                }, {
+                    name: tr('sync_conflict_cancel'),
+                    onSelect: function () { closeWith(null); }
+                }],
+                onBack: function () { closeWith(null); }
+            };
+
+            try {
+                Lampa.Modal.open(options);
+                logEvent('INFO', 'favorites.initial_sync_conflict_resolver_opened', {
+                    conflict_count: conflicts.length
+                });
+            }
+            catch (error) {
+                settled = true;
+                reject(error);
+            }
+        });
+    }
 
     function resetInitialSyncFlag() {
         if (!simklApi.isConnected()) {
@@ -1852,11 +2032,14 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             upload_not_found: 0,
             imported: 0,
             matched: 0,
-            preserved: 0,
+            conflicts_total: 0,
+            conflicts_to_lampa: 0,
+            conflicts_to_simkl: 0,
             skipped: 0,
             failed: 0
         };
         var issues = [];
+        var cancelled = false;
         var localCards = favoriteCards();
         var localTargets = [];
         summary.local_total = localCards.length;
@@ -1864,6 +2047,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         localCards.forEach(function (card) {
             try {
                 var target = simklWatchlistTarget(card);
+                target.card = card;
                 target.diagnostic = favoriteCardDiagnostic(card);
                 if (!localTargets.some(function (item) {
                     return simklIdsMatch(item.item.ids, target.item.ids);
@@ -1919,6 +2103,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             });
 
             var uploads = [];
+            var conflicts = [];
             localTargets.forEach(function (target) {
                 var match = null;
                 for (var i = 0; i < allEntries.length; i++) {
@@ -1943,10 +2128,12 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     });
                 }
                 else {
-                    summary.preserved++;
-                    logEvent('INFO', 'favorites.initial_sync_local_status_preserved', {
-                        collection: target.collection,
+                    conflicts.push({ target: target, collection: match.collection, entry: match.entry, media: match.media });
+                    summary.conflicts_total++;
+                    logEvent('WARN', 'favorites.initial_sync_conflict_detected', {
+                        collection: match.collection,
                         local_card: target.diagnostic,
+                        lampa_status: 'plantowatch',
                         simkl_item: {
                             simkl_id: simklItemKey(match.entry),
                             title: cleanString(match.media.title || match.media.name || '', 180),
@@ -1958,7 +2145,57 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 }
             });
 
-            return uploadInitialSyncTargets(uploads, summary, issues).then(function () {
+            return showInitialSyncConflictResolver(conflicts).then(function (decisions) {
+                if (decisions === null) {
+                    cancelled = true;
+                    logEvent('INFO', 'favorites.initial_sync_conflict_resolution_cancelled', { conflict_count: conflicts.length });
+                    return;
+                }
+                var conflictUploads = [];
+                decisions.forEach(function (decision) {
+                    var conflict = conflicts[decision.index];
+                    if (!conflict) return;
+                    var conflictIds = conflict.media && conflict.media.ids || conflict.target.item.ids;
+                    if (decision.choice === 'lampa') {
+                        conflict.target.collection = conflict.collection;
+                        conflict.target.isConflict = true;
+                        conflictUploads.push(conflict.target);
+                        summary.conflicts_to_lampa++;
+                        logEvent('INFO', 'favorites.initial_sync_conflict_resolved', {
+                            choice: 'lampa', collection: conflict.collection, ids: copySimklIds(conflictIds),
+                            previous_simkl_status: conflict.entry.status, new_simkl_status: 'plantowatch',
+                            title: cleanString(conflict.media.title || conflict.media.name || conflict.target.diagnostic.title || '', 180)
+                        });
+                    }
+                    else if (decision.choice === 'simkl') {
+                        try {
+                            favoriteMutation('remove', conflict.target.card);
+                            Object.keys(state.links).forEach(function (key) {
+                                var link = state.links[key];
+                                if (link && simklIdsMatch(link.ids || {}, conflictIds)) delete state.links[key];
+                            });
+                            summary.conflicts_to_simkl++;
+                            logEvent('INFO', 'favorites.initial_sync_conflict_resolved', {
+                                choice: 'simkl', collection: conflict.collection, ids: copySimklIds(conflictIds),
+                                simkl_status: conflict.entry.status, lampa_action: 'removed_from_watch_later',
+                                title: cleanString(conflict.media.title || conflict.media.name || conflict.target.diagnostic.title || '', 180)
+                            });
+                        }
+                        catch (error) {
+                            summary.failed++;
+                            issues.push({
+                                title: conflict.target.diagnostic.title,
+                                year: conflict.target.diagnostic.year,
+                                reason: tr('sync_issue_conflict_remove_failed').replace('{error}', cleanString(error && error.message || error, 180))
+                            });
+                            logEvent('ERROR', 'favorites.initial_sync_conflict_local_remove_failed', {
+                                ids: copySimklIds(conflictIds), error: errorDetails(error)
+                            });
+                        }
+                    }
+                });
+                uploads = uploads.concat(conflictUploads);
+                return uploadInitialSyncTargets(uploads, summary, issues).then(function () {
                 var planItems = [];
                 allEntries.forEach(function (item) {
                     if (item.entry.status !== 'plantowatch') return;
@@ -2073,8 +2310,18 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                         });
                     });
                 });
+                });
             });
         }).then(function () {
+            if (cancelled) {
+                collections.forEach(function (collection) {
+                    clearSimklWatchlistCache({ collection: collection });
+                });
+                favoritesSyncState.syncedAt = 0;
+                logEvent('INFO', 'favorites.initial_sync_cancelled', summary);
+                notify(tr('sync_conflicts_cancelled'));
+                return summary;
+            }
             if (summary.failed === 0) {
                 state.initial_sync_completed_at = new Date().toISOString();
                 state.initial_sync_account_id = accountId;
