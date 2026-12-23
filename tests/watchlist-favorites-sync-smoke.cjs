@@ -98,11 +98,11 @@ async function runScenario(locale) {
         status: 'completed'
     };
     const triangleMovieEntry = {
-        movie: { ids: { simkl: 604, tmdb: 898231 }, title: 'Triangle of Sadness', year: 2022 },
+        movie: { ids: { simkl: 754698, tmdb: 497828 }, title: 'Triangle of Sadness', original_title: 'Triangle of Sadness', year: 2022 },
         status: 'plantowatch'
     };
     const snowQueenEntry = {
-        movie: { ids: { simkl: 605, tmdb: 898230 }, title: 'The Snow Queen and the Princess', year: 2023 },
+        movie: { ids: { simkl: 1778517, tmdb: 898230 }, title: 'The Snow Queen and the Princess', original_title: 'Снежная Королева: Разморозка', year: 2022 },
         status: 'plantowatch'
     };
     const lists = {
@@ -175,18 +175,30 @@ async function runScenario(locale) {
         title: 'Local Card Without External IDs',
         original_title: 'Local Card Without External IDs'
     }, {
-        id: 1889,
+        id: 497828,
+        source: 'tmdb',
+        media_type: 'movie',
+        title: 'Triangle of Sadness',
+        original_title: 'Triangle of Sadness',
+        release_date: '2022-09-18',
+        ids: { tmdb: 497828 }
+    }, {
+        id: 85039,
         source: 'pub',
         media_type: 'movie',
-        title: 'Треугольник печали',
+        title: 'Треугольник печали ',
+        original_title: ' Triangle of Sadness',
+        release_date: '2022',
         year: 2022
     }, {
-        id: 1890,
+        id: 1067207,
         source: 'tmdb',
         media_type: 'movie',
         title: 'Снежная Королева: Разморозка',
+        original_title: 'Снежная Королева: Разморозка',
+        release_date: '2023-02-16',
         year: 2023,
-        ids: { tmdb: 999999 }
+        ids: { tmdb: 1067207 }
     }];
 
     function bus() {
@@ -328,27 +340,31 @@ async function runScenario(locale) {
     const mainPlugin = {
         api: {
             isConnected() { return true; },
-            request(method, apiPath, body) {
-                apiCalls.push({ method, path: apiPath, body });
-                if (method === 'GET' && apiPath.indexOf('/search/movie?') === 0) {
+            search(apiPath) {
+                apiCalls.push({ method: 'GET', path: apiPath, search: true });
+                if (apiPath.indexOf('/search/movie?') === 0) {
                     const encoded = apiPath.split('q=')[1].split('&')[0];
                     const query = decodeURIComponent(encoded.replace(/\\+/g, ' ')).toLowerCase();
                     if (query.includes('треугольник')) {
                         return Promise.resolve([{
                             title: 'Triangle of Sadness', year: 2022, endpoint_type: 'movies',
-                            ids: { simkl_id: 604, slug: 'triangle-of-sadness', tmdb: '898231' },
+                            ids: { simkl_id: 754698, slug: 'triangle-of-sadness', tmdb: '497828' },
                             all_titles: ['Треугольник печали']
                         }]);
                     }
                     if (query.includes('снежная')) {
                         return Promise.resolve([{
                             title: 'The Snow Queen and the Princess', year: 2022, endpoint_type: 'movies',
-                            ids: { simkl_id: 605, slug: 'the-snow-queen-and-the-princess', tmdb: '898230' },
+                            ids: { simkl_id: 1778517, slug: 'the-snow-queen-and-the-princess', tmdb: '898230' },
                             all_titles: ['Снежная Королева: Разморозка']
                         }]);
                     }
                     return Promise.resolve([]);
                 }
+                return Promise.resolve([]);
+            },
+            request(method, apiPath, body) {
+                apiCalls.push({ method, path: apiPath, body });
                 if (method === 'GET' && apiPath === '/sync/activities') {
                     return Promise.resolve(JSON.parse(JSON.stringify(activitySnapshot)));
                 }
@@ -527,6 +543,8 @@ async function runScenario(locale) {
         [1701, 1702],
         'Initial sync batch must include both Lampa-only cards'
     );
+    assert.equal(initialUploads[0].body.movies.some(item => item.ids && item.ids.tmdb === 1067207), false,
+        'The stale Snow Queen TMDB ID must not be uploaded after successful resolution');
     assert.deepEqual(JSON.parse(JSON.stringify(initialUploads[0].body.shows.map(item => item.ids.tmdb))), [1503],
         'Choosing Lampa must update the existing Simkl conflict to Plan to Watch');
     assert.equal(favoriteCards.some(card => card.id === 1503), true,
@@ -557,23 +575,21 @@ async function runScenario(locale) {
         item.details.local_card && item.details.local_card.lampa_id === 62099);
     assert.ok(ministryMatch, 'The CUB Watch Later card was not matched to the existing Simkl show');
     assert.equal(ministryMatch.details.collection, 'shows');
-    const titleSearchCalls = apiCalls.filter(call => call.method === 'GET' && call.path.indexOf('/search/movie?') === 0);
-    assert.ok(titleSearchCalls.length >= 2, 'PUB and the unresolved Snow Queen ID must use Simkl title search');
+    const titleSearchCalls = apiCalls.filter(call => call.search && call.path.indexOf('/search/movie?') === 0);
+    assert.ok(titleSearchCalls.length >= 1, 'Snow Queen with stale TMDB ID must use Simkl title search');
     const requestedTitles = titleSearchCalls.map(call =>
         decodeURIComponent(call.path.split('q=')[1].split('&')[0]).toLowerCase()
     );
-    assert.ok(requestedTitles.some(title => title.includes('треугольник печали')),
-        'PUB card must be searched by its Russian title');
     assert.ok(requestedTitles.some(title => title.includes('снежная королева')),
-        'Snow Queen with an unresolved TMDB ID must be searched by its Russian title');
+        'Snow Queen with a stale TMDB ID must be searched by its Russian title');
     assert.ok(requestedTitles.some(title => title.includes('снежная королева') && !title.includes('2023')),
         'Snow Queen search must not require Lampa\'s year in the Simkl query');
-    assert.equal(favoriteCards.filter(card => card.id === 1889).length, 1,
+    assert.equal(favoriteCards.filter(card => card.id === 85039).length, 1,
         'The PUB card must remain as a single Lampa Watch Later entry');
-    assert.equal(favoriteCards.filter(card => card.id === 1890).length, 1,
+    assert.equal(favoriteCards.filter(card => card.id === 1067207).length, 1,
         'The Snow Queen card must remain as a single Lampa Watch Later entry');
     modal.buttons[0].onSelect();
-    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.9/);
+    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.4\.0/);
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
     assert.match(copiedSyncReport, locale === 'ru_RU'
@@ -601,20 +617,28 @@ async function runScenario(locale) {
     assert.equal(linkState.links['movies:602'].imported, true, 'Imported movie ownership was not recorded');
     assert.ok(linkState.initial_sync_completed_at, 'Successful initial sync was not persisted');
     assert.equal(linkState.initial_sync_account_id, '42');
-    assert.equal(linkState.initial_sync_revision, 4, 'Corrective initial sync revision was not persisted');
+    assert.equal(linkState.initial_sync_revision, 5, 'Corrective initial sync revision was not persisted');
     assert.ok(store.get(diagnosticsKey, []).some(item =>
         item.event === 'favorites.initial_sync_revision_reset'),
         'The previous completion marker was not invalidated for the corrective sync');
     assert.equal(linkState.links['shows:502'].imported, false,
         'The existing CUB bookmark must be linked as pre-existing, not recorded as a new import');
-    assert.equal(linkState.links['movies:604'].lampa_id, 1889,
-        'The PUB card must be linked to its Simkl record through the localized title alias');
-    assert.equal(linkState.links['movies:604'].imported, false,
-        'The PUB card must not be re-imported as a duplicate');
-    assert.equal(linkState.links['movies:605'].lampa_id, 1890,
-        'The Snow Queen card must match by its canonical original title');
-    assert.equal(linkState.links['movies:605'].imported, false,
-        'The Snow Queen card must not be re-imported as a duplicate');
+    assert.equal(linkState.links['movies:754698'].lampa_id, 497828,
+        'The ID-backed Triangle card must remain the primary Simkl link');
+    assert.equal(linkState.links['movies:754698'].imported, false,
+        'The existing Triangle of Sadness entry must not be re-imported');
+    const pubTriangleMatch = store.get(diagnosticsKey, []).find(item =>
+        item.event === 'favorites.initial_sync_local_matched' &&
+        item.details.local_card && item.details.local_card.lampa_id === 85039);
+    assert.ok(pubTriangleMatch, 'The ID-less PUB Triangle alias card must be matched');
+    assert.equal(pubTriangleMatch.details.simkl_item.simkl_id, 754698);
+    assert.equal(linkState.links['movies:1778517'].lampa_id, 1067207,
+        'The Snow Queen card with stale TMDB ID must be linked through Search');
+    assert.equal(linkState.links['movies:1778517'].imported, false);
+    assert.equal(linkState.links['movies:1778517'].ids.tmdb, 898230,
+        'Canonical TMDB ID must replace the stale local ID');
+    assert.equal(favoriteCards.filter(card => card.id === 1067207).length, 1,
+        'The existing Snow Queen Lampa card must be preserved once');
 
     const manualCard = {
         id: 1777,
@@ -728,7 +752,7 @@ async function runScenario(locale) {
     const clearedState = store.get(syncStateKey);
     assert.equal(clearedState.initial_sync_completed_at, '', 'Reset did not clear the completion marker');
     assert.equal(clearedState.initial_sync_account_id, '', 'Reset did not clear the completed account marker');
-    assert.equal(clearedState.initial_sync_revision, 4, 'Reset must retain the sync revision');
+    assert.equal(clearedState.initial_sync_revision, 5, 'Reset must retain the sync revision');
     assert.deepEqual(JSON.parse(JSON.stringify(clearedState.links)), linksBeforeReset,
         'Reset must preserve existing Lampa-Simkl links');
     assert.deepEqual(JSON.parse(JSON.stringify(clearedState.suppressed)), suppressedBeforeReset,
