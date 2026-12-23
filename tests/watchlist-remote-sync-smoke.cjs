@@ -26,7 +26,7 @@ function bus() {
     };
 }
 
-async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision) {
+async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision, identityMismatch) {
     const versionHeader = source.match(/@version\s+([^\s*]+)/);
     const versionRuntime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(versionHeader && versionRuntime, 'Version metadata is missing');
@@ -112,6 +112,28 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     if (idCollision) {
         laterCards.push({ id: 9002, source: 'tmdb', title: 'Unrelated Existing Movie', original_title: 'Unrelated Existing Movie', release_date: '2021-04-01' });
     }
+    if (identityMismatch) {
+        laterCards.push({
+            id: 14092,
+            source: 'tmdb',
+            title: 'The Alan Titchmarsh Show',
+            original_title: 'The Alan Titchmarsh Show',
+            first_air_date: '2007-09-03'
+        });
+        deltaItems = {
+            shows: [],
+            movies: [],
+            anime: [{
+                anime: {
+                    ids: { simkl: 39956, tmdb: 14092 },
+                    title: 'Ghost in the Shell',
+                    original_title: 'Ghost in the Shell',
+                    year: 1995
+                },
+                status: 'plantowatch'
+            }]
+        };
+    }
     const favoriteListener = bus();
     const appListener = bus();
     const playerListener = bus();
@@ -135,7 +157,16 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
             if (path === 'bookmarks/add') {
                 if (cubFailure) return Promise.reject(Object.assign(new Error('Simulated CUB bookmark write failure'), { status: 403, decode_code: 403 }));
                 if (cubLimited) return Promise.resolve({ limited: true, message: 'Premium required' });
-                return Promise.resolve({ success: true, id: post && post.id || 0 });
+                return Promise.resolve({
+                    secuses: true,
+                    bookmark: {
+                        id: 7001,
+                        type: post && post.type || 'wath',
+                        card_id: post && post.card_id || 0,
+                        data: post && post.data || '{}'
+                    },
+                    write: true
+                });
             }
             if (String(path).indexOf('bookmarks/changelog') === 0) return Promise.resolve({ changelog: [], version: 1 });
             return Promise.resolve({});
@@ -246,6 +277,16 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
                                 release_date: '2024-06-01'
                             });
                         }
+                        else if (method === 'tv/14092') {
+                            oncomplete({
+                                id: 14092,
+                                source: 'tmdb',
+                                media_type: 'tv',
+                                name: 'The Alan Titchmarsh Show',
+                                original_name: 'The Alan Titchmarsh Show',
+                                first_air_date: '2007-09-03'
+                            });
+                        }
                         else onerror(new Error('Unexpected TMDB request: ' + method));
                     }
                 }
@@ -324,7 +365,7 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         'During playback the plugin must issue only the light activity request'
     );
     assert.equal(tmdbCalls.length, 0, 'TMDB resolution must not run during playback');
-    assert.equal(laterCards.length, idCollision ? 1 : 0, 'Lampa Later must not be modified during playback');
+    assert.equal(laterCards.length, idCollision || identityMismatch ? 1 : 0, 'Lampa Later must not be modified during playback');
 
     playerData = null;
     playerListener.send('destroy', {});
@@ -358,6 +399,21 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         assert.equal(apiCalls.some(call => /^\/sync\/all-items\/(shows|movies|anime)$/.test(call.path)), false,
             'Delta sync must not download three separate full collection lists');
     }
+    if (identityMismatch) {
+        assert.deepEqual(tmdbCalls, ['tv/14092']);
+        assert.equal(favoriteAddCount, 0, 'A TMDB ID resolving to an unrelated title must not be imported');
+        assert.equal(laterCards.length, 1, 'The unrelated Alan Titchmarsh card must remain unchanged');
+        assert.equal(laterCards[0].title, 'The Alan Titchmarsh Show');
+        assert.equal(cubApiCalls.length, 0, 'A mismatched Simkl/TMDB title must be rejected before writing to CUB');
+        const mismatchEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
+        const mismatchText = JSON.stringify(mismatchEvents);
+        assert.ok(mismatchText.includes('favorites.remote_plan_to_watch_identity_mismatch'),
+            'A wrong TMDB mapping must be recorded as an identity mismatch');
+        assert.ok(mismatchText.includes('Ghost in the Shell'));
+        assert.ok(mismatchText.includes('The Alan Titchmarsh Show'));
+        return { locale, version: versionRuntime[1], mismatchedSimklTmdbMappingRejected: true };
+    }
+
     if (idCollision) {
         assert.deepEqual(tmdbCalls, ['movie/9002']);
         assert.equal(favoriteAddCount, 0, 'An ID collision must not overwrite the existing Lampa card');
@@ -371,6 +427,16 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     }
 
     assert.deepEqual(tmdbCalls, ['movie/9002']);
+    if (cubSync && !cubFailure && !cubLimited) {
+        const cubEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
+        const cubText = JSON.stringify(cubEvents);
+        assert.ok(cubText.includes('favorites.cub_bookmark_api_resolved'),
+            'A successful CUB bookmark write must be recorded');
+        assert.ok(cubText.includes('The Remote Planned Movie') || cubText.includes('Remote Planned Movie'),
+            'The CUB response summary must include the returned bookmark card title');
+        assert.ok(cubText.includes('"write":true'),
+            'The CUB response summary must include the write result');
+    }
     if (cubFailure || cubLimited) {
         const confirmationTimer = scheduled.filter(timer => timer.delay === 15000).pop();
         assert.ok(confirmationTimer, 'CUB write without a success event must wait for confirmation');
@@ -503,11 +569,12 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         runScenario('en-US', false, true, true),
         runScenario('en-US', false, false, false, true),
         runScenario('en-US', false, true, false, false, true),
-        runScenario('en-US', false, false, false, false, false, true)
+        runScenario('en-US', false, false, false, false, false, true),
+        runScenario('en-US', false, true, false, false, false, false, true)
     ]);
     process.stdout.write('Watchlist remote sync smoke tests passed: ' +
         results.map(result => result.locale + ' v' + result.version + (result.oneTimeUpgradeBootstrap ? ' (upgrade bootstrap)' : '')).join(', ') +
-        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure and limited-response diagnostics, collision protection, cached import retry without activity changes, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
+        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure and limited-response diagnostics, response bookmark details, collision and mismatched-title protection, cached import retry without activity changes, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;

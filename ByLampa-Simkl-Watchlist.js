@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.4.9
+ * @version 0.4.10
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.9';
+    var VERSION = '0.4.10';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -1659,8 +1659,39 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         var method = expectedMovie ? 'movie' : 'tv';
         var year = media.year || planItem.entry.year || 0;
         var tmdbId = ids.tmdb || ids.tmdb_id;
+        var externalId = ids.imdb || ids.tvdb;
+        var externalSource = ids.imdb ? 'imdb_id' : 'tvdb_id';
 
-        function loadDetails(id) {
+        function identityMismatch(card, id, resolutionSource) {
+            var expectedTitle = cleanString(media.title || media.name ||
+                media.original_title || media.original_name || '', 180);
+            var actualTitle = cleanString(card && (card.title || card.name ||
+                card.original_title || card.original_name || ''), 180);
+            var expectedYear = mediaYear(media) || parseInteger(year) || null;
+            var actualYear = mediaYear(card) || null;
+            var details = {
+                collection: collection,
+                simkl_id: simklItemKey(planItem.entry),
+                tmdb_id: id,
+                resolution_source: resolutionSource,
+                expected: {
+                    title: expectedTitle,
+                    original_title: cleanString(media.original_title || media.original_name || '', 180),
+                    year: expectedYear,
+                    ids: copySimklIds(ids)
+                },
+                resolved: favoriteCardDiagnostics(card)
+            };
+            var error = new Error('TMDB ID ' + id + ' resolved to "' + actualTitle +
+                '" (' + (actualYear || 'year unknown') + '), not Simkl title "' +
+                expectedTitle + '" (' + (expectedYear || 'year unknown') +
+                '). Refusing to add an unrelated card.');
+            error.code = 'SIMKL_TMDB_IDENTITY_MISMATCH';
+            error.identity_mismatch = details;
+            return error;
+        }
+
+        function loadDetails(id, resolutionSource) {
             return tmdbGet(method + '/' + encodeURIComponent(String(id))).then(function (card) {
                 if (!card.id) throw new Error('TMDB returned an incomplete media card.');
                 card.media_type = collection === 'anime' ? 'anime' : method;
@@ -1668,23 +1699,53 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 Object.keys(ids).forEach(function (key) {
                     card.ids[key] = ids[key];
                 });
+                if (!favoriteTitleAndYearMatch(media, card)) {
+                    throw identityMismatch(card, id, resolutionSource);
+                }
                 return card;
             });
         }
 
-        if (tmdbId) return loadDetails(tmdbId);
-
-        var externalId = ids.imdb || ids.tvdb;
-        if (!externalId) {
-            return Promise.reject(new Error('No TMDB, IMDb or TVDB identifier is available.'));
+        function resolveByExternalId() {
+            if (!externalId) {
+                return Promise.reject(new Error('No TMDB, IMDb or TVDB identifier is available.'));
+            }
+            return tmdbGet('find/' + encodeURIComponent(String(externalId)) +
+                '?external_source=' + externalSource).then(function (data) {
+                var result = tmdbFindResult(data, expectedMovie, year);
+                if (!result || !result.id) {
+                    throw new Error('TMDB could not resolve the external identifier unambiguously.');
+                }
+                return loadDetails(result.id, 'external_id');
+            });
         }
 
-        var externalSource = ids.imdb ? 'imdb_id' : 'tvdb_id';
-        return tmdbGet('find/' + encodeURIComponent(String(externalId)) +
-            '?external_source=' + externalSource).then(function (data) {
-            var result = tmdbFindResult(data, expectedMovie, year);
-            if (!result || !result.id) throw new Error('TMDB could not resolve the external identifier unambiguously.');
-            return loadDetails(result.id);
+        if (tmdbId) {
+            return loadDetails(tmdbId, 'tmdb_id').catch(function (error) {
+                if (!error || error.code !== 'SIMKL_TMDB_IDENTITY_MISMATCH') throw error;
+                if (!externalId) {
+                    logEvent('WARN', 'favorites.remote_plan_to_watch_identity_mismatch',
+                        error.identity_mismatch || {});
+                    throw error;
+                }
+                logEvent('WARN', 'favorites.remote_plan_to_watch_tmdb_id_mismatch',
+                    error.identity_mismatch || {});
+                return resolveByExternalId().catch(function (fallbackError) {
+                    if (fallbackError && fallbackError.code === 'SIMKL_TMDB_IDENTITY_MISMATCH') {
+                        logEvent('WARN', 'favorites.remote_plan_to_watch_identity_mismatch',
+                            fallbackError.identity_mismatch || {});
+                    }
+                    throw fallbackError;
+                });
+            });
+        }
+
+        return resolveByExternalId().catch(function (error) {
+            if (error && error.code === 'SIMKL_TMDB_IDENTITY_MISMATCH') {
+                logEvent('WARN', 'favorites.remote_plan_to_watch_identity_mismatch',
+                    error.identity_mismatch || {});
+            }
+            throw error;
         });
     }
 
@@ -1882,15 +1943,60 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
+    function cubBookmarkRowSummary(row) {
+        if (!isObject(row)) return { row_type: typeof row };
+        var card = null;
+        if (isObject(row.data)) card = row.data;
+        else if (typeof row.data === 'string') {
+            try { card = JSON.parse(row.data); }
+            catch (error) {}
+        }
+        return {
+            action: cleanString(row.action || '', 24),
+            bookmark_id: typeof row.id !== 'undefined' ? row.id :
+                (typeof row.entity_id !== 'undefined' ? row.entity_id : null),
+            type: cleanString(row.type || '', 40),
+            card_id: typeof row.card_id !== 'undefined' ? row.card_id :
+                (card && typeof card.id !== 'undefined' ? card.id : null),
+            updated_at: cleanString(row.updated_at || '', 40),
+            title: cleanString(card && (card.title || card.name || ''), 180),
+            original_title: cleanString(card && (card.original_title || card.original_name || ''), 180),
+            source: cleanString(card && card.source || '', 40),
+            year: mediaYear(card) || null
+        };
+    }
+
+
     function cubBookmarkResponseSummary(response) {
         if (!isObject(response)) return { response_type: typeof response };
-        return {
+        var summary = {
             response_keys: Object.keys(response).slice(0, 20),
             flags: sanitizeDiagnosticValue(pick(response, [
                 'secuses', 'success', 'limited', 'error', 'code', 'status',
-                'message', 'detail', 'id', 'version', 'total'
+                'message', 'detail', 'id', 'version', 'total', 'write'
             ]), 0, 'response_flags')
         };
+        if (isObject(response.bookmark)) {
+            summary.bookmark = cubBookmarkRowSummary(response.bookmark);
+        }
+        else if (Array.isArray(response.bookmark)) {
+            summary.bookmark = {
+                count: response.bookmark.length,
+                entries: response.bookmark.slice(0, 10).map(cubBookmarkRowSummary)
+            };
+        }
+        if (Array.isArray(response.changelog)) {
+            summary.changelog = {
+                count: response.changelog.length,
+                entries: response.changelog.slice(0, 10).map(cubBookmarkRowSummary)
+            };
+        }
+        if (typeof response.write !== 'undefined' &&
+            (typeof response.write === 'boolean' || typeof response.write === 'number' ||
+                typeof response.write === 'string')) {
+            summary.write = response.write;
+        }
+        return summary;
     }
 
 

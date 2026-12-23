@@ -13,7 +13,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 | Component | Version | Purpose |
 |---|---:|---|
 | **ByLampa ↔ Simkl** | `0.2.23` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
-| **ByLampa Simkl Watchlist** | `0.4.9` | Manage Simkl statuses and periodically mirror Simkl Plan to Watch changes into Lampa Watch Later. Requires the main plugin. |
+| **ByLampa Simkl Watchlist** | `0.4.10` | Manage Simkl statuses and mirror Simkl Plan to Watch changes into Lampa Watch Later on schedule or on manual retry. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
