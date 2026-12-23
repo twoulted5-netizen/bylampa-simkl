@@ -1,12 +1,12 @@
 /*
  * @name ByLampa ↔ Simkl
  * @description ByLampa ↔ Simkl integration: sends playback progress to Simkl.
- * @version 0.2.22
+ * @version 0.2.23
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.22';
+    var VERSION = '0.2.23';
     var READY_FLAG = '__bylampa_simkl_instance';
     var STORAGE_KEY = 'bylampa_simkl_diag_logs';
     var DEBUG_LOGGING_KEY = 'bylampa_simkl_debug_enabled';
@@ -1226,24 +1226,13 @@
     }
 
 
-    // Public catalog search is read-only; it needs the app Client ID, not a user token.
-    // Keep it separate from the authenticated Sync bridge and restrict its routes.
+    // AUTH V2 requires a user token for Search. Reuse the Sync transport so
+    // token acquisition/refresh stays inside the main plugin; Search remains GET-only.
     function simklApiSearch(path) {
-        var clientId = simklClientId();
-        if (!clientId) return Promise.reject(new Error(tr('client_id_required')));
         if (typeof path !== 'string' || !/^\/search\/(?:movie|tv|anime|id)(?:\?|$)/.test(path)) {
             return Promise.reject(new Error(tr('search_endpoints_only')));
         }
-        var separator = path.indexOf('?') >= 0 ? '&' : '?';
-        var query = [
-            'client_id=' + encodeURIComponent(clientId),
-            'app-name=' + encodeURIComponent(SIMKL_APP_NAME),
-            'app-version=' + encodeURIComponent(VERSION)
-        ];
-        return fetch(SIMKL_API_BASE + path + separator + query.join('&'), {
-            method: 'GET',
-            headers: { 'Accept': 'application/json' }
-        }).then(parseJsonResponse);
+        return simklApiFetch('GET', path);
     }
 
 
@@ -2470,8 +2459,8 @@
             startSimklDeviceAuthorization: startSimklDeviceAuthorization,
             disconnectSimkl: disconnectSimkl,
             api: {
-                version: 1,
-                isConnected: function () { return Boolean(getSimklAuth()); },
+                version: 2,
+                isConnected: function () { return Boolean(getSimklAuth()); }
                 request: simklApiRequest,
                 search: simklApiSearch
             }
