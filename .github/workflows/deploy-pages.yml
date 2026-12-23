@@ -191,6 +191,12 @@ jobs:
           name: github-pages-${{ github.run_attempt }}
           path: _site
 
+      # The Pages artifact can take time to appear in the internal Actions
+      # artifact listing used by deploy-pages. See actions/deploy-pages#451.
+      - name: Wait for Pages artifact metadata propagation
+        shell: bash
+        run: sleep 60
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
