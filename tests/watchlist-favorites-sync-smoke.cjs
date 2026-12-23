@@ -347,6 +347,7 @@ async function runScenario(locale) {
 
     const mainPlugin = {
         api: {
+            version: 2,
             isConnected() { return true; },
             search(apiPath) {
                 apiCalls.push({ method: 'GET', path: apiPath, search: true });
@@ -597,7 +598,7 @@ async function runScenario(locale) {
     assert.equal(favoriteCards.filter(card => card.id === 1067207).length, 1,
         'The Snow Queen card must remain as a single Lampa Watch Later entry');
     modal.buttons[0].onSelect();
-    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.4\.0/);
+    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.4\.1/);
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
     assert.match(copiedSyncReport, locale === 'ru_RU'
