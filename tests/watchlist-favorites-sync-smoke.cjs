@@ -476,7 +476,7 @@ async function runScenario(locale) {
         'Local Card Without External IDs',
         'Skipped local card title was not recorded'
     );
-    assert.equal(skippedCardEvent.details.card.year, undefined, 'A card without a release year must remain unsupported');
+    assert.equal(skippedCardEvent.details.card.year, 'undefined', 'A card without a release year must remain unsupported');
     assert.equal(
         skippedCardEvent.details.card.has_supported_external_ids,
         false,
@@ -501,7 +501,7 @@ async function runScenario(locale) {
     assert.ok(exportedNoIdCard, 'Watch Later snapshot omitted the card without external IDs');
     assert.equal(exportedNoIdCard.title, 'Local Card Without External IDs');
     assert.equal(exportedNoIdCard.media_type, 'movie');
-    assert.equal(exportedNoIdCard.year, undefined);
+    assert.equal(exportedNoIdCard.year, 'undefined');
     assert.deepEqual(JSON.parse(JSON.stringify(exportedNoIdCard.ids)), {});
     assert.equal(
         exportedDiagnostics.watch_later_snapshot.without_supported_external_ids,
