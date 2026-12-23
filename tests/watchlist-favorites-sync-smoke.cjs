@@ -631,7 +631,7 @@ async function runScenario(locale) {
         item.event === 'favorites.initial_sync_local_matched' &&
         item.details.local_card && item.details.local_card.lampa_id === 85039);
     assert.ok(pubTriangleMatch, 'The ID-less PUB Triangle alias card must be matched');
-    assert.equal(pubTriangleMatch.details.simkl_item.simkl_id, 754698);
+    assert.equal(String(pubTriangleMatch.details.simkl_item.simkl_id), '754698');
     assert.equal(linkState.links['movies:1778517'].lampa_id, 1067207,
         'The Snow Queen card with stale TMDB ID must be linked through Search');
     assert.equal(linkState.links['movies:1778517'].imported, false);
