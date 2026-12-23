@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.4.0
+ * @version 0.4.1
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.0';
+    var VERSION = '0.4.1';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -43,7 +43,7 @@
             diagnostics_clear_name: 'Очистить диагностику Watchlist',
             diagnostics_clear_description: 'Удалить накопленный журнал диагностики.',
             main_plugin_missing: 'Основной плагин ByLampa ↔ Simkl не загружен или не предоставляет API.',
-            main_plugin_search_api_missing: 'Обновите основной плагин ByLampa ↔ Simkl до v0.2.22: для сопоставления нужен Simkl Search API.',
+            main_plugin_search_api_missing: 'Обновите основной плагин ByLampa ↔ Simkl до v0.2.23: поиск Simkl AUTH V2 требует подключённый аккаунт.',
             card_missing: 'Не удалось получить карточку Lampa.',
             external_id_missing: 'У карточки нет поддерживаемого внешнего ID.',
             connect_first: 'Сначала подключите Simkl.',
@@ -155,7 +155,7 @@
             diagnostics_clear_name: 'Clear Watchlist diagnostics',
             diagnostics_clear_description: 'Delete the stored diagnostics log.',
             main_plugin_missing: 'The main ByLampa ↔ Simkl plugin is not loaded or does not expose its API.',
-            main_plugin_search_api_missing: 'Update the main ByLampa ↔ Simkl plugin to v0.2.22. Initial matching requires the Simkl Search API.',
+            main_plugin_search_api_missing: 'Update the main ByLampa ↔ Simkl plugin to v0.2.23. Simkl AUTH V2 title search requires a connected account.',
             card_missing: 'Could not retrieve the Lampa card.',
             external_id_missing: 'This card has no supported external ID.',
             connect_first: 'Connect Simkl first.',
@@ -630,7 +630,7 @@
     function simklApiSearch(path) {
         var api = getMainApi();
         if (!api) return Promise.reject(new Error(tr('main_plugin_missing')));
-        if (typeof api.search !== 'function') return Promise.reject(new Error(tr('main_plugin_search_api_missing')));
+        if (Number(api.version) < 2 || typeof api.search !== 'function') return Promise.reject(new Error(tr('main_plugin_search_api_missing')));
         return api.search(path);
     }
 
@@ -642,7 +642,7 @@
         },
         isSearchAvailable: function () {
             var api = getMainApi();
-            return Boolean(api && typeof api.search === 'function');
+            return Boolean(api && Number(api.version) >= 2 && typeof api.search === 'function');
         },
         request: simklApiRequest,
         search: simklApiSearch
