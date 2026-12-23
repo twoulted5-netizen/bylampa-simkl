@@ -514,7 +514,7 @@ async function runScenario(locale) {
     assert.match(copiedSyncReport, locale === 'ru_RU'
         ? /Simkl не нашёл соответствие\./
         : /Simkl could not resolve this title/);
-    assert.equal(modalCloseCount, 0, 'Copying the report must leave the result modal open');
+    assert.equal(modalCloseCount, 1, 'Copying the report must leave the result modal open after closing the conflict resolver');
     modal.buttons[1].onSelect();
     assert.equal(modalCloseCount, 2, 'The explicit result modal close follows the conflict resolver close');
 
