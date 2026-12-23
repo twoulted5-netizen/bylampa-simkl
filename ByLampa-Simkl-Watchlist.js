@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.3.1
+ * @version 0.3.2
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.3.1';
+    var VERSION = '0.3.2';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -18,7 +18,7 @@
     var DIAGNOSTICS_EXPORT_PARAM = 'bylampa_simkl_watchlist_export_diagnostics';
     var DIAGNOSTICS_CLEAR_PARAM = 'bylampa_simkl_watchlist_clear_diagnostics';
     var SETTINGS_COMPONENT = 'bylampa_simkl_watchlist_settings_v1';
-    var MAX_DIAGNOSTIC_ENTRIES = 120;
+    var MAX_DIAGNOSTIC_ENTRIES = 500;
     var diagnosticLogs = null;
     var watchlistSyncState = {};
     var WATCHLIST_SYNC_TTL_MS = 20000;
@@ -328,10 +328,35 @@
     }
 
     function exportDiagnostics() {
+        var cards = favoriteCards();
+        var snapshotEntries = cards.map(function (card, index) {
+            var item = favoriteCardDiagnostic(card);
+            item.position = index + 1;
+            return item;
+        });
+        var withIds = snapshotEntries.filter(function (item) {
+            return item.has_supported_external_ids;
+        }).length;
+        var exportedAt = new Date().toISOString();
+
+        logEvent('INFO', 'favorites.watch_later_snapshot_exported', {
+            count: snapshotEntries.length,
+            with_supported_external_ids: withIds,
+            without_supported_external_ids: snapshotEntries.length - withIds
+        });
+
         var payload = {
             plugin: 'ByLampa Simkl Watchlist',
             version: VERSION,
-            exported_at: new Date().toISOString(),
+            exported_at: exportedAt,
+            watch_later_snapshot: {
+                favorite_type: 'wath',
+                captured_at: exportedAt,
+                count: snapshotEntries.length,
+                with_supported_external_ids: withIds,
+                without_supported_external_ids: snapshotEntries.length - withIds,
+                entries: snapshotEntries
+            },
             entries: getDiagnosticLogs()
         };
         copyDiagnosticText(JSON.stringify(payload, null, 2));
@@ -1035,6 +1060,38 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
+    function favoriteCardDiagnostic(card) {
+        if (!isObject(card)) {
+            return {
+                lampa_id: null,
+                title: '',
+                media_type: '',
+                source: '',
+                ids: {},
+                has_supported_external_ids: false
+            };
+        }
+
+        var ids = cardIds(card);
+        var diagnostic = {
+            lampa_id: typeof card.id === 'undefined' || card.id === null ? null : card.id,
+            title: cleanString(card.title || card.name || card.original_title || card.original_name || '', 180),
+            year: mediaYear(card) || undefined,
+            media_type: cleanString(card.media_type || '', 80),
+            type: cleanString(card.type || '', 80),
+            source: cleanString(card.source || '', 80),
+            ids: ids,
+            has_supported_external_ids: Object.keys(ids).length > 0
+        };
+
+        if (card.original_title) diagnostic.original_title = cleanString(card.original_title, 180);
+        if (card.original_name) diagnostic.original_name = cleanString(card.original_name, 180);
+        if (card.release_date) diagnostic.release_date = cleanString(card.release_date, 40);
+        if (card.first_air_date) diagnostic.first_air_date = cleanString(card.first_air_date, 40);
+        return diagnostic;
+    }
+
+
     function simklFavoriteCardTypeMatches(card, collection, media) {
         var hasTvFields = Boolean(card && (
             card.original_name || card.name || card.first_air_date || card.number_of_seasons
@@ -1297,22 +1354,33 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         localCards.forEach(function (card) {
             try {
                 var target = simklWatchlistTarget(card);
+                target.diagnostic = favoriteCardDiagnostic(card);
                 if (!localTargets.some(function (item) {
                     return simklIdsMatch(item.item.ids, target.item.ids);
-                })) localTargets.push(target);
+                })) {
+                    localTargets.push(target);
+                }
+                else {
+                    logEvent('DEBUG', 'favorites.initial_sync_local_duplicate', {
+                        card: target.diagnostic,
+                        reason: 'duplicate_external_ids_in_lampa_watch_later'
+                    });
+                }
             }
             catch (error) {
                 summary.skipped++;
                 logEvent('DEBUG', 'favorites.initial_sync_local_item_skipped', {
-                    card_id: card && card.id,
-                    message: cleanString(error && error.message || error, 180)
+                    card: favoriteCardDiagnostic(card),
+                    skip_reason: cleanString(error && error.message || error, 180)
                 });
             }
         });
 
         logEvent('INFO', 'favorites.initial_sync_started', {
             account_id: accountId,
-            local_count: localTargets.length
+            local_total_count: localCards.length,
+            local_count: localTargets.length,
+            local_without_supported_ids: summary.skipped
         });
 
         var request = collections.reduce(function (promise, collection) {
@@ -1342,8 +1410,34 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     }
                 }
                 if (!match) uploads.push(target);
-                else if (match.entry.status === 'plantowatch') summary.matched++;
-                else summary.preserved++;
+                else if (match.entry.status === 'plantowatch') {
+                    summary.matched++;
+                    logEvent('INFO', 'favorites.initial_sync_local_matched', {
+                        collection: target.collection,
+                        local_card: target.diagnostic,
+                        simkl_item: {
+                            simkl_id: simklItemKey(match.entry),
+                            title: cleanString(match.media.title || match.media.name || '', 180),
+                            year: parseInteger(match.media.year) || undefined,
+                            ids: copySimklIds(match.media.ids),
+                            status: match.entry.status
+                        }
+                    });
+                }
+                else {
+                    summary.preserved++;
+                    logEvent('INFO', 'favorites.initial_sync_local_status_preserved', {
+                        collection: target.collection,
+                        local_card: target.diagnostic,
+                        simkl_item: {
+                            simkl_id: simklItemKey(match.entry),
+                            title: cleanString(match.media.title || match.media.name || '', 180),
+                            year: parseInteger(match.media.year) || undefined,
+                            ids: copySimklIds(match.media.ids),
+                            status: match.entry.status
+                        }
+                    });
+                }
             });
 
             return mapSimklFavorites(uploads, 3, function (target) {
@@ -1357,14 +1451,18 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     summary.uploaded++;
                     logEvent('INFO', 'favorites.initial_sync_uploaded', {
                         collection: target.collection,
+                        local_card: target.diagnostic,
+                        title: target.item.title || (target.diagnostic && target.diagnostic.title) || '',
+                        year: target.item.year || (target.diagnostic && target.diagnostic.year) || undefined,
                         ids: target.item.ids,
-                        result: pick(result, ['added', 'not_found', 'already_in_list'])
+                        api_result: sanitizeDiagnosticValue(result, 0, '')
                     });
                 }).catch(function (error) {
                     summary.failed++;
                     summary.skipped++;
                     logEvent('WARN', 'favorites.initial_sync_upload_failed', {
                         collection: target.collection,
+                        local_card: target.diagnostic,
                         ids: target.item.ids,
                         error: errorDetails(error)
                     });
@@ -1376,6 +1474,16 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     var key = simklFavoriteKey(item.collection, item.entry);
                     if (!key) {
                         summary.skipped++;
+                        logEvent('DEBUG', 'favorites.initial_sync_simkl_item_skipped', {
+                            collection: item.collection,
+                            simkl_item: {
+                                title: cleanString(item.media.title || item.media.name || '', 180),
+                                year: parseInteger(item.media.year) || undefined,
+                                ids: copySimklIds(item.media.ids),
+                                status: item.entry.status
+                            },
+                            skip_reason: 'missing_simkl_id'
+                        });
                         return;
                     }
                     planItems.push({
@@ -1400,6 +1508,17 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
                     if (isSimklFavoriteSuppressed(state, item.media)) {
                         summary.skipped++;
+                        logEvent('INFO', 'favorites.initial_sync_simkl_item_suppressed', {
+                            collection: item.collection,
+                            simkl_item: {
+                                simkl_id: simklItemKey(item.entry),
+                                title: cleanString(item.media.title || item.media.name || '', 180),
+                                year: parseInteger(item.media.year) || undefined,
+                                ids: copySimklIds(item.media.ids),
+                                status: item.entry.status
+                            },
+                            skip_reason: 'locally_hidden_by_user'
+                        });
                         return;
                     }
 
@@ -1426,7 +1545,11 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                         logEvent('INFO', 'favorites.initial_sync_imported', {
                             collection: item.collection,
                             simkl_id: simklItemKey(item.entry),
-                            lampa_id: card.id
+                            title: cleanString(item.media.title || item.media.name || card.title || card.name || '', 180),
+                            year: parseInteger(item.media.year) || mediaYear(card) || undefined,
+                            ids: copySimklIds(item.media.ids),
+                            lampa_id: card.id,
+                            lampa_card: favoriteCardDiagnostic(card)
                         });
                     }).catch(function (error) {
                         summary.failed++;
@@ -1434,7 +1557,9 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                         logEvent('WARN', 'favorites.initial_sync_import_failed', {
                             collection: item.collection,
                             simkl_id: simklItemKey(item.entry),
-                            title: cleanString(item.media.title || item.media.name || '', 140),
+                            title: cleanString(item.media.title || item.media.name || '', 180),
+                            year: parseInteger(item.media.year) || undefined,
+                            ids: copySimklIds(item.media.ids),
                             error: errorDetails(error)
                         });
                     });
