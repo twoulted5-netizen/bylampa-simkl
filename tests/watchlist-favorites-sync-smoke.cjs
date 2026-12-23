@@ -408,6 +408,10 @@ async function runScenario(locale) {
     assert.match(conflictModal.html.markup, /Conflict Movie/);
     assert.match(conflictModal.html.markup, locale === 'ru_RU' ? /Simkl: Смотрю/ : /Simkl: Watching/);
     assert.match(conflictModal.html.markup, locale === 'ru_RU' ? /Simkl: Просмотрено/ : /Simkl: Completed/);
+    assert.match(conflictModal.html.markup, /bylampa-simkl-conflict-card/);
+    assert.match(conflictModal.html.markup, /bylampa-simkl-conflict-choice-effect/);
+    assert.match(conflictModal.html.markup, /data-sync-action="bulk"/);
+    assert.doesNotMatch(conflictModal.html.markup, /data-sync-action="apply"/);
     const uiItem = attributes => ({ attr(name) { return attributes[name] || ''; } });
     conflictModal.onSelect(uiItem({ 'data-sync-action': 'bulk', 'data-choice': 'simkl' }));
     conflictModal.onSelect(uiItem({ 'data-sync-action': 'choice', 'data-conflict-index': '0', 'data-choice': 'lampa' }));
@@ -500,6 +504,7 @@ async function runScenario(locale) {
         : 'Sync completed with skipped items');
     assert.equal(modal.buttons[0].name, locale === 'ru_RU' ? 'Скопировать отчёт' : 'Copy report');
     assert.equal(modal.buttons[1].name, locale === 'ru_RU' ? 'Закрыть' : 'Close');
+    assert.equal(typeof modal.onBack, 'function', 'Sync result modal must close through Lampa Back');
     assert.match(modal.html.markup, /Lampa-only Movie/);
     assert.match(modal.html.markup, /Local Card Without External IDs/);
     const ministryMatch = store.get(diagnosticsKey, []).find(item =>
@@ -508,15 +513,16 @@ async function runScenario(locale) {
     assert.ok(ministryMatch, 'The CUB Watch Later card was not matched to the existing Simkl show');
     assert.equal(ministryMatch.details.collection, 'shows');
     modal.buttons[0].onSelect();
-    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.6/);
+    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.7/);
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
     assert.match(copiedSyncReport, locale === 'ru_RU'
         ? /Simkl не нашёл соответствие\./
         : /Simkl could not resolve this title/);
     assert.equal(modalCloseCount, 1, 'Copying the report must leave the result modal open after closing the conflict resolver');
-    modal.buttons[1].onSelect();
-    assert.equal(modalCloseCount, 2, 'The explicit result modal close follows the conflict resolver close');
+    if (locale === 'ru_RU') modal.onBack();
+    else modal.buttons[1].onSelect();
+    assert.equal(modalCloseCount, 2, 'Back or the explicit result close must close the result modal');
 
     const syncStateKey = 'bylampa_simkl_favorites_sync_v1';
     const simklCache = store.get('bylampa_simkl_watchlist_cache_v1');
@@ -635,8 +641,10 @@ async function runScenario(locale) {
         : /AT YOUR OWN RISK/);
     assert.equal(cancelResetModal.buttons[0].name, locale === 'ru_RU' ? 'Отмена' : 'Cancel');
     assert.equal(cancelResetModal.buttons[1].name, locale === 'ru_RU' ? 'Да, сбросить флаг' : 'Yes, reset the flag');
-    cancelResetModal.buttons[0].onSelect();
-    assert.equal(modalCloseCount, 3, 'Cancelling reset must close the warning');
+    assert.equal(typeof cancelResetModal.onBack, 'function', 'Reset confirmation must close through Lampa Back');
+    if (locale === 'ru_RU') cancelResetModal.onBack();
+    else cancelResetModal.buttons[0].onSelect();
+    assert.equal(modalCloseCount, 3, 'Back or Cancel must close reset confirmation');
     assert.equal(store.get(syncStateKey).initial_sync_completed_at, stateBeforeReset.initial_sync_completed_at,
         'Cancelling reset must leave the completion marker intact');
 

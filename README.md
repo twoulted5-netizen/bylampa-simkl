@@ -13,7 +13,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 | Component | Version | Purpose |
 |---|---:|---|
 | **ByLampa ↔ Simkl** | `0.2.21` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
-| **ByLampa Simkl Watchlist** | `0.3.6` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
+| **ByLampa Simkl Watchlist** | `0.3.7` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
@@ -106,7 +106,7 @@ The first comparison is started manually from **ByLampa Simkl Watchlist → Init
 
 - Lampa-only items are added to Simkl as `plantowatch`.
 - Simkl Plan to Watch-only items are resolved to full TMDB cards and added to Lampa Watch Later.
-- Items present in both lists with different statuses open one conflict-resolution window before changes are applied. It shows both statuses per card, supports a bulk choice for all conflicts, and allows individual overrides. Choosing Lampa changes Simkl to `plantowatch`; choosing Simkl removes only the card from Lampa Watch Later and leaves the Simkl library entry untouched.
+- Items present in both lists with different statuses open a compact card-based conflict resolver before changes are applied. Each card shows both statuses and two clearly separated choices; a bulk choice can be applied to all cards and overridden individually. The resolver uses Lampa's native footer actions, and the result/confirmation dialogs can also be closed with Back. Choosing Lampa changes Simkl to `plantowatch`; choosing Simkl removes only the card from Lampa Watch Later and leaves the Simkl library entry untouched.
 - Items already present in Simkl Plan to Watch are matched unchanged. Existing Lampa cards are preserved and not duplicated.
 - Movies, shows, and anime are handled separately. Matching uses supported external IDs; IMDb/TVDB IDs are resolved through TMDB only when the result is unambiguous.
 - The initial action is account-scoped and is marked complete only when all API/TMDB operations succeed. If an operation fails, the action can be retried; already completed operations are detected on the next run.

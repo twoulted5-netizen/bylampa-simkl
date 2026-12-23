@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.3.6
+ * @version 0.3.7
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.3.6';
+    var VERSION = '0.3.7';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -99,11 +99,14 @@
             sync_issue_conflict_update_not_found: 'Simkl не подтвердил изменение статуса на «В планах».',
             sync_issue_conflict_remove_failed: 'Не удалось убрать карточку из Lampa Watch Later: {error}',
             sync_conflict_title: 'Разрешение конфликтов статусов',
-            sync_conflict_description: 'Эти карточки есть в Lampa Watch Later, но в Simkl имеют другой статус. Выбери, какая система должна быть авторитетной для каждой карточки. Массовый выбор можно изменить отдельно для любой строки.',
-            sync_conflict_bulk_lampa: 'Использовать Lampa для всех',
-            sync_conflict_bulk_simkl: 'Использовать Simkl для всех',
-            sync_conflict_lampa_choice: 'Оставить в Lampa и изменить статус Simkl на «В планах»',
-            sync_conflict_simkl_choice: 'Оставить статус Simkl и убрать карточку из Lampa Watch Later',
+            sync_conflict_description: 'Выбери, какой статус оставить для каждой карточки. Массовый выбор можно переопределить отдельно.',
+            sync_conflict_bulk_heading: 'Решение для всех карточек',
+            sync_conflict_bulk_lampa: 'Lampa для всех',
+            sync_conflict_bulk_simkl: 'Simkl для всех',
+            sync_conflict_lampa_choice: 'Lampa',
+            sync_conflict_lampa_effect: 'Оставить в Watch Later · Simkl → «В планах»',
+            sync_conflict_simkl_choice: 'Simkl',
+            sync_conflict_simkl_effect: 'Сохранить статус · убрать из Lampa Watch Later',
             sync_conflict_lampa_status: 'Lampa: В планах',
             sync_conflict_simkl_status: 'Simkl: {status}',
             sync_conflict_selected_count: 'Выбрано решений: {selected} из {total}',
@@ -207,11 +210,14 @@
             sync_issue_conflict_update_not_found: 'Simkl did not confirm the change to Plan to watch.',
             sync_issue_conflict_remove_failed: 'Could not remove the Lampa Watch Later card: {error}',
             sync_conflict_title: 'Resolve status conflicts',
-            sync_conflict_description: 'These cards are in Lampa Watch Later but have a different status in Simkl. Choose which system is authoritative for each card. You can apply one choice to all cards and then override individual rows.',
-            sync_conflict_bulk_lampa: 'Use Lampa for all',
-            sync_conflict_bulk_simkl: 'Use Simkl for all',
-            sync_conflict_lampa_choice: 'Keep in Lampa and change the Simkl status to Plan to watch',
-            sync_conflict_simkl_choice: 'Keep the Simkl status and remove the card from Lampa Watch Later',
+            sync_conflict_description: 'Choose which status to keep for each card. You can override the bulk choice individually.',
+            sync_conflict_bulk_heading: 'Apply to every card',
+            sync_conflict_bulk_lampa: 'Lampa for all',
+            sync_conflict_bulk_simkl: 'Simkl for all',
+            sync_conflict_lampa_choice: 'Lampa',
+            sync_conflict_lampa_effect: 'Keep in Watch Later · set Simkl to Plan to watch',
+            sync_conflict_simkl_choice: 'Simkl',
+            sync_conflict_simkl_effect: 'Keep the status · remove from Watch Later',
             sync_conflict_lampa_status: 'Lampa: Plan to watch',
             sync_conflict_simkl_status: 'Simkl: {status}',
             sync_conflict_selected_count: 'Decisions selected: {selected} of {total}',
@@ -1591,7 +1597,10 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                                 Lampa.Modal.close();
                             }
                         }
-                    }]
+                    }],
+                    onBack: function () {
+                        if (Lampa.Modal && typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+                    }
                 });
                 return true;
             }
@@ -1739,35 +1748,56 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
 
     function buildInitialSyncConflictHtml(conflicts) {
-        var html = '<div class="bylampa-simkl-conflicts" style="line-height:1.45;padding:4px 2px;">';
-        html += '<style>.bylampa-simkl-conflict-choice.selected,.bylampa-simkl-conflict-action.selected{border-width:2px!important;background:rgba(128,128,128,.18)}</style>';
-        html += '<p style="margin:0 0 12px;">' + escapeHtml(tr('sync_conflict_description')) + '</p>';
-        html += '<div class="bylampa-simkl-conflict-bulk" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;">';
-        html += '<div class="selector bylampa-simkl-conflict-action" data-sync-action="bulk" data-choice="lampa" tabindex="0" style="padding:10px;border:1px solid currentColor;border-radius:4px;">' + escapeHtml(tr('sync_conflict_bulk_lampa')) + '</div>';
-        html += '<div class="selector bylampa-simkl-conflict-action" data-sync-action="bulk" data-choice="simkl" tabindex="0" style="padding:10px;border:1px solid currentColor;border-radius:4px;">' + escapeHtml(tr('sync_conflict_bulk_simkl')) + '</div>';
-        html += '</div>';
-        html += '<div class="selector bylampa-simkl-conflict-action" data-sync-action="apply" tabindex="0" style="padding:10px;margin:0 0 12px;border:1px solid currentColor;border-radius:4px;font-weight:600;">' + escapeHtml(tr('sync_conflict_apply')) + '</div>';
-        html += '<p class="bylampa-simkl-conflict-count" style="margin:0 0 12px;opacity:.8;">' + escapeHtml(tr('sync_conflict_selected_count').replace('{selected}', '0').replace('{total}', String(conflicts.length))) + '</p>';
+        var total = conflicts.length;
+        var countText = tr('sync_conflict_selected_count').replace('{selected}', '0').replace('{total}', String(total));
+        var html = '<div class="bylampa-simkl-conflicts">';
+        html += '<style>';
+        html += '.bylampa-simkl-conflicts{line-height:1.35;padding:4px 2px;}';
+        html += '.bylampa-simkl-conflict-topline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 8px;}';
+        html += '.bylampa-simkl-conflict-bulk-heading{font-size:.92em;font-weight:600;opacity:.85;}';
+        html += '.bylampa-simkl-conflict-count{white-space:nowrap;padding:5px 10px;border-radius:18px;background:rgba(127,127,127,.16);font-size:.86em;}';
+        html += '.bylampa-simkl-conflict-description{margin:0 0 10px;opacity:.8;font-size:.92em;}';
+        html += '.bylampa-simkl-conflict-bulk{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;}';
+        html += '.bylampa-simkl-conflict-bulk .selector{flex:1 1 210px;min-width:170px;padding:9px 12px;border:1px solid rgba(127,127,127,.48);border-radius:8px;text-align:center;font-weight:600;}';
+        html += '.bylampa-simkl-conflict-list{display:flex;flex-direction:column;gap:10px;}';
+        html += '.bylampa-simkl-conflict-card{padding:11px 12px;border:1px solid rgba(127,127,127,.35);border-radius:9px;background:rgba(127,127,127,.055);}';
+        html += '.bylampa-simkl-conflict-card-header{display:flex;align-items:center;gap:9px;margin:0 0 9px;}';
+        html += '.bylampa-simkl-conflict-number{display:inline-flex;align-items:center;justify-content:center;flex:0 0 26px;height:26px;border-radius:50%;background:rgba(127,127,127,.18);font-size:.84em;font-weight:700;}';
+        html += '.bylampa-simkl-conflict-title{font-weight:600;min-width:0;overflow-wrap:anywhere;}';
+        html += '.bylampa-simkl-conflict-statuses{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 9px;}';
+        html += '.bylampa-simkl-conflict-status{display:inline-flex;gap:5px;align-items:center;padding:4px 8px;border-radius:6px;background:rgba(127,127,127,.13);font-size:.83em;}';
+        html += '.bylampa-simkl-conflict-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}';
+        html += '.bylampa-simkl-conflict-choice{min-width:0;padding:8px 10px;border:1px solid rgba(127,127,127,.45);border-radius:7px;}';
+        html += '.bylampa-simkl-conflict-choice-label{display:block;font-weight:700;margin:0 0 3px;}';
+        html += '.bylampa-simkl-conflict-choice-effect{display:block;font-size:.82em;line-height:1.3;opacity:.78;}';
+        html += '.bylampa-simkl-conflict-choice.selected,.bylampa-simkl-conflict-action.selected{border:2px solid currentColor!important;background:rgba(128,128,128,.22);padding:7px 9px;}';
+        html += '.bylampa-simkl-conflict-choice.selected .bylampa-simkl-conflict-choice-label:after{content:" ✓";}';
+        html += '@media(max-width:560px){.bylampa-simkl-conflict-choices{grid-template-columns:1fr;}.bylampa-simkl-conflict-bulk .selector{flex-basis:100%;}}';
+        html += '</style>';
+        html += '<div class="bylampa-simkl-conflict-topline"><div class="bylampa-simkl-conflict-bulk-heading">' + escapeHtml(tr('sync_conflict_bulk_heading')) + '</div><div class="bylampa-simkl-conflict-count">' + escapeHtml(countText) + '</div></div>';
+        html += '<p class="bylampa-simkl-conflict-description">' + escapeHtml(tr('sync_conflict_description')) + '</p>';
+        html += '<div class="bylampa-simkl-conflict-bulk">';
+        html += '<div class="selector bylampa-simkl-conflict-action" data-sync-action="bulk" data-choice="lampa" tabindex="0">' + escapeHtml(tr('sync_conflict_bulk_lampa')) + '</div>';
+        html += '<div class="selector bylampa-simkl-conflict-action" data-sync-action="bulk" data-choice="simkl" tabindex="0">' + escapeHtml(tr('sync_conflict_bulk_simkl')) + '</div></div>';
+        html += '<div class="bylampa-simkl-conflict-list">';
         conflicts.forEach(function (conflict, index) {
             var diagnostic = conflict.target.diagnostic || {};
             var title = cleanString(diagnostic.title || conflict.media.title || conflict.media.name || '', 180);
             if (diagnostic.year) title += ' (' + diagnostic.year + ')';
             var simklStatus = simklStatusLabel(conflict.entry.status);
-            html += '<div class="bylampa-simkl-conflict-row" data-conflict-row="' + index + '" style="padding:12px 0;border-top:1px solid rgba(127,127,127,.4);">';
-            html += '<div style="font-weight:600;margin-bottom:6px;">' + escapeHtml(title) + '</div>';
-            html += '<div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:9px;opacity:.85;">';
-            html += '<span>' + escapeHtml(tr('sync_conflict_lampa_status')) + '</span>';
-            html += '<span>' + escapeHtml(tr('sync_conflict_simkl_status').replace('{status}', simklStatus)) + '</span>';
-            html += '</div>';
-            html += '<div style="display:flex;flex-direction:column;gap:6px;">';
-            html += '<div class="selector bylampa-simkl-conflict-choice" data-sync-action="choice" data-conflict-index="' + index + '" data-choice="lampa" tabindex="0" style="padding:8px;border:1px solid rgba(127,127,127,.5);border-radius:4px;">' + escapeHtml(tr('sync_conflict_lampa_choice')) + '</div>';
-            html += '<div class="selector bylampa-simkl-conflict-choice" data-sync-action="choice" data-conflict-index="' + index + '" data-choice="simkl" tabindex="0" style="padding:8px;border:1px solid rgba(127,127,127,.5);border-radius:4px;">' + escapeHtml(tr('sync_conflict_simkl_choice')) + '</div>';
+            html += '<div class="bylampa-simkl-conflict-card" data-conflict-row="' + index + '">';
+            html += '<div class="bylampa-simkl-conflict-card-header"><span class="bylampa-simkl-conflict-number">' + String(index + 1) + '</span><div class="bylampa-simkl-conflict-title">' + escapeHtml(title) + '</div></div>';
+            html += '<div class="bylampa-simkl-conflict-statuses">';
+            html += '<span class="bylampa-simkl-conflict-status">' + escapeHtml(tr('sync_conflict_lampa_status')) + '</span>';
+            html += '<span class="bylampa-simkl-conflict-status">' + escapeHtml(tr('sync_conflict_simkl_status').replace('{status}', simklStatus)) + '</span></div>';
+            html += '<div class="bylampa-simkl-conflict-choices">';
+            html += '<div class="selector bylampa-simkl-conflict-choice" data-sync-action="choice" data-conflict-index="' + index + '" data-choice="lampa" tabindex="0"><span class="bylampa-simkl-conflict-choice-label">' + escapeHtml(tr('sync_conflict_lampa_choice')) + '</span><span class="bylampa-simkl-conflict-choice-effect">' + escapeHtml(tr('sync_conflict_lampa_effect')) + '</span></div>';
+            html += '<div class="selector bylampa-simkl-conflict-choice" data-sync-action="choice" data-conflict-index="' + index + '" data-choice="simkl" tabindex="0"><span class="bylampa-simkl-conflict-choice-label">' + escapeHtml(tr('sync_conflict_simkl_choice')) + '</span><span class="bylampa-simkl-conflict-choice-effect">' + escapeHtml(tr('sync_conflict_simkl_effect')) + '</span></div>';
             html += '</div></div>';
         });
-        html += '</div>';
+        html += '</div></div>';
         return html;
     }
-
 
     function showInitialSyncConflictResolver(conflicts) {
         if (!conflicts.length) return Promise.resolve([]);
@@ -1965,7 +1995,10 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                             notify(tr('reset_initial_sync_done'));
                         }
                     }
-                ]
+                ],
+                onBack: function () {
+                    if (Lampa.Modal && typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+                }
             });
         }
         catch (error) {
