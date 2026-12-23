@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.3.0
+ * @version 0.3.1
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.3.0';
+    var VERSION = '0.3.1';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -378,9 +378,8 @@
                 name: tr('initial_sync_name'),
                 description: tr('initial_sync_description')
             },
-            onChange: function (value) {
-                if (Lampa.Storage) Lampa.Storage.set(INITIAL_SYNC_PARAM, false);
-                if (value === true || value === 'true') runInitialSync();
+            onChange: function () {
+                runInitialSync();
             }
         });
 
@@ -391,9 +390,8 @@
                 name: tr('diagnostics_export_name'),
                 description: tr('diagnostics_export_description')
             },
-            onChange: function (value) {
-                if (Lampa.Storage) Lampa.Storage.set(DIAGNOSTICS_EXPORT_PARAM, false);
-                if (value === true || value === 'true') exportDiagnostics();
+            onChange: function () {
+                exportDiagnostics();
             }
         });
 
@@ -404,9 +402,8 @@
                 name: tr('diagnostics_clear_name'),
                 description: tr('diagnostics_clear_description')
             },
-            onChange: function (value) {
-                if (Lampa.Storage) Lampa.Storage.set(DIAGNOSTICS_CLEAR_PARAM, false);
-                if (value === true || value === 'true') clearDiagnostics();
+            onChange: function () {
+                clearDiagnostics();
             }
         });
 
