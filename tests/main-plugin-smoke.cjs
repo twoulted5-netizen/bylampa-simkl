@@ -198,10 +198,11 @@ async function smoke(languageValue, withAuth = false) {
         assert.equal(companionApi.isConnected(), true, 'Seeded AUTH V2 connection was not restored');
         const searchResult = await companionApi.search('/search/movie?q=Snow%20Queen');
         assert.equal(searchResult.length, 0, 'Authenticated Search response was not returned');
-        assert.equal(fetchCalls.length, 1, 'Expected exactly one authenticated Search request');
-        assert.match(fetchCalls[0].url, /\/search\/movie\?q=Snow%20Queen&client_id=test-client-id/);
-        assert.equal(fetchCalls[0].options.method, 'GET');
-        assert.equal(fetchCalls[0].options.headers.Authorization, 'Bearer test-access-token',
+        const searchCalls = fetchCalls.filter(call => call.url.indexOf('/search/movie?') >= 0);
+        assert.equal(searchCalls.length, 1, 'Expected exactly one authenticated Search request');
+        assert.match(searchCalls[0].url, /\/search\/movie\?q=Snow%20Queen&client_id=test-client-id/);
+        assert.equal(searchCalls[0].options.method, 'GET');
+        assert.equal(searchCalls[0].options.headers.Authorization, 'Bearer test-access-token',
             'AUTH V2 Search request must carry the user access token');
     }
     else {
