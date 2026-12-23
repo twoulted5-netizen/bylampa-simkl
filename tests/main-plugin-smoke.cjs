@@ -222,7 +222,7 @@ async function smoke(languageValue, withAuth = false) {
     assert.equal(fetchCalls.length, requestsBeforeRejectedPaths, 'Rejected Search route must not make a network request');
     await assert.rejects(
         companionApi.request('GET', '/search/movie?q=Snow%20Queen'),
-        /Only Simkl Sync API endpoints are allowed|Разрешены только Simkl API endpoints/,
+        /Only Simkl Sync API endpoints are allowed|Разрешены только Simkl Sync API endpoints/,
         'Existing request bridge must remain restricted to /sync/'
     );
 
