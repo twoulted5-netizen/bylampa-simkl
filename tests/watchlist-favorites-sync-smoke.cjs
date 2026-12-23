@@ -18,7 +18,7 @@ async function runScenario(locale) {
     const runtime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(header && runtime, 'Watchlist version metadata is missing');
     assert.equal(header[1], runtime[1]);
-    assert.equal(runtime[1], '0.2.0');
+    assert.equal(runtime[1], '0.3.0');
 
     let now = 1_800_000_000_000;
     const RealDate = Date;
@@ -89,6 +89,7 @@ async function runScenario(locale) {
     const tmdbCalls = [];
     const notifications = [];
     const pluginRegistry = [];
+    const settingsParams = [];
     const favoriteCards = [{
         id: 1601,
         source: 'tmdb',
@@ -97,6 +98,15 @@ async function runScenario(locale) {
         original_title: 'Existing Movie',
         release_date: '2022-05-01',
         ids: { tmdb: 1601 }
+    }, {
+        id: 1701,
+        source: 'tmdb',
+        media_type: 'movie',
+        title: 'Lampa-only Movie',
+        original_title: 'Lampa-only Movie',
+        release_date: '2023-03-03',
+        year: 2023,
+        ids: { tmdb: 1701 }
     }];
 
     function bus() {
@@ -161,7 +171,7 @@ async function runScenario(locale) {
         SettingsApi: {
             removeComponent() {},
             addComponent() {},
-            addParam() {}
+            addParam(value) { settingsParams.push(value); }
         },
         Manifest: { plugins: pluginRegistry },
         Listener: listener,
@@ -279,11 +289,16 @@ async function runScenario(locale) {
     await new Promise(resolve => setTimeout(resolve, 950));
     assert.equal(window.__bylampa_simkl_watchlist_plugin.state, 'initialized');
 
-    listener.send('activity', {
-        component: 'favorite',
-        type: 'start',
-        object: { component: 'favorite', type: 'wath' }
-    });
+    assert.equal(
+        apiCalls.filter(call => call.method === 'GET' && call.path.indexOf('/sync/all-items/') === 0).length,
+        0,
+        'Plugin startup must not start a full Watch Later sync'
+    );
+
+    const initialAction = settingsParams.find(item =>
+        item.param && item.param.name === 'bylampa_simkl_watchlist_initial_sync');
+    assert.ok(initialAction, 'Manual initial-sync action was not registered');
+    initialAction.onChange(true);
     await flush();
 
     const importedShow = favoriteCards.find(card => card.id === 1501);
@@ -291,12 +306,13 @@ async function runScenario(locale) {
     assert.ok(importedShow, 'Simkl Plan to Watch show was not imported into Lampa wath');
     assert.ok(importedMovie, 'Simkl Plan to Watch movie was not imported into Lampa wath');
     assert.ok(favoriteCards.some(card => card.id === 1601), 'Pre-existing Lampa Watch Later entry was not preserved');
+    assert.ok(favoriteCards.some(card => card.id === 1701), 'Lampa-only card was removed during initial sync');
     assert.equal(favoriteCards.filter(card => card.id === 1601).length, 1, 'Pre-existing Lampa entry was duplicated');
     assert.ok(tmdbCalls.includes('find/tt0000602?external_source=imdb_id'), 'TMDB external-ID lookup was not used');
     assert.equal(
         apiCalls.filter(call => call.method === 'POST' && call.path === '/sync/add-to-list').length,
-        0,
-        'Importing from Simkl must not echo writes back to Simkl'
+        1,
+        'Initial sync must upload the existing Lampa-only item once, without echoing Simkl imports'
     );
 
     const syncStateKey = 'bylampa_simkl_favorites_sync_v1';
@@ -311,6 +327,8 @@ async function runScenario(locale) {
     assert.equal(linkState.links['shows:501'].imported, true, 'Imported show ownership was not recorded');
     assert.equal(linkState.links['movies:601'].imported, false, 'Existing Lampa card was not marked as pre-existing');
     assert.equal(linkState.links['movies:602'].imported, true, 'Imported movie ownership was not recorded');
+    assert.ok(linkState.initial_sync_completed_at, 'Successful initial sync was not persisted');
+    assert.equal(linkState.initial_sync_account_id, '42');
 
     const manualCard = {
         id: 1777,
@@ -325,8 +343,8 @@ async function runScenario(locale) {
     Favorite.add('wath', manualCard);
     await flush();
     const addCalls = apiCalls.filter(call => call.method === 'POST' && call.path === '/sync/add-to-list');
-    assert.equal(addCalls.length, 1, 'Manual Lampa Watch Later addition was not sent to Simkl exactly once');
-    assert.deepEqual(JSON.parse(JSON.stringify(addCalls[0].body)), {
+    assert.equal(addCalls.length, 2, 'Initial upload and incremental Lampa addition must each be sent exactly once');
+    assert.deepEqual(JSON.parse(JSON.stringify(addCalls[1].body)), {
         movies: [{
             ids: { tmdb: 1777 },
             title: 'Manually Added Movie',
@@ -350,26 +368,30 @@ async function runScenario(locale) {
         type: 'archive',
         object: { component: 'favorite', type: 'wath' }
     });
-    await flush();
-    assert.equal(favoriteCards.some(card => card.id === 1602), false, 'Locally hidden item was re-imported');
-    assert.equal(favoriteCards.some(card => card.id === 1601), true, 'Pre-existing Lampa item disappeared after sync');
-
-    activitySnapshot.tv_shows.plantowatch = '2026-12-23T01:00:00Z';
-    activitySnapshot.tv_shows.completed = '2026-12-23T01:01:00Z';
-    lists.shows = [{
-        show: { ids: { simkl: 501, tmdb: 1501 }, title: 'Imported Show', year: 2020 },
-        status: 'completed'
-    }];
-
-    now += 30000;
     listener.send('activity', {
         component: 'favorite',
         type: 'start',
         object: { component: 'favorite', type: 'wath' }
     });
     await flush();
+    assert.equal(favoriteCards.some(card => card.id === 1602), false, 'Locally hidden item was re-imported by an activity event');
+    assert.equal(favoriteCards.some(card => card.id === 1601), true, 'Pre-existing Lampa item disappeared after an activity event');
+    assert.equal(favoriteCards.some(card => card.id === 1501), true, 'Simkl status changes must not trigger automatic Lampa removals');
+    assert.equal(
+        apiCalls.filter(call => call.method === 'GET' && call.path.indexOf('/sync/all-items/') === 0).length,
+        3,
+        'Activity navigation must not trigger another full list scan'
+    );
 
-    assert.equal(favoriteCards.some(card => card.id === 1501), false, 'Imported Lampa item was not removed after its Simkl status left Plan to Watch');
+    const secondInitialAction = settingsParams.find(item =>
+        item.param && item.param.name === 'bylampa_simkl_watchlist_initial_sync');
+    secondInitialAction.onChange(true);
+    await flush();
+    assert.equal(
+        apiCalls.filter(call => call.method === 'GET' && call.path.indexOf('/sync/all-items/') === 0).length,
+        3,
+        'Completed initial sync must not be repeated for the same account'
+    );
     assert.equal(favoriteCards.some(card => card.id === 1601), true, 'Pre-existing Lampa Watch Later entry was removed by Simkl sync');
     assert.equal(
         apiCalls.some(call => call.method === 'POST' && call.path === '/sync/history/remove'),
@@ -392,7 +414,8 @@ async function runScenario(locale) {
         externalIdResolution: true,
         manualAddSyncedToSimkl: true,
         localHideWithoutSimklDelete: true,
-        importedStatusTransitionRemovesLampaCard: true
+        noAutomaticRescan: true,
+        initialSyncOneTimePerAccount: true
     };
 }
 
@@ -404,7 +427,7 @@ async function runScenario(locale) {
     process.stdout.write(
         'Watchlist Favorites sync smoke tests passed: ' +
         results.map(item => item.locale).join(', ') +
-        '. Import, duplicate prevention, local preservation, TMDB external-ID resolution, reverse add, local hide and status transition verified.\n'
+        '. Manual initial reconciliation, one-time account guard, no activity-triggered full scans, incremental add, local hide and no automatic Simkl-to-Lampa deletion verified.\n'
     );
 })().catch(error => {
     console.error(error);
