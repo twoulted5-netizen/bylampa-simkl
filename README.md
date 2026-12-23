@@ -12,8 +12,8 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 
 | Component | Version | Purpose |
 |---|---:|---|
-| **ByLampa ↔ Simkl** | `0.2.22` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
-| **ByLampa Simkl Watchlist** | `0.4.0` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
+| **ByLampa ↔ Simkl** | `0.2.23` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
+| **ByLampa Simkl Watchlist** | `0.4.1` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
@@ -98,7 +98,7 @@ Watchlist lets you read and change the status of a movie, show, or anime from By
 
 Simkl does not support `watching` or `hold` for movies, so these options are hidden for movie cards. Shows and anime have all five statuses available.
 
-Watchlist uses the main plugin API (main plugin v0.2.22 or later for the read-only Simkl Search bridge), does not replace native CUB/Lampa buttons, and does not require CUB synchronization to be enabled. Lampa's context-menu entry remains available as a fallback way to open the status picker.
+Watchlist uses the main plugin API (main plugin v0.2.23 or later). Initial title matching uses Simkl AUTH V2 Search with the connected user's access token; the token remains inside the main plugin and is never exposed to Watchlist. It does not replace native CUB/Lampa buttons and does not require CUB synchronization to be enabled. Lampa's context-menu entry remains available as a fallback way to open the status picker.
 
 ### Simkl Plan to Watch ↔ Lampa Watch Later
 
@@ -191,7 +191,7 @@ The workflow checks JavaScript syntax, uploads a Pages artifact, and verifies th
 
 ### Architecture
 
-- The main plugin owns Simkl AUTH V2 and the tokens.
-- Watchlist uses a narrow internal API bridge exposed by the main plugin. It provides connection status and requests to approved Sync API endpoints; it does not expose tokens.
+- The main plugin owns Simkl AUTH V2 and all access/refresh tokens.
+- Watchlist uses a narrow internal API bridge exposed by the main plugin. It provides connection status, Sync API requests, and authenticated title Search; it does not expose tokens.
 - History Extractor works independently of Simkl and only reads Lampa data.
 - There is no server-side token broker in this project. It is not part of the current architecture or an installation dependency.
