@@ -552,7 +552,7 @@ async function runScenario(locale) {
     assert.ok(ministryMatch, 'The CUB Watch Later card was not matched to the existing Simkl show');
     assert.equal(ministryMatch.details.collection, 'shows');
     const titleSearchCalls = apiCalls.filter(call => call.method === 'GET' && call.path.indexOf('/search/movie?') === 0);
-    assert.equal(titleSearchCalls.length, 3, 'Only unmatched library candidates should use Simkl title search');
+    assert.equal(titleSearchCalls.length, 1, 'Only the PUB card without a supported external ID should use Simkl title search');
     assert.equal(favoriteCards.filter(card => card.id === 1889).length, 1,
         'The PUB card must remain as a single Lampa Watch Later entry');
     assert.equal(favoriteCards.filter(card => card.id === 1890).length, 1,
