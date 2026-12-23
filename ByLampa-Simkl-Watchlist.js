@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.3.4
+ * @version 0.3.5
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.3.4';
+    var VERSION = '0.3.5';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -24,6 +24,7 @@
     var WATCHLIST_SYNC_TTL_MS = 20000;
     var SIMKL_FAVORITES_SYNC_KEY = 'bylampa_simkl_favorites_sync_v1';
     var INITIAL_SYNC_PARAM = 'bylampa_simkl_watchlist_initial_sync';
+    var RESET_INITIAL_SYNC_PARAM = 'bylampa_simkl_watchlist_reset_initial_sync';
     var INITIAL_SYNC_REVISION = 2;
     var SIMKL_ACCOUNT_STATUS_KEY = 'bylampa_simkl_account_status';
     var FAVORITES_SYNC_TTL_MS = 20000;
@@ -98,6 +99,18 @@
             initial_sync_already_done: 'Начальная синхронизация для этого аккаунта Simkl уже выполнена.',
             initial_sync_not_connected: 'Сначала подключите Simkl и обновите статус аккаунта.',
             initial_sync_failed: 'Начальная синхронизация не завершена. Ошибки записаны в диагностику; действие можно повторить.',
+            reset_initial_sync_name: 'Сбросить отметку начальной синхронизации',
+            reset_initial_sync_description: 'Сбросить только отметку о завершении для текущего аккаунта. Связи карточек и локальные скрытия сохраняются. После этого начальную синхронизацию можно запустить вручную ещё раз.',
+            reset_initial_sync_confirm_title: '⚠️ ОПАСНО: сброс начальной синхронизации',
+            reset_initial_sync_warning: 'ПРЕДУПРЕЖДЕНИЕ. Ты сбрасываешь отметку о завершении начальной сверки. Это НЕ отменяет предыдущие изменения. Следующий запуск снова сравнит Lampa Watch Later и Simkl Plan to Watch и может добавить недостающие карточки в списки. Существующие статусы Simkl не сбрасываются. ТЫ ДОЛЖЕН ПОНИМАТЬ, ЧТО ДЕЛАЕШЬ, И ПРИНИМАЕШЬ ПОСЛЕДСТВИЯ НА СВОЙ СТРАХ И РИСК. Если не понимаешь возможный результат — не продолжай.',
+            reset_initial_sync_confirm_action: 'Да, сбросить флаг',
+            reset_initial_sync_cancel_action: 'Отмена',
+            reset_initial_sync_done: 'Отметка сброшена. Теперь можно запустить начальную синхронизацию повторно.',
+            reset_initial_sync_not_done: 'Для этого аккаунта нет отметки о завершении начальной синхронизации.',
+            reset_initial_sync_failed: 'Не удалось сохранить сброс отметки начальной синхронизации.',
+            reset_initial_sync_account_changed: 'Аккаунт Simkl изменился. Сброс отменён.',
+            reset_initial_sync_busy: 'Начальная синхронизация уже выполняется. Дождись её завершения.',
+            reset_initial_sync_confirmation_unavailable: 'В этой сборке Lampa недоступно окно подтверждения. Отметка не сброшена.',
             favorites_to_simkl_failed: 'Не удалось добавить элемент Watch Later в Simkl: ',
             status_loading: 'Получаю статус из Simkl…',
             current_status: 'Текущий статус Simkl',
@@ -177,6 +190,18 @@
             initial_sync_already_done: 'Initial sync has already been completed for this Simkl account.',
             initial_sync_not_connected: 'Connect Simkl and refresh the account status first.',
             initial_sync_failed: 'Initial sync did not complete. Errors were logged; you can run it again.',
+            reset_initial_sync_name: 'Reset initial sync flag',
+            reset_initial_sync_description: 'Clear only the completion marker for the current account. Existing card links and local hide records are preserved. You can then run the initial sync manually again.',
+            reset_initial_sync_confirm_title: '⚠️ DANGER: reset initial sync',
+            reset_initial_sync_warning: 'WARNING. You are clearing the completion marker for the initial reconciliation. This does NOT undo previous changes. The next run will compare Lampa Watch Later with Simkl Plan to Watch again and may add missing cards to either list. Existing Simkl statuses are not cleared. YOU MUST UNDERSTAND WHAT YOU ARE DOING AND ACCEPT THE CONSEQUENCES AT YOUR OWN RISK. Do not continue if you are unsure what will happen.',
+            reset_initial_sync_confirm_action: 'Yes, reset the flag',
+            reset_initial_sync_cancel_action: 'Cancel',
+            reset_initial_sync_done: 'The completion marker was cleared. You can run the initial sync again.',
+            reset_initial_sync_not_done: 'There is no completed initial-sync marker for this account.',
+            reset_initial_sync_failed: 'Could not save the initial-sync reset.',
+            reset_initial_sync_account_changed: 'The Simkl account changed. Reset cancelled.',
+            reset_initial_sync_busy: 'The initial sync is already running. Wait for it to finish.',
+            reset_initial_sync_confirmation_unavailable: 'This Lampa build does not support confirmation dialogs. The marker was not reset.',
             favorites_to_simkl_failed: 'Could not add the Watch Later item to Simkl: ',
             status_loading: 'Loading status from Simkl…',
             current_status: 'Current Simkl status',
@@ -463,6 +488,18 @@
             },
             onChange: function () {
                 runInitialSync();
+            }
+        });
+
+        api.addParam({
+            component: SETTINGS_COMPONENT,
+            param: { name: RESET_INITIAL_SYNC_PARAM, type: 'button', default: false },
+            field: {
+                name: tr('reset_initial_sync_name'),
+                description: tr('reset_initial_sync_description')
+            },
+            onChange: function () {
+                resetInitialSyncFlag();
             }
         });
 
@@ -1645,6 +1682,118 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 });
             });
         });
+    }
+
+
+    function resetInitialSyncFlag() {
+        if (!simklApi.isConnected()) {
+            notify(tr('initial_sync_not_connected'));
+            return;
+        }
+
+        var accountId = currentSimklAccountId();
+        if (!accountId) {
+            notify(tr('initial_sync_not_connected'));
+            return;
+        }
+
+        if (favoritesSyncState.promise) {
+            notify(tr('reset_initial_sync_busy'));
+            return;
+        }
+
+        if (!Lampa.Modal || typeof Lampa.Modal.open !== 'function') {
+            notify(tr('reset_initial_sync_confirmation_unavailable'));
+            return;
+        }
+
+        var state;
+        try {
+            state = simklFavoritesState();
+        }
+        catch (error) {
+            notify(cleanString(error && error.message || error, 220));
+            return;
+        }
+
+        if (!state.initial_sync_completed_at) {
+            notify(tr('reset_initial_sync_not_done'));
+            return;
+        }
+
+        var warning = $('<div style="line-height:1.6;padding:0.5em 0.2em;"></div>')
+            .text(tr('reset_initial_sync_warning'));
+
+        try {
+            Lampa.Modal.open({
+                title: tr('reset_initial_sync_confirm_title'),
+                html: warning,
+                size: 'large',
+                mask: true,
+                buttons: [
+                    {
+                        name: tr('reset_initial_sync_cancel_action'),
+                        onSelect: function () {
+                            if (typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+                        }
+                    },
+                    {
+                        name: tr('reset_initial_sync_confirm_action'),
+                        onSelect: function () {
+                            if (typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+                            if (currentSimklAccountId() !== accountId) {
+                                notify(tr('reset_initial_sync_account_changed'));
+                                return;
+                            }
+                            if (favoritesSyncState.promise) {
+                                notify(tr('reset_initial_sync_busy'));
+                                return;
+                            }
+
+                            var currentState;
+                            try {
+                                currentState = simklFavoritesState();
+                            }
+                            catch (error) {
+                                notify(cleanString(error && error.message || error, 220));
+                                return;
+                            }
+                            if (!currentState.initial_sync_completed_at) {
+                                notify(tr('reset_initial_sync_not_done'));
+                                return;
+                            }
+
+                            var previousCompletedAt = currentState.initial_sync_completed_at;
+                            currentState.initial_sync_completed_at = '';
+                            currentState.initial_sync_account_id = '';
+                            if (!saveSimklFavoritesState(currentState)) {
+                                notify(tr('reset_initial_sync_failed'));
+                                return;
+                            }
+
+                            ['shows', 'movies', 'anime'].forEach(function (collection) {
+                                clearSimklWatchlistCache({ collection: collection });
+                            });
+                            favoritesSyncState.syncedAt = 0;
+
+                            logEvent('WARN', 'favorites.initial_sync_reset_by_user', {
+                                account_id: accountId,
+                                previous_completed_at: previousCompletedAt,
+                                retained_link_count: Object.keys(currentState.links || {}).length,
+                                retained_suppressed_count: currentState.suppressed.length
+                            });
+                            notify(tr('reset_initial_sync_done'));
+                        }
+                    }
+                ]
+            });
+        }
+        catch (error) {
+            logEvent('WARN', 'favorites.initial_sync_reset_confirmation_failed', {
+                message: cleanString(error && error.message, 180)
+            });
+            notify(tr('reset_initial_sync_confirmation_unavailable'));
+        }
     }
 
 

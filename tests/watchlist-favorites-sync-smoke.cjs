@@ -447,7 +447,7 @@ async function runScenario(locale) {
     assert.ok(ministryMatch, 'The CUB Watch Later card was not matched to the existing Simkl show');
     assert.equal(ministryMatch.details.collection, 'shows');
     modal.buttons[0].onSelect();
-    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.4/);
+    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.5/);
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
     assert.match(copiedSyncReport, locale === 'ru_RU'
@@ -554,6 +554,64 @@ async function runScenario(locale) {
         false,
         'Media item cache and activity snapshot keys must remain separate across syncs'
     );
+
+    const resetAction = settingsParams.find(item =>
+        item.param && item.param.name === 'bylampa_simkl_watchlist_reset_initial_sync');
+    assert.ok(resetAction, 'Reset initial-sync flag action was not registered');
+    assert.equal(resetAction.param.type, 'button', 'Reset action must be a button, not a toggle');
+    const stateBeforeReset = JSON.parse(JSON.stringify(store.get(syncStateKey)));
+    const linksBeforeReset = JSON.parse(JSON.stringify(stateBeforeReset.links));
+    const suppressedBeforeReset = JSON.parse(JSON.stringify(stateBeforeReset.suppressed));
+
+    resetAction.onChange(true);
+    assert.equal(modalCalls.length, 2, 'Reset action must open a confirmation dialog');
+    const cancelResetModal = modalCalls[1];
+    assert.equal(cancelResetModal.title, locale === 'ru_RU'
+        ? '⚠️ ОПАСНО: сброс начальной синхронизации'
+        : '⚠️ DANGER: reset initial sync');
+    assert.match(cancelResetModal.html.textValue, locale === 'ru_RU'
+        ? /НА СВОЙ СТРАХ И РИСК/
+        : /AT YOUR OWN RISK/);
+    assert.equal(cancelResetModal.buttons[0].name, locale === 'ru_RU' ? 'Отмена' : 'Cancel');
+    assert.equal(cancelResetModal.buttons[1].name, locale === 'ru_RU' ? 'Да, сбросить флаг' : 'Yes, reset the flag');
+    cancelResetModal.buttons[0].onSelect();
+    assert.equal(modalCloseCount, 2, 'Cancelling reset must close the warning');
+    assert.equal(store.get(syncStateKey).initial_sync_completed_at, stateBeforeReset.initial_sync_completed_at,
+        'Cancelling reset must leave the completion marker intact');
+
+    resetAction.onChange(true);
+    assert.equal(modalCalls.length, 3, 'Reset confirmation should be available again after cancellation');
+    const confirmResetModal = modalCalls[2];
+    confirmResetModal.buttons[1].onSelect();
+    assert.equal(modalCloseCount, 3, 'Confirming reset must close the warning');
+    const clearedState = store.get(syncStateKey);
+    assert.equal(clearedState.initial_sync_completed_at, '', 'Reset did not clear the completion marker');
+    assert.equal(clearedState.initial_sync_account_id, '', 'Reset did not clear the completed account marker');
+    assert.equal(clearedState.initial_sync_revision, 2, 'Reset must retain the sync revision');
+    assert.deepEqual(JSON.parse(JSON.stringify(clearedState.links)), linksBeforeReset,
+        'Reset must preserve existing Lampa-Simkl links');
+    assert.deepEqual(JSON.parse(JSON.stringify(clearedState.suppressed)), suppressedBeforeReset,
+        'Reset must preserve locally hidden Simkl items');
+    assert.ok(notifications.includes(locale === 'ru_RU'
+        ? 'Отметка сброшена. Теперь можно запустить начальную синхронизацию повторно.'
+        : 'The completion marker was cleared. You can run the initial sync again.'),
+        'Successful reset notification was not localized');
+    assert.ok(store.get(diagnosticsKey, []).some(item =>
+        item.event === 'favorites.initial_sync_reset_by_user'),
+        'Manual reset was not recorded in diagnostics');
+
+    const scansBeforeRepeat = apiCalls.filter(call => call.method === 'GET' && call.path.indexOf('/sync/all-items/') === 0).length;
+    const startsBeforeRepeat = store.get(diagnosticsKey, []).filter(item =>
+        item.event === 'favorites.initial_sync_started').length;
+    initialAction.onChange(true);
+    await flush();
+    const scansAfterRepeat = apiCalls.filter(call => call.method === 'GET' && call.path.indexOf('/sync/all-items/') === 0).length;
+    const startsAfterRepeat = store.get(diagnosticsKey, []).filter(item =>
+        item.event === 'favorites.initial_sync_started').length;
+    assert.equal(startsAfterRepeat, startsBeforeRepeat + 1,
+        'Clearing the flag must allow initial synchronization to start again');
+    assert.equal(scansAfterRepeat, scansBeforeRepeat + 3,
+        'Repeated initial sync must perform a fresh read of movies, shows and anime');
 
     return {
         locale,

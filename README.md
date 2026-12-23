@@ -13,7 +13,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 | Component | Version | Purpose |
 |---|---:|---|
 | **ByLampa ↔ Simkl** | `0.2.21` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
-| **ByLampa Simkl Watchlist** | `0.3.4` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
+| **ByLampa Simkl Watchlist** | `0.3.5` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
@@ -117,7 +117,7 @@ The menu also offers **Remove from Simkl** for items already in the library. Aft
 
 ### Watchlist diagnostics
 
-The **ByLampa Simkl Watchlist** settings section provides localized actions. In English they are **Copy Watchlist diagnostics** and **Clear Watchlist diagnostics**; in Russian they are **Скопировать диагностику Watchlist** and **Очистить диагностику Watchlist**.
+The **ByLampa Simkl Watchlist** settings section provides localized actions. In English they are **Copy Watchlist diagnostics**, **Clear Watchlist diagnostics**, and **Reset initial sync flag**; in Russian they are **Скопировать диагностику Watchlist**, **Очистить диагностику Watchlist**, and **Сбросить отметку начальной синхронизации**. The reset action only clears the completion marker for the current account; it preserves saved item links and local hide records. A second confirmation warns that the next manual run may add missing items to the lists and does not undo previous changes.
 
 The log keeps up to 120 recent events. Authorization fields and tokens are redacted before storage.
 
