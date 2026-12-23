@@ -69,10 +69,11 @@ for (const key of ruKeys) {
     assert.equal(placeholders(dictionaries.ru[key]), placeholders(dictionaries.en[key]), 'Placeholder mismatch: ' + key);
 }
 
-function smoke(languageValue) {
+async function smoke(languageValue) {
     const values = new Map([['language', languageValue]]);
     const components = [];
     const params = [];
+    const fetchCalls = [];
 
     const Lampa = {
         Storage: {
@@ -113,6 +114,10 @@ function smoke(languageValue) {
     const context = {
         window,
         Lampa,
+        fetch(url, options) {
+            fetchCalls.push({ url, options });
+            return Promise.resolve({ ok: true, status: 200, text() { return Promise.resolve('[]'); } });
+        },
         $(markup) {
             let textValue = '';
             return {
@@ -171,6 +176,27 @@ function smoke(languageValue) {
     });
     assert.equal(renderedValue.text(), 'test-client-id', 'Configured Client ID must be displayed');
 
+    const companionApi = window.__bylampaSimkl.api;
+    assert.equal(typeof companionApi.search, 'function', 'Read-only Simkl Search bridge is missing');
+    const searchResult = await companionApi.search('/search/movie?q=Snow%20Queen');
+    assert.equal(searchResult.length, 0, 'Public catalog Search response was not returned');
+    assert.equal(fetchCalls.length, 1, 'Expected exactly one catalog request');
+    assert.match(fetchCalls[0].url, /\/search\/movie\?q=Snow%20Queen&client_id=test-client-id/);
+    assert.equal(fetchCalls[0].options.method, 'GET');
+    assert.equal(Object.prototype.hasOwnProperty.call(fetchCalls[0].options.headers, 'Authorization'), false,
+        'Public catalog Search must not receive a user bearer token');
+    await assert.rejects(
+        companionApi.search('/search/person?q=test'),
+        /Only Simkl Search API media endpoints are allowed|Разрешены только поисковые endpoints Simkl Search API/,
+        'Search bridge must reject non-media routes'
+    );
+    assert.equal(fetchCalls.length, 1, 'Rejected Search route must not make a network request');
+    await assert.rejects(
+        companionApi.request('GET', '/search/movie?q=Snow%20Queen'),
+        /Only Simkl Sync API endpoints are allowed|Разрешены только Simkl Sync API endpoints/,
+        'Existing request bridge must remain restricted to /sync/'
+    );
+
     const autoAddShows = setting('bylampa_simkl_auto_add_show_watching');
     assert.ok(autoAddShows, 'Automatic Watching setting is missing');
     assert.equal(autoAddShows.param.type, 'trigger', 'Automatic Watching must be a toggle');
@@ -217,11 +243,11 @@ function smoke(languageValue) {
     };
 }
 
-const results = [
+const results = await Promise.all([
     smoke('en-US'),
     smoke('ru_RU'),
     smoke('fr')
-];
+]);
 
 process.stdout.write(
     'Main plugin smoke tests passed: ' +
