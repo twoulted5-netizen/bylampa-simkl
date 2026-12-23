@@ -14,6 +14,7 @@ async function runScenario(locale) {
     assert.equal(versionHeader[1], versionRuntime[1]);
 
     const values = new Map();
+    values.set('bylampa_simkl_account_status', { account_id: 42 });
     const activity = {
         all: '2026-12-22T10:00:00Z',
         watching: '2026-12-22T09:00:00Z',
@@ -25,7 +26,7 @@ async function runScenario(locale) {
     };
     const cachedEntry = {
         show: { ids: { simkl: 555 } },
-        status: 'plantowatch'
+        status: 'completed'
     };
     values.set('language', locale);
     values.set('bylampa_simkl_watchlist_cache_v1', {
@@ -38,7 +39,53 @@ async function runScenario(locale) {
     const selections = [];
     const modals = [];
     const registeredMenus = [];
+    const laterCards = [];
+    let favoriteAddCalls = 0;
+    let removedFromSimkl = false;
     let modalCloseCount = 0;
+
+    function bus() {
+        const handlers = Object.create(null);
+        return {
+            follow(types, callback) {
+                String(types).split(',').forEach(type => {
+                    (handlers[type] || (handlers[type] = [])).push(callback);
+                });
+            },
+            send(type, event) {
+                (handlers[type] || []).slice().forEach(callback => callback(event));
+            }
+        };
+    }
+
+    const listener = bus();
+    const favoriteListener = bus();
+    const Favorite = {
+        listener: favoriteListener,
+        get(params) {
+            return params && params.type === 'wath' ? laterCards.slice() : [];
+        },
+        add(type, card) {
+            assert.equal(type, 'wath');
+            favoriteAddCalls += 1;
+            const exists = laterCards.some(item => String(item.id) === String(card.id));
+            if (!exists) laterCards.unshift(card);
+            favoriteListener.send(exists ? 'added' : 'add', { where: type, card });
+            listener.send('state:changed', {
+                target: 'favorite', reason: 'update',
+                method: exists ? 'added' : 'add', type, card
+            });
+        },
+        remove(type, card) {
+            assert.equal(type, 'wath');
+            const index = laterCards.findIndex(item => String(item.id) === String(card.id));
+            if (index >= 0) laterCards.splice(index, 1);
+            favoriteListener.send('remove', { where: type, method: 'id', card });
+            listener.send('state:changed', {
+                target: 'favorite', reason: 'update', method: 'remove', type, card
+            });
+        }
+    };
 
     const Lampa = {
         Storage: {
@@ -55,7 +102,8 @@ async function runScenario(locale) {
             addParam() {}
         },
         Manifest: { plugins: registeredMenus },
-        Listener: { follow() {} },
+        Listener: listener,
+        Favorite,
         Select: {
             show(options) {
                 selections.push(options);
@@ -87,9 +135,19 @@ async function runScenario(locale) {
                     return Promise.resolve({ tv_shows: activity });
                 }
                 if (method === 'GET' && apiPath === '/sync/all-items/shows') {
-                    return Promise.resolve({ shows: [] });
+                    return Promise.resolve({ shows: removedFromSimkl ? [] : [cachedEntry] });
+                }
+                if (method === 'POST' && apiPath === '/sync/add-to-list') {
+                    const item = body && Array.isArray(body.shows) ? body.shows[0] : null;
+                    assert.ok(item, 'Status update must include one show');
+                    cachedEntry.status = item.to;
+                    return Promise.resolve({
+                        added: { movies: [], shows: [{ show: { ids: { simkl: 555 } }, to: item.to }], anime: [] },
+                        not_found: { movies: [], shows: [], anime: [] }
+                    });
                 }
                 if (method === 'POST' && apiPath === '/sync/history/remove') {
+                    removedFromSimkl = true;
                     return Promise.resolve({ deleted: { shows: 1 } });
                 }
                 return Promise.reject(new Error('Unexpected API request: ' + method + ' ' + apiPath));
@@ -133,6 +191,7 @@ async function runScenario(locale) {
     assert.ok(contextMenu, 'Context menu was not registered');
 
     const card = {
+        id: 555,
         ids: { simkl: 555 },
         media_type: 'tv',
         name: 'Wilma',
@@ -148,6 +207,42 @@ async function runScenario(locale) {
 
     const menu = await openMenu();
     const expectedRemoveLabel = locale === 'ru_RU' ? 'Удалить из Simkl' : 'Remove from Simkl';
+    const expectedPlannedLabel = locale === 'ru_RU' ? 'В планах' : 'Plan to watch';
+    const planEntry = menu.items.find(item => item.title === expectedPlannedLabel);
+    assert.ok(planEntry, 'Plan to Watch status action is missing');
+
+    planEntry.onSelect();
+    await new Promise(resolve => setImmediate(resolve));
+
+    const statusCalls = calls.filter(item => item.method === 'POST' && item.path === '/sync/add-to-list');
+    assert.equal(statusCalls.length, 1, 'Selecting Plan to Watch must update Simkl exactly once');
+    assert.equal(laterCards.length, 1, 'Setting Plan to Watch must add the card to Lampa Watch Later');
+    assert.equal(laterCards[0].id, 555, 'The current Lampa card must be added to Watch Later');
+    assert.ok(notifications.includes(locale === 'ru_RU'
+        ? 'Статус Simkl изменён: В планах. Карточка добавлена в Lampa Watch Later.'
+        : 'Simkl status changed: Plan to watch. The card was added to Lampa Watch Later.'));
+    const linkState = values.get('bylampa_simkl_favorites_sync_v1');
+    assert.ok(linkState && linkState.links['shows:555'], 'The manually planned card must be linked to its Lampa card');
+    assert.equal(linkState.links['shows:555'].lampa_id, 555);
+    assert.equal(linkState.links['shows:555'].imported, false,
+        'A card added by the user must not be treated as an automatically imported card');
+
+    // A repeated status action must not create a duplicate in the local list.
+    planEntry.onSelect();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(laterCards.length, 1, 'Repeated Plan to Watch action must not duplicate Watch Later cards');
+    assert.equal(favoriteAddCalls, 1, 'An existing Watch Later card must not be added again');
+    assert.equal(Object.keys(values.get('bylampa_simkl_favorites_sync_v1').links).length, 1,
+        'Repeated status selection must not create duplicate Lampa-Simkl links');
+
+    // Removing the local card later must retain the existing local-hide behavior.
+    Favorite.remove('wath', laterCards[0]);
+    const hiddenState = values.get('bylampa_simkl_favorites_sync_v1');
+    assert.equal(laterCards.length, 0, 'Manual Watch Later removal did not remove the local card');
+    assert.ok(hiddenState.suppressed.some(item =>
+        item.active && item.ids && String(item.ids.simkl) === '555'),
+        'Manual removal must create a local suppression for the Plan to Watch item');
+
     const removeEntry = menu.items.find(item => item.title === expectedRemoveLabel);
     assert.ok(removeEntry, 'Remove action is missing for an item with a status');
 
@@ -195,6 +290,8 @@ async function runScenario(locale) {
         locale,
         version: versionRuntime[1],
         removeEndpoint: removeCalls[0].path,
+        statusToLater: true,
+        localHidePreserved: true,
         confirmation: true,
         cancelSafe: true,
         cacheInvalidated: true,
