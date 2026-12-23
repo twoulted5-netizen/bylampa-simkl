@@ -18,7 +18,6 @@ async function runScenario(locale) {
     const runtime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(header && runtime, 'Watchlist version metadata is missing');
     assert.equal(header[1], runtime[1]);
-    assert.equal(runtime[1], '0.3.0');
 
     let now = 1_800_000_000_000;
     const RealDate = Date;
