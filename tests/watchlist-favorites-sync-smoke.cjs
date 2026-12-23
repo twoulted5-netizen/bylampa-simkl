@@ -37,7 +37,15 @@ async function runScenario(locale) {
     });
     store.set('bylampa_simkl_favorites_sync_v1', {
         account_id: '42',
-        links: {},
+        // Simulate the v0.3.9 bug: the ID-less PUB alias overwrote the correct TMDB card link.
+        links: {
+            'movies:754698': {
+                collection: 'movies',
+                ids: { simkl: 754698, tmdb: 497828 },
+                lampa_id: 85039,
+                imported: false
+            }
+        },
         suppressed: [],
         initial_sync_completed_at: '2026-12-22T00:00:00.000Z',
         initial_sync_account_id: '42'
