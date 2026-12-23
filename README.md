@@ -13,7 +13,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 | Component | Version | Purpose |
 |---|---:|---|
 | **ByLampa ↔ Simkl** | `0.2.23` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
-| **ByLampa Simkl Watchlist** | `0.4.8` | Manage Simkl statuses and periodically mirror Simkl Plan to Watch changes into Lampa Watch Later. Requires the main plugin. |
+| **ByLampa Simkl Watchlist** | `0.4.9` | Manage Simkl statuses and periodically mirror Simkl Plan to Watch changes into Lampa Watch Later. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
@@ -202,3 +202,5 @@ The workflow checks JavaScript syntax, uploads a Pages artifact, and verifies th
 - Watchlist uses a narrow internal API bridge exposed by the main plugin. It provides connection status, Sync API requests, and authenticated title Search; it does not expose tokens.
 - History Extractor works independently of Simkl and only reads Lampa data.
 - There is no server-side token broker in this project. It is not part of the current architecture or an installation dependency.
+
+[executed on device: dc-agent (e70535f0-9ac3-484a-9ace-2fcd2cf81bf1)]

@@ -599,7 +599,7 @@ async function runScenario(locale) {
     assert.equal(favoriteCards.filter(card => card.id === 1067207).length, 1,
         'The Snow Queen card must remain as a single Lampa Watch Later entry');
     modal.buttons[0].onSelect();
-    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.4\.8/);
+    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.4\.9/);
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
     assert.match(copiedSyncReport, locale === 'ru_RU'
@@ -846,3 +846,5 @@ async function runScenario(locale) {
     console.error(error);
     process.exitCode = 1;
 });
+
+[executed on device: dc-agent (e70535f0-9ac3-484a-9ace-2fcd2cf81bf1)]
