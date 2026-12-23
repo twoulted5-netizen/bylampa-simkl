@@ -846,5 +846,3 @@ async function runScenario(locale) {
     console.error(error);
     process.exitCode = 1;
 });
-
-[executed on device: dc-agent (e70535f0-9ac3-484a-9ace-2fcd2cf81bf1)]

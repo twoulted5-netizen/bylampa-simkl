@@ -125,7 +125,7 @@ Status changes made through the Lampa Watchlist menu keep Watch Later aligned wi
 
 ### Watchlist diagnostics
 
-The **ByLampa Simkl Watchlist** settings section provides localized actions. In English they are **Copy Watchlist diagnostics**, **Clear Watchlist diagnostics**, and **Reset initial sync flag**; in Russian they are **Скопировать диагностику Watchlist**, **Очистить диагностику Watchlist**, and **Сбросить отметку начальной синхронизации**. The reset action only clears the completion marker for the current account; it preserves saved item links and local hide records. A second confirmation warns that the next manual run may add missing items to the lists and does not undo previous changes.
+The **ByLampa Simkl Watchlist** settings section provides localized actions. **Retry Simkl → Lampa check** forces a fresh Simkl activity request and retries missing imports from the saved snapshot; it does not rerun initial sync or clear its completion marker. In English the other actions are **Copy Watchlist diagnostics**, **Clear Watchlist diagnostics**, and **Reset initial sync flag**; in Russian they are **Скопировать диагностику Watchlist**, **Очистить диагностику Watchlist**, and **Сбросить отметку начальной синхронизации**. The reset action only clears the completion marker for the current account; it preserves saved item links and local hide records. A second confirmation warns that the next manual run may add missing items to the lists and does not undo previous changes.
 
 The log keeps up to 120 recent events. Authorization fields and tokens are redacted before storage.
 
@@ -202,5 +202,3 @@ The workflow checks JavaScript syntax, uploads a Pages artifact, and verifies th
 - Watchlist uses a narrow internal API bridge exposed by the main plugin. It provides connection status, Sync API requests, and authenticated title Search; it does not expose tokens.
 - History Extractor works independently of Simkl and only reads Lampa data.
 - There is no server-side token broker in this project. It is not part of the current architecture or an installation dependency.
-
-[executed on device: dc-agent (e70535f0-9ac3-484a-9ace-2fcd2cf81bf1)]
