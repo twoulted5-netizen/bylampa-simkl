@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.4.10
+ * @version 0.4.11
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.10';
+    var VERSION = '0.4.11';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -21,6 +21,7 @@
     var SETTINGS_COMPONENT = 'bylampa_simkl_watchlist_settings_v1';
     var MAX_DIAGNOSTIC_ENTRIES = 500;
     var diagnosticLogs = null;
+    var lastCubBookmarkApiResult = null;
     var watchlistSyncState = {};
     var WATCHLIST_SYNC_TTL_MS = 20000;
     var SIMKL_FAVORITES_SYNC_KEY = 'bylampa_simkl_favorites_sync_v1';
@@ -1648,6 +1649,22 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
+    function simklExternalIdMatchesCard(ids, card) {
+        if (!isObject(ids) || !isObject(card)) return false;
+        var expectedImdb = cleanString(ids.imdb || '', 40).toLowerCase();
+        var actualImdb = cleanString(card.imdb_id ||
+            card.external_ids && card.external_ids.imdb_id ||
+            card.ids && card.ids.imdb || '', 40).toLowerCase();
+        if (expectedImdb && actualImdb && expectedImdb === actualImdb) return true;
+
+        var expectedTvdb = cleanString(ids.tvdb || '', 40).toLowerCase();
+        var actualTvdb = cleanString(card.tvdb_id ||
+            card.external_ids && card.external_ids.tvdb_id ||
+            card.ids && card.ids.tvdb || '', 40).toLowerCase();
+        return Boolean(expectedTvdb && actualTvdb && expectedTvdb === actualTvdb);
+    }
+
+
     function resolveSimklFavoriteCard(planItem) {
         var media = simklFavoriteMedia(planItem.entry);
         var ids = media && media.ids || {};
@@ -1662,7 +1679,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         var externalId = ids.imdb || ids.tvdb;
         var externalSource = ids.imdb ? 'imdb_id' : 'tvdb_id';
 
-        function identityMismatch(card, id, resolutionSource) {
+        function identityMismatch(card, id, resolutionSource, resolvedMethod) {
             var expectedTitle = cleanString(media.title || media.name ||
                 media.original_title || media.original_name || '', 180);
             var actualTitle = cleanString(card && (card.title || card.name ||
@@ -1673,6 +1690,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 collection: collection,
                 simkl_id: simklItemKey(planItem.entry),
                 tmdb_id: id,
+                tmdb_endpoint: resolvedMethod || method,
                 resolution_source: resolutionSource,
                 expected: {
                     title: expectedTitle,
@@ -1691,18 +1709,61 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             return error;
         }
 
-        function loadDetails(id, resolutionSource) {
-            return tmdbGet(method + '/' + encodeURIComponent(String(id))).then(function (card) {
+        function loadDetails(id, resolutionSource, resolvedMethod) {
+            var endpoint = resolvedMethod || method;
+            return tmdbGet(endpoint + '/' + encodeURIComponent(String(id))).then(function (card) {
                 if (!card.id) throw new Error('TMDB returned an incomplete media card.');
-                card.media_type = collection === 'anime' ? 'anime' : method;
+
+                var externalIdMatch = simklExternalIdMatchesCard(ids, card);
+                var titleAndYearMatch = favoriteTitleAndYearMatch(media, card);
+                if (!externalIdMatch && !titleAndYearMatch) {
+                    throw identityMismatch(card, id, resolutionSource, endpoint);
+                }
+
+                card.media_type = collection === 'anime' ? 'anime' : endpoint;
                 card.ids = copySimklIds(card.ids);
                 Object.keys(ids).forEach(function (key) {
                     card.ids[key] = ids[key];
                 });
-                if (!favoriteTitleAndYearMatch(media, card)) {
-                    throw identityMismatch(card, id, resolutionSource);
+                return {
+                    card: card,
+                    external_id_match: externalIdMatch,
+                    endpoint: endpoint
+                };
+            });
+        }
+
+        function selectResolvedCandidates(candidates, resolutionSource) {
+            if (!Array.isArray(candidates) || !candidates.length) {
+                return Promise.reject(new Error('TMDB could not resolve the external identifier unambiguously.'));
+            }
+
+            return Promise.all(candidates.map(function (candidate) {
+                return loadDetails(candidate.id, resolutionSource, candidate.method).then(function (result) {
+                    return result;
+                }, function (error) {
+                    return { error: error, endpoint: candidate.method };
+                });
+            })).then(function (results) {
+                var matches = results.filter(function (result) { return result && result.card; });
+                var externalMatches = matches.filter(function (result) { return result.external_id_match; });
+
+                if (externalMatches.length === 1) return externalMatches[0].card;
+                if (matches.length === 1) return matches[0].card;
+                if (externalMatches.length > 1 || matches.length > 1) {
+                    throw new Error('TMDB resolved multiple matching media cards; refusing an ambiguous import.');
                 }
-                return card;
+
+                var identityErrors = results.filter(function (result) {
+                    return result && result.error && result.error.code === 'SIMKL_TMDB_IDENTITY_MISMATCH';
+                });
+                if (identityErrors.length) {
+                    var preferred = identityErrors.find(function (result) {
+                        return result.endpoint === 'movie';
+                    }) || identityErrors[0];
+                    throw preferred.error;
+                }
+                throw new Error('TMDB could not resolve the external identifier unambiguously.');
             });
         }
 
@@ -1712,16 +1773,33 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             }
             return tmdbGet('find/' + encodeURIComponent(String(externalId)) +
                 '?external_source=' + externalSource).then(function (data) {
-                var result = tmdbFindResult(data, expectedMovie, year);
-                if (!result || !result.id) {
-                    throw new Error('TMDB could not resolve the external identifier unambiguously.');
-                }
-                return loadDetails(result.id, 'external_id');
+                var methods = collection === 'anime' ? ['movie', 'tv'] : [method];
+                var candidates = [];
+                methods.forEach(function (candidateMethod) {
+                    var results = data && data[candidateMethod + '_results'];
+                    if (!Array.isArray(results) || !results.length) return;
+                    var selected = results;
+                    if (year) {
+                        var sameYear = results.filter(function (item) {
+                            var date = String(item.release_date || item.first_air_date || '');
+                            return date.slice(0, 4) === String(year);
+                        });
+                        if (sameYear.length) selected = sameYear;
+                    }
+                    selected.forEach(function (item) {
+                        if (item && item.id) candidates.push({ id: item.id, method: candidateMethod });
+                    });
+                });
+                return selectResolvedCandidates(candidates, 'external_id');
             });
         }
 
         if (tmdbId) {
-            return loadDetails(tmdbId, 'tmdb_id').catch(function (error) {
+            var methods = collection === 'anime' ? ['movie', 'tv'] : [method];
+            var candidates = methods.map(function (candidateMethod) {
+                return { id: tmdbId, method: candidateMethod };
+            });
+            return selectResolvedCandidates(candidates, 'tmdb_id').catch(function (error) {
                 if (!error || error.code !== 'SIMKL_TMDB_IDENTITY_MISMATCH') throw error;
                 if (!externalId) {
                     logEvent('WARN', 'favorites.remote_plan_to_watch_identity_mismatch',
@@ -1748,7 +1826,6 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             throw error;
         });
     }
-
 
     function favoriteMutation(method, card) {
         if (!Lampa.Favorite || typeof Lampa.Favorite[method] !== 'function') {
@@ -1831,6 +1908,155 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
+    function cubBookmarkWriteNeedsFullRefresh(pending) {
+        var result = lastCubBookmarkApiResult;
+        return Boolean(result && result.secuses === true && result.write === 'update' &&
+            String(result.card_id) === String(pending && pending.cardId) &&
+            result.type === 'wath');
+    }
+
+
+    function forceCubBookmarksFullRefresh(pending) {
+        return new Promise(function (resolve, reject) {
+            var account = Lampa.Account;
+            var indexedDB = window.indexedDB || window.webkitIndexedDB || window.mozIndexedDB;
+            var databaseName = 'lampa_cache';
+            var storeName = 'other';
+            var trackerKey = 'account_bookmarks_sync';
+            var profile = account && account.Permit && account.Permit.account &&
+                account.Permit.account.profile;
+            var profileId = profile && profile.id || null;
+
+            if (!indexedDB || typeof indexedDB.open !== 'function') {
+                reject(new Error('IndexedDB is unavailable; cannot force the CUB bookmarks dump.'));
+                return;
+            }
+            if (!account || !account.Bookmarks || typeof account.Bookmarks.update !== 'function') {
+                reject(new Error('Lampa Account.Bookmarks.update is unavailable.'));
+                return;
+            }
+
+            var openRequest;
+            try {
+                openRequest = indexedDB.open(databaseName);
+            }
+            catch (error) {
+                reject(error);
+                return;
+            }
+
+            var settled = false;
+            function fail(error) {
+                if (settled) return;
+                settled = true;
+                reject(error instanceof Error ? error : new Error(String(error || 'CUB bookmarks cache access failed.')));
+            }
+
+            openRequest.onupgradeneeded = function (event) {
+                try {
+                    if (event && event.target && event.target.transaction) {
+                        event.target.transaction.abort();
+                    }
+                }
+                catch (error) {}
+                fail(new Error('Lampa cache database does not exist; refusing to create a new cache database.'));
+            };
+            openRequest.onerror = function () {
+                fail(openRequest.error || new Error('Could not open Lampa cache database.'));
+            };
+            openRequest.onsuccess = function () {
+                var db = openRequest.result;
+                if (!db || !db.objectStoreNames || !db.objectStoreNames.contains(storeName)) {
+                    if (db && typeof db.close === 'function') db.close();
+                    fail(new Error('Lampa cache database has no expected bookmarks store.'));
+                    return;
+                }
+
+                var transaction;
+                try {
+                    transaction = db.transaction([storeName], 'readwrite');
+                }
+                catch (error) {
+                    if (typeof db.close === 'function') db.close();
+                    fail(error);
+                    return;
+                }
+
+                var previousTime = null;
+                var trackerFound = false;
+                var store = transaction.objectStore(storeName);
+                var getRequest = store.get(trackerKey);
+                getRequest.onerror = function () {
+                    fail(getRequest.error || new Error('Could not read the CUB bookmarks tracker.'));
+                };
+                getRequest.onsuccess = function () {
+                    var row = getRequest.result;
+                    var trackerRow;
+                    if (row && isObject(row.value)) {
+                        trackerFound = true;
+                        previousTime = Number(row.value.time) || 0;
+                        trackerRow = row;
+                        trackerRow.value.time = 0;
+                        trackerRow.time = Date.now();
+                    }
+                    else {
+                        // No persisted tracker means Lampa may still hold a non-zero
+                        // in-memory timestamp. Seed an explicit zero-time tracker so
+                        // the next public Bookmarks.update() must take the dump path.
+                        trackerRow = {
+                            key: trackerKey,
+                            value: { version: 0, time: 0 },
+                            time: Date.now()
+                        };
+                    }
+                    var putRequest = store.put(trackerRow);
+                    putRequest.onerror = function () {
+                        fail(putRequest.error || new Error('Could not reset the CUB bookmarks tracker time.'));
+                    };
+                };
+                transaction.onerror = function () {
+                    if (typeof db.close === 'function') db.close();
+                    fail(transaction.error || new Error('CUB bookmarks tracker transaction failed.'));
+                };
+                transaction.onabort = function () {
+                    if (typeof db.close === 'function') db.close();
+                    fail(transaction.error || new Error('CUB bookmarks tracker transaction was aborted.'));
+                };
+                transaction.oncomplete = function () {
+                    if (typeof db.close === 'function') db.close();
+                    if (settled) return;
+
+                    logEvent('WARN', 'favorites.cub_full_refresh_started', {
+                        card_id: pending && pending.cardId || '',
+                        profile_id: profileId,
+                        tracker_found: trackerFound,
+                        previous_tracker_time: previousTime,
+                        reason: 'CUB reported write=update but the updated bookmark is absent from Lampa local cache'
+                    });
+
+                    try {
+                        account.Bookmarks.update(function () {
+                            var confirmed = favoriteMutationIsApplied(pending);
+                            logEvent(confirmed ? 'INFO' : 'WARN',
+                                'favorites.cub_full_refresh_completed', {
+                                    card_id: pending && pending.cardId || '',
+                                    profile_id: profileId,
+                                    confirmed: confirmed
+                                });
+                            if (settled) return;
+                            settled = true;
+                            resolve({ confirmed: confirmed });
+                        });
+                    }
+                    catch (error) {
+                        fail(error);
+                    }
+                };
+            };
+        });
+    }
+
+
     function favoriteMutationConfirmed(method, card) {
         if (!card || card.id === null || typeof card.id === 'undefined') {
             return Promise.reject(new Error('Lampa card ID is missing.'));
@@ -1857,8 +2083,33 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 if (permit && permit.sync && bookmarks && typeof bookmarks.update === 'function') {
                     try {
                         bookmarks.update(function () {
-                            if (favoriteMutationIsApplied(pending)) finishPendingFavoriteMutation(pending);
-                            else finishPendingFavoriteMutation(pending,
+                            if (favoriteMutationIsApplied(pending)) {
+                                finishPendingFavoriteMutation(pending);
+                                return;
+                            }
+
+                            if (cubBookmarkWriteNeedsFullRefresh(pending)) {
+                                forceCubBookmarksFullRefresh(pending).then(function (result) {
+                                    if (result && result.confirmed) {
+                                        finishPendingFavoriteMutation(pending);
+                                    }
+                                    else {
+                                        finishPendingFavoriteMutation(pending,
+                                            new Error('CUB full bookmarks dump completed, but Lampa Watch Later still does not contain card ' + pending.cardId + '.'));
+                                    }
+                                }).catch(function (error) {
+                                    logEvent('WARN', 'favorites.cub_full_refresh_failed', {
+                                        card_id: pending.cardId,
+                                        error: errorDetails(error)
+                                    });
+                                    finishPendingFavoriteMutation(pending,
+                                        new Error('CUB reported write=update, but its full bookmarks refresh failed: ' +
+                                            cleanString(error && error.message || error, 240)));
+                                });
+                                return;
+                            }
+
+                            finishPendingFavoriteMutation(pending,
                                 new Error('Lampa Watch Later did not contain card ' + pending.cardId + ' after CUB refresh.'));
                         });
                     }
@@ -1912,6 +2163,8 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             original_title: cleanString(card && (card.original_title || card.original_name || ''), 180),
             year: mediaYear(card) || null,
             source: card && card.source || '',
+            imdb_id: cleanString(card && (card.imdb_id ||
+                card.external_ids && card.external_ids.imdb_id || ''), 40),
             has_release_date: Boolean(card && card.release_date),
             has_first_air_date: Boolean(card && card.first_air_date),
             has_poster_path: Boolean(card && card.poster_path),
@@ -2041,6 +2294,16 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
             if (!request || typeof request.then !== 'function') return request;
             return request.then(function (response) {
+                if (requestPath === 'bookmarks/add') {
+                    lastCubBookmarkApiResult = {
+                        card_id: context.card_id,
+                        type: context.type || '',
+                        bookmark_id: response && response.bookmark && response.bookmark.id || null,
+                        write: response && response.write || '',
+                        secuses: Boolean(response && response.secuses === true),
+                        received_at: Date.now()
+                    };
+                }
                 logEvent('INFO', isBookmarkRequest
                     ? 'favorites.cub_bookmark_api_resolved'
                     : 'favorites.cub_bookmarks_refresh_resolved', {
@@ -2049,6 +2312,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 });
                 return response;
             }, function (error) {
+                if (requestPath === 'bookmarks/add') lastCubBookmarkApiResult = null;
                 var details = errorDetails(error);
                 details.decode_code = error && (error.decode_code || error.code) || 0;
                 details.status_text = cleanString(error && error.statusText || '', 160);

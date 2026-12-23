@@ -26,7 +26,7 @@ function bus() {
     };
 }
 
-async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision, identityMismatch) {
+async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision, identityMismatch, cubStaleUpdate) {
     const versionHeader = source.match(/@version\s+([^\s*]+)/);
     const versionRuntime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(versionHeader && versionRuntime, 'Version metadata is missing');
@@ -109,6 +109,12 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     const tmdbCalls = [];
     const laterCards = [];
     const cubApiCalls = [];
+    let pendingCubCard = null;
+    let cubTrackerRow = {
+        key: 'account_bookmarks_sync',
+        value: { version: 1, time: now },
+        time: now
+    };
     if (idCollision) {
         laterCards.push({ id: 9002, source: 'tmdb', title: 'Unrelated Existing Movie', original_title: 'Unrelated Existing Movie', release_date: '2021-04-01' });
     }
@@ -125,10 +131,10 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
             movies: [],
             anime: [{
                 anime: {
-                    ids: { simkl: 39956, tmdb: 14092 },
+                    ids: { simkl: 39956, tmdb: 14092, imdb: 'tt1260502' },
                     title: 'Ghost in the Shell',
                     original_title: 'Ghost in the Shell',
-                    year: 1995
+                    year: 2008
                 },
                 status: 'plantowatch'
             }]
@@ -157,6 +163,8 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
             if (path === 'bookmarks/add') {
                 if (cubFailure) return Promise.reject(Object.assign(new Error('Simulated CUB bookmark write failure'), { status: 403, decode_code: 403 }));
                 if (cubLimited) return Promise.resolve({ limited: true, message: 'Premium required' });
+                try { pendingCubCard = JSON.parse(post && post.data || '{}'); }
+                catch (error) { pendingCubCard = null; }
                 return Promise.resolve({
                     secuses: true,
                     bookmark: {
@@ -165,10 +173,33 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
                         card_id: post && post.card_id || 0,
                         data: post && post.data || '{}'
                     },
-                    write: true
+                    write: cubStaleUpdate ? 'update' : 'insert'
                 });
             }
-            if (String(path).indexOf('bookmarks/changelog') === 0) return Promise.resolve({ changelog: [], version: 1 });
+            if (String(path).indexOf('bookmarks/changelog') === 0) {
+                if (cubStaleUpdate) return Promise.resolve({
+                    changelog: [{
+                        action: 'update',
+                        entity_id: 7001,
+                        updated_at: '2026-12-23T20:00:00Z',
+                        type: 'wath',
+                        data: JSON.stringify(pendingCubCard || {})
+                    }],
+                    version: 2
+                });
+                return Promise.resolve({ changelog: [], version: 1 });
+            }
+            if (path === 'bookmarks/dump' && cubStaleUpdate) {
+                return Promise.resolve(JSON.stringify({
+                    bookmarks: [{
+                        id: 7001,
+                        type: 'wath',
+                        card_id: pendingCubCard && pendingCubCard.id,
+                        data: JSON.stringify(pendingCubCard || {})
+                    }],
+                    version: 2
+                }));
+            }
             return Promise.resolve({});
         }
     };
@@ -187,6 +218,16 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
             accountApi.load('bookmarks/add', {}, post).then(response => {
                 if (response && response.limited) return;
                 setImmediate(() => {
+                    if (cubStaleUpdate) {
+                        accountApi.load('bookmarks/changelog?since=1').then(() => {
+                            // Lampa's changelog handler ignores action=update when the
+                            // bookmark is absent from its local cache.
+                            appListener.send('state:changed', {
+                                target: 'favorite', reason: 'update', method: 'add', type: event.where, card: event.card
+                            });
+                        });
+                        return;
+                    }
                     const current = laterCards.find(item => String(item.id) === String(event.card.id));
                     if (!current) {
                         laterCards.push(event.card);
@@ -199,6 +240,71 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
                 });
             }).catch(() => {});
         });
+    }
+
+    function fakeIndexedDb() {
+        return {
+            open(name) {
+                assert.equal(name, 'lampa_cache');
+                const request = {};
+                setImmediate(() => {
+                    const db = {
+                        objectStoreNames: { contains(store) { return store === 'other'; } },
+                        transaction(stores, mode) {
+                            assert.equal(Array.from(stores).join(','), 'other');
+                            assert.equal(mode, 'readwrite');
+                            let pending = 0;
+                            let ready = false;
+                            let completed = false;
+                            const tx = {};
+                            function maybeComplete() {
+                                if (!ready || pending || completed) return;
+                                completed = true;
+                                setImmediate(() => tx.oncomplete && tx.oncomplete({ target: tx }));
+                            }
+                            const store = {
+                                get(key) {
+                                    assert.equal(key, 'account_bookmarks_sync');
+                                    const getRequest = {};
+                                    pending++;
+                                    setImmediate(() => {
+                                        getRequest.result = cubTrackerRow;
+                                        if (getRequest.onsuccess) getRequest.onsuccess({ target: { result: cubTrackerRow } });
+                                        pending--;
+                                        maybeComplete();
+                                    });
+                                    return getRequest;
+                                },
+                                put(row) {
+                                    const putRequest = {};
+                                    pending++;
+                                    setImmediate(() => {
+                                        cubTrackerRow = row;
+                                        if (putRequest.onsuccess) putRequest.onsuccess({ target: { result: row } });
+                                        pending--;
+                                        maybeComplete();
+                                    });
+                                    return putRequest;
+                                }
+                            };
+                            tx.objectStore = function (name) {
+                                assert.equal(name, 'other');
+                                return store;
+                            };
+                            setImmediate(() => {
+                                ready = true;
+                                maybeComplete();
+                            });
+                            return tx;
+                        },
+                        close() {}
+                    };
+                    request.result = db;
+                    if (request.onsuccess) request.onsuccess({ target: { result: db } });
+                });
+                return request;
+            }
+        };
     }
 
     const Favorite = {
@@ -250,10 +356,37 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
             hasPremium() { return 0; },
             Bookmarks: {
                 update(callback) {
-                    accountApi.load('bookmarks/changelog?since=0').then(
-                        () => { if (callback) callback(); },
-                        () => { if (callback) callback(); }
-                    );
+                    if (cubStaleUpdate && Number(cubTrackerRow && cubTrackerRow.value && cubTrackerRow.value.time) === 0) {
+                        accountApi.load('bookmarks/dump', { dataType: 'text' }).then(raw => {
+                            const dump = JSON.parse(raw);
+                            (dump.bookmarks || []).forEach(row => {
+                                if (row.type !== 'wath') return;
+                                let card = row.data;
+                                if (typeof card === 'string') card = JSON.parse(card);
+                                if (!card || card.id === null || typeof card.id === 'undefined') return;
+                                const current = laterCards.find(item => String(item.id) === String(card.id));
+                                if (!current) {
+                                    laterCards.push(card);
+                                    favoriteAddCount++;
+                                }
+                                else Object.assign(current, card);
+                            });
+                            cubTrackerRow.value.time = Date.now();
+                            cubTrackerRow.value.version = dump.version;
+                            if (callback) callback();
+                        }, () => { if (callback) callback(); });
+                        return;
+                    }
+                    accountApi.load('bookmarks/changelog?since=0').then(result => {
+                        if (cubStaleUpdate) {
+                            (result.changelog || []).forEach(change => {
+                                if (change.action !== 'update') return;
+                                const current = laterCards.find(item => String(item.id) === String(change.card_id));
+                                if (current && change.data) Object.assign(current, JSON.parse(change.data));
+                            });
+                        }
+                        if (callback) callback();
+                    }, () => { if (callback) callback(); });
                 }
             }
         } : undefined,
@@ -285,6 +418,17 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
                                 name: 'The Alan Titchmarsh Show',
                                 original_name: 'The Alan Titchmarsh Show',
                                 first_air_date: '2007-09-03'
+                            });
+                        }
+                        else if (method === 'movie/14092') {
+                            oncomplete({
+                                id: 14092,
+                                source: 'tmdb',
+                                media_type: 'movie',
+                                title: 'Ghost in the Shell 2.0',
+                                original_title: 'Ghost in the Shell 2.0',
+                                release_date: '2008-07-12',
+                                imdb_id: 'tt1260502'
                             });
                         }
                         else onerror(new Error('Unexpected TMDB request: ' + method));
@@ -333,6 +477,7 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     const quietConsole = { log() {}, warn() {}, error() {} };
     const window = {
         Lampa,
+        indexedDB: cubStaleUpdate ? fakeIndexedDb() : undefined,
         __bylampaSimkl: mainPlugin,
         appready: true,
         console: quietConsole,
@@ -400,18 +545,19 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
             'Delta sync must not download three separate full collection lists');
     }
     if (identityMismatch) {
-        assert.deepEqual(tmdbCalls, ['tv/14092']);
-        assert.equal(favoriteAddCount, 0, 'A TMDB ID resolving to an unrelated title must not be imported');
+        assert.equal(tmdbCalls.join(','), 'movie/14092,tv/14092');
+        assert.equal(favoriteAddCount, 0, 'Ghost in the Shell must not overwrite the existing numeric-ID collision');
         assert.equal(laterCards.length, 1, 'The unrelated Alan Titchmarsh card must remain unchanged');
         assert.equal(laterCards[0].title, 'The Alan Titchmarsh Show');
-        assert.equal(cubApiCalls.length, 0, 'A mismatched Simkl/TMDB title must be rejected before writing to CUB');
+        assert.equal(cubApiCalls.length, 0, 'The TMDB numeric-ID collision must be rejected before writing to CUB');
         const mismatchEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
         const mismatchText = JSON.stringify(mismatchEvents);
-        assert.ok(mismatchText.includes('favorites.remote_plan_to_watch_identity_mismatch'),
-            'A wrong TMDB mapping must be recorded as an identity mismatch');
-        assert.ok(mismatchText.includes('Ghost in the Shell'));
+        assert.ok(mismatchText.includes('favorites.remote_plan_to_watch_id_collision'),
+            'A movie/TV numeric-ID collision must be recorded explicitly');
+        assert.ok(mismatchText.includes('Ghost in the Shell 2.0'));
         assert.ok(mismatchText.includes('The Alan Titchmarsh Show'));
-        return { locale, version: versionRuntime[1], mismatchedSimklTmdbMappingRejected: true };
+        assert.ok(mismatchText.includes('tt1260502'), 'The movie endpoint must be selected by the matching IMDb ID');
+        return { locale, version: versionRuntime[1], animeMovieTvIdCollisionProtected: true };
     }
 
     if (idCollision) {
@@ -434,9 +580,30 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
             'A successful CUB bookmark write must be recorded');
         assert.ok(cubText.includes('The Remote Planned Movie') || cubText.includes('Remote Planned Movie'),
             'The CUB response summary must include the returned bookmark card title');
-        assert.ok(cubText.includes('"write":true'),
+        assert.ok(cubText.includes(cubStaleUpdate ? '"write":"update"' : '"write":"insert"'),
             'The CUB response summary must include the write result');
     }
+    if (cubStaleUpdate) {
+        const confirmationTimer = scheduled.filter(timer => timer.delay === 15000).pop();
+        assert.ok(confirmationTimer, 'CUB write=update must wait for local confirmation');
+        confirmationTimer.callback();
+        await flush();
+        assert.equal(favoriteAddCount, 1, 'A full Lampa bookmarks dump must recover the server-side existing bookmark');
+        assert.equal(laterCards.length, 1);
+        assert.equal(laterCards[0].id, 9002);
+        assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['movies:9001'].imported, true);
+        const recoveryEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
+        const recoveryText = JSON.stringify(recoveryEvents);
+        assert.ok(recoveryText.includes('favorites.cub_full_refresh_started'),
+            'A CUB write=update absent from the local cache must trigger a full bookmarks refresh');
+        assert.ok(recoveryText.includes('favorites.cub_full_refresh_completed'),
+            'The full bookmarks refresh result must be logged');
+        assert.ok(recoveryText.includes('bookmarks/dump'),
+            'The recovery must use Lampa’s supported full bookmarks dump');
+        assert.ok(Number(cubTrackerRow.value.time) > 0, 'The full dump must replace the forced-zero tracker timestamp');
+        return { locale, version: versionRuntime[1], staleCubUpdateRecoveredByFullDump: true };
+    }
+
     if (cubFailure || cubLimited) {
         const confirmationTimer = scheduled.filter(timer => timer.delay === 15000).pop();
         assert.ok(confirmationTimer, 'CUB write without a success event must wait for confirmation');
@@ -570,11 +737,12 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         runScenario('en-US', false, false, false, true),
         runScenario('en-US', false, true, false, false, true),
         runScenario('en-US', false, false, false, false, false, true),
-        runScenario('en-US', false, true, false, false, false, false, true)
+        runScenario('en-US', false, false, false, false, false, false, true),
+        runScenario('en-US', false, true, false, false, false, false, false, true)
     ]);
     process.stdout.write('Watchlist remote sync smoke tests passed: ' +
         results.map(result => result.locale + ' v' + result.version + (result.oneTimeUpgradeBootstrap ? ' (upgrade bootstrap)' : '')).join(', ') +
-        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure and limited-response diagnostics, response bookmark details, collision and mismatched-title protection, cached import retry without activity changes, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
+        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure and limited-response diagnostics, response bookmark details, CUB stale-update recovery through a full Lampa dump, Movie/TV namespace collision protection, cached import retry without activity changes, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;
