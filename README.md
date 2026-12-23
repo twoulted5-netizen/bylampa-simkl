@@ -12,7 +12,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 
 | Component | Version | Purpose |
 |---|---:|---|
-| **ByLampa ↔ Simkl** | `0.2.20` | Simkl AUTH V2 authorization and outbound playback progress from ByLampa to Simkl. |
+| **ByLampa ↔ Simkl** | `0.2.21` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
 | **ByLampa Simkl Watchlist** | `0.2.0` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
@@ -54,7 +54,7 @@ Repeat the same steps for Watchlist and History Extractor. Plugin URLs and filen
 3. Copy the application's public **AUTH V2 Client ID**.
 4. In **ByLampa ↔ Simkl** settings, select **Simkl AUTH V2 Client ID** and enter the value.
 5. Select **Подключить Simkl** (Russian) or **Connect Simkl** (English), then approve the connection on Simkl at `simkl.com/pin`. The code and URL can be copied from the localized authorization dialog.
-6. After connecting, enable **Отправлять прогресс в Simkl** (Russian) or **Send progress to Simkl** (English) to send player events.
+6. After connecting, enable **Отправлять прогресс в Simkl** (Russian) or **Send progress to Simkl** (English) to send player events. **Add new shows to Watching** is enabled by default; disable it in the plugin settings if you only want scrobbling.
 
 The plugin uses Simkl AUTH V2 with `media:read media:write` permissions. **A Client Secret is not required.** AUTH V1 client IDs are not compatible.
 
@@ -65,6 +65,7 @@ The settings section displays the Simkl account plan (**FREE / PRO / VIP**). The
 The main plugin sends playback state **from ByLampa to Simkl**.
 
 - Sends playback start, pause, and stop/completion events.
+- By default, checks the Simkl shows library when a new show starts. If it is not present in any status, adds it to `watching`. Existing Simkl statuses are never overwritten. This behavior can be disabled with **Add new shows to Watching**.
 - Uses the actual HTML5 video position and duration.
 - Does not send periodic heartbeat requests.
 - A serialized queue keeps at least 21 seconds between scrobble requests to account for Simkl's 20-second lock.
