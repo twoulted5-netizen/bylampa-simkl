@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.4.2
+ * @version 0.4.3
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.2';
+    var VERSION = '0.4.3';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -59,6 +59,8 @@
             remove_confirm_action: 'Удалить',
             remove_cancel: 'Отмена',
             remove_succeeded: 'Тайтл удалён из Simkl.',
+            remove_lampa_succeeded: ' Карточка удалена из Lampa Watch Later.',
+            remove_lampa_failed: ' Simkl удалён, но не удалось убрать карточку из Lampa Watch Later: ',
             remove_failed: 'Не удалось удалить тайтл из Simkl: ',
             remove_confirmation_unavailable: 'Эта сборка Lampa не поддерживает окно подтверждения. Ничего не удалено.',
             status_changed: 'Статус Simkl изменён: ',
@@ -174,6 +176,8 @@
             remove_confirm_action: 'Remove',
             remove_cancel: 'Cancel',
             remove_succeeded: 'Removed from Simkl.',
+            remove_lampa_succeeded: ' The card was also removed from Lampa Watch Later.',
+            remove_lampa_failed: ' Simkl was cleared, but the card could not be removed from Lampa Watch Later: ',
             remove_failed: 'Could not remove the title from Simkl: ',
             remove_confirmation_unavailable: 'This Lampa build does not support confirmation dialogs. Nothing was removed.',
             status_changed: 'Simkl status changed: ',
@@ -957,7 +961,85 @@ function clearSimklWatchlistCache(target) {
     }
 
 
-function removeSimklWatchlistItem(target, onStatusChanged) {
+function removeSimklFavoriteFromLampa(target) {
+        var cached = findCachedSimklEntry(target);
+        var cachedMedia = cached && simklFavoriteMedia(cached.entry);
+        var matchIds = copySimklIds(target.item && target.item.ids || {});
+        if (cachedMedia && isObject(cachedMedia.ids)) {
+            Object.keys(cachedMedia.ids).forEach(function (key) {
+                if (matchIds[key] === undefined || matchIds[key] === null || matchIds[key] === '') {
+                    matchIds[key] = cachedMedia.ids[key];
+                }
+            });
+        }
+
+        var cards = favoriteCards();
+        var localCard = null;
+        if (target.card && target.card.id !== null && typeof target.card.id !== 'undefined') {
+            localCard = cards.find(function (card) {
+                return card && String(card.id) === String(target.card.id);
+            }) || null;
+        }
+        if (!localCard) {
+            var mediaForMatch = {};
+            Object.keys(target.item || {}).forEach(function (key) { mediaForMatch[key] = target.item[key]; });
+            mediaForMatch.ids = matchIds;
+            localCard = findSimklFavoriteCard(mediaForMatch, target.collection, cards);
+        }
+
+        if (localCard) {
+            try {
+                favoriteMutation('remove', localCard);
+            }
+            catch (error) {
+                logEvent('WARN', 'favorites.simkl_delete_lampa_remove_failed', {
+                    collection: target.collection,
+                    ids: matchIds,
+                    lampa_id: localCard.id,
+                    message: cleanString(error && error.message || error, 180)
+                });
+                return { removed: false, error: error };
+            }
+        }
+
+        try {
+            var state = simklFavoritesState();
+            Object.keys(state.links).forEach(function (key) {
+                var link = state.links[key];
+                if (!link || (link.collection && link.collection !== target.collection)) return;
+
+                var sameCard = localCard && localCard.id !== null &&
+                    typeof localCard.id !== 'undefined' &&
+                    String(link.lampa_id) === String(localCard.id);
+                var sameIds = simklIdsMatch(link.ids || {}, matchIds);
+                if (sameCard || sameIds) delete state.links[key];
+            });
+
+            // This is a paired deletion, not a local hide. A later re-addition in
+            // Simkl Plan to Watch is allowed to create a fresh Lampa card.
+            clearSimklFavoriteSuppression(state, matchIds);
+            saveSimklFavoritesState(state);
+        }
+        catch (error) {
+            logEvent('WARN', 'favorites.simkl_delete_link_cleanup_failed', {
+                collection: target.collection,
+                ids: matchIds,
+                message: cleanString(error && error.message || error, 180)
+            });
+        }
+
+        logEvent('INFO', 'favorites.simkl_delete_removed_from_lampa', {
+            collection: target.collection,
+            ids: matchIds,
+            lampa_id: localCard ? localCard.id : null,
+            removed: Boolean(localCard)
+        });
+
+        return { removed: Boolean(localCard) };
+    }
+
+
+    function removeSimklWatchlistItem(target, onStatusChanged) {
         var payload = {};
         payload[target.collection] = [target.item];
 
@@ -972,9 +1054,19 @@ function removeSimklWatchlistItem(target, onStatusChanged) {
                 result: pick(result, ['deleted', 'removed', 'not_found'])
             });
 
+            var localRemoval = removeSimklFavoriteFromLampa(target);
             clearSimklWatchlistCache(target);
             if (typeof onStatusChanged === 'function') onStatusChanged(null);
-            notify(tr('remove_succeeded'));
+
+            var notification = tr('remove_succeeded');
+            if (localRemoval.error) {
+                notification += tr('remove_lampa_failed') +
+                    cleanString(localRemoval.error && localRemoval.error.message || localRemoval.error, 180);
+            }
+            else if (localRemoval.removed) {
+                notification += tr('remove_lampa_succeeded');
+            }
+            notify(notification);
         }).catch(function (error) {
             logEvent('WARN', 'simkl.watchlist.remove_failed', {
                 collection: target.collection,
