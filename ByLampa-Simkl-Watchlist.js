@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.3.8
+ * @version 0.3.9
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.3.8';
+    var VERSION = '0.3.9';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -25,7 +25,7 @@
     var SIMKL_FAVORITES_SYNC_KEY = 'bylampa_simkl_favorites_sync_v1';
     var INITIAL_SYNC_PARAM = 'bylampa_simkl_watchlist_initial_sync';
     var RESET_INITIAL_SYNC_PARAM = 'bylampa_simkl_watchlist_reset_initial_sync';
-    var INITIAL_SYNC_REVISION = 3;
+    var INITIAL_SYNC_REVISION = 4;
     var SIMKL_ACCOUNT_STATUS_KEY = 'bylampa_simkl_account_status';
     var FAVORITES_SYNC_TTL_MS = 20000;
     var favoritesSyncState = { accountId: '', syncedAt: 0, promise: null };
@@ -1571,11 +1571,20 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
+    function simklSearchResultYearDifference(result, target) {
+        var targetYear = parseInteger(target.item && target.item.year);
+        var resultYear = parseInteger(result && result.year);
+        if (!targetYear || !resultYear) return null;
+        return Math.abs(resultYear - targetYear);
+    }
+
+
     function simklSearchResultMatchesTarget(result, target) {
         if (!isObject(result)) return false;
-        var targetYear = parseInteger(target.item && target.item.year);
-        var resultYear = parseInteger(result.year);
-        if (!targetYear || !resultYear || targetYear !== resultYear) return false;
+        var yearDifference = simklSearchResultYearDifference(result, target);
+        // Lampa and Simkl may use different release-year conventions for the same movie.
+        // Allow only a one-year difference; the exact title and a unique Simkl ID remain mandatory.
+        if (yearDifference === null || yearDifference > 1) return false;
 
         var resultTitles = [result.title];
         if (Array.isArray(result.all_titles)) resultTitles = resultTitles.concat(result.all_titles);
@@ -1606,47 +1615,65 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 return Promise.resolve(null);
             }
             var queryTitle = queryTitles[index++];
-            var query = queryTitle + ' ' + String(target.item.year);
+            // Do not append Lampa's year to the query: that can hide the correct
+            // Simkl record when the catalogs use adjacent release years.
+            var query = queryTitle;
             var path = '/search/' + searchType + '?q=' + encodeURIComponent(query) +
                 '&limit=50&extended=full';
 
             return simklApi.request('GET', path).then(function (results) {
                 if (!Array.isArray(results)) return searchNext();
+
                 var matches = results.filter(function (result) {
                     return simklSearchResultMatchesTarget(result, target);
                 });
-                var unique = [];
-                var seen = {};
+                var candidatesById = {};
                 matches.forEach(function (result) {
                     var ids = result && result.ids || {};
                     var id = ids.simkl_id || ids.simkl;
                     if (id === null || typeof id === 'undefined' || id === '') return;
                     var key = String(id);
-                    if (!seen[key]) {
-                        seen[key] = true;
-                        unique.push(result);
+                    var difference = simklSearchResultYearDifference(result, target);
+                    if (!candidatesById[key] || difference < candidatesById[key].year_difference) {
+                        candidatesById[key] = {
+                            result: result,
+                            year_difference: difference
+                        };
                     }
                 });
 
-                if (unique.length > 1) {
-                    ambiguous = true;
-                    logEvent('WARN', 'favorites.initial_sync_title_search_ambiguous', {
-                        collection: target.collection,
-                        title: queryTitle,
-                        year: target.item.year,
-                        matches: unique.map(function (result) {
-                            return {
-                                title: cleanString(result.title || '', 180),
-                                year: result.year,
-                                simkl_id: result.ids && (result.ids.simkl_id || result.ids.simkl)
-                            };
-                        })
+                var unique = Object.keys(candidatesById).map(function (key) {
+                    return candidatesById[key];
+                });
+                if (unique.length) {
+                    var bestDifference = Math.min.apply(null, unique.map(function (candidate) {
+                        return candidate.year_difference;
+                    }));
+                    var best = unique.filter(function (candidate) {
+                        return candidate.year_difference === bestDifference;
                     });
-                    return searchNext();
-                }
 
-                if (unique.length === 1) {
-                    var result = unique[0];
+                    if (best.length > 1) {
+                        ambiguous = true;
+                        logEvent('WARN', 'favorites.initial_sync_title_search_ambiguous', {
+                            collection: target.collection,
+                            title: queryTitle,
+                            year: target.item.year,
+                            best_year_difference: bestDifference,
+                            matches: best.map(function (candidate) {
+                                var result = candidate.result;
+                                return {
+                                    title: cleanString(result.title || '', 180),
+                                    year: result.year,
+                                    year_difference: candidate.year_difference,
+                                    simkl_id: result.ids && (result.ids.simkl_id || result.ids.simkl)
+                                };
+                            })
+                        });
+                        return searchNext();
+                    }
+
+                    var result = best[0].result;
                     var simklId = result.ids.simkl_id || result.ids.simkl;
                     target.item.ids = target.item.ids || {};
                     target.item.ids.simkl = simklId;
@@ -1654,7 +1681,8 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     target.simkl_search_match = {
                         simkl_id: simklId,
                         title: cleanString(result.title || '', 180),
-                        year: parseInteger(result.year) || undefined
+                        year: parseInteger(result.year) || undefined,
+                        year_difference: bestDifference
                     };
                     logEvent('INFO', 'favorites.initial_sync_title_search_resolved', {
                         collection: target.collection,
