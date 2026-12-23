@@ -26,7 +26,7 @@ function bus() {
     };
 }
 
-async function runScenario(locale, legacyUpgrade) {
+async function runScenario(locale, legacyUpgrade, cubSync, cubFailure) {
     const versionHeader = source.match(/@version\s+([^\s*]+)/);
     const versionRuntime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(versionHeader && versionRuntime, 'Version metadata is missing');
@@ -106,7 +106,7 @@ async function runScenario(locale, legacyUpgrade) {
     let favoriteRemoveCount = 0;
 
     function testSetTimeout(callback, delay) {
-        if (delay === 1200000 || delay === 1800 || delay === 5000) {
+        if (delay === 1200000 || delay === 1800 || delay === 5000 || delay === 15000) {
             const timer = { callback, delay, unref() {} };
             scheduled.push(timer);
             return timer;
@@ -121,11 +121,21 @@ async function runScenario(locale, legacyUpgrade) {
         },
         add(type, card) {
             assert.equal(type, 'wath');
-            if (!laterCards.some(item => String(item.id) === String(card.id))) {
-                laterCards.push(card);
-                favoriteAddCount++;
-            }
             favoriteListener.send('add', { where: type, card });
+            const persist = () => {
+                if (!laterCards.some(item => String(item.id) === String(card.id))) {
+                    laterCards.push(card);
+                    favoriteAddCount++;
+                }
+                appListener.send('state:changed', {
+                    target: 'favorite', reason: 'update', method: 'add', type, card
+                });
+            };
+            // In CUB mode Favorite.add only queues the cloud write. The card becomes
+            // visible in Favorite.get after the asynchronous write and bookmarks refresh.
+            if (cubFailure) return;
+            if (cubSync) setImmediate(persist);
+            else persist();
         },
         remove(type, card) {
             assert.equal(type, 'wath');
@@ -152,6 +162,10 @@ async function runScenario(locale, legacyUpgrade) {
         Manifest: { plugins: [] },
         Listener: appListener,
         Favorite,
+        Account: cubSync ? {
+            Permit: { sync: true },
+            Bookmarks: { update(callback) { if (callback) callback(); } }
+        } : undefined,
         Player: {
             listener: playerListener,
             playdata() { return playerData; }
@@ -274,6 +288,20 @@ async function runScenario(locale, legacyUpgrade) {
             'Delta sync must not download three separate full collection lists');
     }
     assert.deepEqual(tmdbCalls, ['movie/9002']);
+    if (cubFailure) {
+        const confirmationTimer = scheduled.filter(timer => timer.delay === 15000).pop();
+        assert.ok(confirmationTimer, 'CUB write without a success event must wait for confirmation');
+        confirmationTimer.callback();
+        await flush();
+        assert.equal(favoriteAddCount, 0, 'A failed CUB write must not be counted as imported');
+        assert.equal(laterCards.length, 0, 'A failed CUB write must not appear in Later');
+        assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['movies:9001'], undefined,
+            'A failed CUB write must not persist an imported card link');
+        const failedEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
+        assert.ok(JSON.stringify(failedEvents).includes('favorites.remote_plan_to_watch_add_unconfirmed'),
+            'An unconfirmed CUB write must be visible in diagnostics');
+        return { locale, version: versionRuntime[1], cubFailureNotReportedAsImport: true };
+    }
     assert.equal(favoriteAddCount, 1, 'New Simkl Plan to Watch item was not added exactly once');
     assert.equal(laterCards.length, 1);
     assert.equal(laterCards[0].id, 9002);
@@ -376,11 +404,13 @@ async function runScenario(locale, legacyUpgrade) {
     const results = await Promise.all([
         runScenario('en-US'),
         runScenario('ru_RU'),
-        runScenario('en-US', true)
+        runScenario('en-US', true),
+        runScenario('en-US', false, true),
+        runScenario('en-US', false, true, true)
     ]);
     process.stdout.write('Watchlist remote sync smoke tests passed: ' +
         results.map(result => result.locale + ' v' + result.version + (result.oneTimeUpgradeBootstrap ? ' (upgrade bootstrap)' : '')).join(', ') +
-        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
+        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure confirmation, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;

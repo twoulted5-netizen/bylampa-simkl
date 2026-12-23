@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.4.5
+ * @version 0.4.6
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.5';
+    var VERSION = '0.4.6';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -32,6 +32,8 @@
     var favoritesSyncState = { accountId: '', syncedAt: 0, promise: null };
     var favoriteMutationDepth = 0;
     var favoriteRefreshTimer = null;
+    var pendingFavoriteMutations = [];
+    var FAVORITE_MUTATION_CONFIRM_TIMEOUT_MS = 15000;
     var REMOTE_WATCHLIST_SYNC_INTERVAL_MS = 20 * 60 * 1000;
     var REMOTE_WATCHLIST_RESUME_DELAY_MS = 1800;
     var REMOTE_WATCHLIST_MIN_POLL_INTERVAL_MS = 15 * 60 * 1000;
@@ -1645,6 +1647,102 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
+    function favoriteMutationIsApplied(pending) {
+        var exists = favoriteCards().some(function (item) {
+            return item && String(item.id) === pending.cardId;
+        });
+        return pending.method === 'add' ? exists : !exists;
+    }
+
+
+    function finishPendingFavoriteMutation(pending, error) {
+        if (!pending || pending.completed) return;
+        pending.completed = true;
+        if (pending.timer !== null) clearTimeout(pending.timer);
+        pendingFavoriteMutations = pendingFavoriteMutations.filter(function (item) {
+            return item !== pending;
+        });
+        if (error) pending.reject(error);
+        else pending.resolve({ confirmed: true, method: pending.method, card_id: pending.cardId });
+    }
+
+
+    function favoriteMutationConfirmed(method, card) {
+        if (!card || card.id === null || typeof card.id === 'undefined') {
+            return Promise.reject(new Error('Lampa card ID is missing.'));
+        }
+
+        return new Promise(function (resolve, reject) {
+            var pending = {
+                method: method,
+                cardId: String(card.id),
+                card: card,
+                resolve: resolve,
+                reject: reject,
+                timer: null,
+                completed: false
+            };
+
+            pendingFavoriteMutations.push(pending);
+            pending.timer = setTimeout(function () {
+                if (pending.completed) return;
+
+                var account = Lampa.Account;
+                var permit = account && account.Permit;
+                var bookmarks = account && account.Bookmarks;
+                if (permit && permit.sync && bookmarks && typeof bookmarks.update === 'function') {
+                    try {
+                        bookmarks.update(function () {
+                            if (favoriteMutationIsApplied(pending)) finishPendingFavoriteMutation(pending);
+                            else finishPendingFavoriteMutation(pending,
+                                new Error('Lampa Watch Later did not contain card ' + pending.cardId + ' after CUB refresh.'));
+                        });
+                    }
+                    catch (error) {
+                        finishPendingFavoriteMutation(pending, error);
+                    }
+                }
+                else if (favoriteMutationIsApplied(pending)) {
+                    finishPendingFavoriteMutation(pending);
+                }
+                else {
+                    finishPendingFavoriteMutation(pending,
+                        new Error('Lampa Watch Later did not confirm card ' + pending.cardId + '.'));
+                }
+            }, FAVORITE_MUTATION_CONFIRM_TIMEOUT_MS);
+
+            try {
+                favoriteMutation(method, card);
+            }
+            catch (error) {
+                finishPendingFavoriteMutation(pending, error);
+                return;
+            }
+
+            // Local Favorite.add updates Favorite.get synchronously. CUB mode is
+            // confirmed later by the state:changed event emitted after bookmarks refresh.
+            if (favoriteMutationIsApplied(pending)) finishPendingFavoriteMutation(pending);
+        });
+    }
+
+
+    function favoriteCardDiagnostics(card) {
+        var account = Lampa.Account;
+        var permit = account && account.Permit;
+        return {
+            id: card && card.id,
+            source: card && card.source || '',
+            has_title: Boolean(card && (card.title || card.name)),
+            has_release_date: Boolean(card && card.release_date),
+            has_first_air_date: Boolean(card && card.first_air_date),
+            has_poster_path: Boolean(card && card.poster_path),
+            has_media_type: Boolean(card && card.media_type),
+            has_simkl_ids: Boolean(card && card.ids),
+            cub_sync_enabled: permit ? Boolean(permit.sync) : null
+        };
+    }
+
+
     function addSimklPlanToWatchToLampa(target, response) {
         var existing = findSimklFavoriteCard(target.item, target.collection, favoriteCards());
         var localCard = existing || target.card;
@@ -2158,14 +2256,36 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                         return;
                     }
 
-                    favoriteMutation('add', card);
-                    saveRemoteSimklFavoriteLink(state, collection, entry, card, true);
-                    summary.added++;
-                    logEvent('INFO', 'favorites.remote_plan_to_watch_imported', {
+                    var cardDiagnostics = favoriteCardDiagnostics(card);
+                    logEvent('INFO', 'favorites.remote_plan_to_watch_add_requested', {
                         collection: collection,
                         simkl_id: simklItemKey(entry),
                         title: cleanString(media.title || media.name || card.title || card.name || '', 180),
-                        lampa_id: card.id
+                        card: cardDiagnostics
+                    });
+
+                    return favoriteMutationConfirmed('add', card).then(function () {
+                        saveRemoteSimklFavoriteLink(state, collection, entry, card, true);
+                        summary.added++;
+                        logEvent('INFO', 'favorites.remote_plan_to_watch_imported', {
+                            collection: collection,
+                            simkl_id: simklItemKey(entry),
+                            title: cleanString(media.title || media.name || card.title || card.name || '', 180),
+                            lampa_id: card.id,
+                            confirmation: 'favorite_state_changed_or_local_readback',
+                            card: cardDiagnostics
+                        });
+                    }).catch(function (error) {
+                        summary.failed++;
+                        remoteWatchlistSyncState.pending = true;
+                        logEvent('WARN', 'favorites.remote_plan_to_watch_add_unconfirmed', {
+                            collection: collection,
+                            simkl_id: simklItemKey(entry),
+                            title: cleanString(media.title || media.name || card.title || card.name || '', 180),
+                            lampa_id: card.id,
+                            card: cardDiagnostics,
+                            error: errorDetails(error)
+                        });
                     });
                 }).catch(function (error) {
                     summary.failed++;
@@ -2495,8 +2615,20 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
     function onLampaFavoriteStateChanged(event) {
         if (!event || event.target !== 'favorite' || event.reason !== 'update' ||
-            event.type !== 'wath' || favoriteRefreshTimer !== null) return;
+            event.type !== 'wath') return;
 
+        var method = event.method === 'added' ? 'add' : event.method;
+        var cardId = event.card && event.card.id;
+        if ((method === 'add' || method === 'remove') && cardId !== null && typeof cardId !== 'undefined') {
+            pendingFavoriteMutations.slice().forEach(function (pending) {
+                if (pending.method === method && pending.cardId === String(cardId) &&
+                    favoriteMutationIsApplied(pending)) {
+                    finishPendingFavoriteMutation(pending);
+                }
+            });
+        }
+
+        if (favoriteRefreshTimer !== null) return;
         favoriteRefreshTimer = setTimeout(function () {
             favoriteRefreshTimer = null;
             refreshWatchLaterActivity();
@@ -3831,6 +3963,13 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         }
         else {
             logEvent('WARN', 'favorites.listener_unavailable', {});
+        }
+
+        if (Lampa.Listener && typeof Lampa.Listener.follow === 'function') {
+            Lampa.Listener.follow('state:changed', onLampaFavoriteStateChanged);
+        }
+        else {
+            logEvent('WARN', 'favorites.state_listener_unavailable', {});
         }
 
         logEvent('INFO', 'favorites.incremental_listener_registered', {
