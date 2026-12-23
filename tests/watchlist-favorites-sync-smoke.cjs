@@ -81,6 +81,10 @@ async function runScenario(locale) {
         show: { ids: { simkl: 502, tmdb: 62099 }, title: 'The Ministry of Time', year: 2015 },
         status: 'plantowatch'
     };
+    const conflictShowEntry = {
+        show: { ids: { simkl: 503, tmdb: 1503 }, title: 'Conflict Show', year: 2014 },
+        status: 'watching'
+    };
     const existingMovieEntry = {
         movie: { ids: { simkl: 601, tmdb: 1601 }, title: 'Existing Movie', year: 2022 },
         status: 'plantowatch'
@@ -89,9 +93,13 @@ async function runScenario(locale) {
         movie: { ids: { simkl: 602, imdb: 'tt0000602' }, title: 'Hidden Movie', year: 2021 },
         status: 'plantowatch'
     };
+    const conflictMovieEntry = {
+        movie: { ids: { simkl: 603, tmdb: 1603 }, title: 'Conflict Movie', year: 2009 },
+        status: 'completed'
+    };
     const lists = {
-        shows: [showEntry, ministryEntry],
-        movies: [existingMovieEntry, hiddenMovieEntry],
+        shows: [showEntry, ministryEntry, conflictShowEntry],
+        movies: [existingMovieEntry, hiddenMovieEntry, conflictMovieEntry],
         anime: []
     };
 
@@ -130,6 +138,20 @@ async function runScenario(locale) {
         release_date: '2023-05-01',
         year: 2023,
         ids: { tmdb: 1702 }
+    }, {
+        id: 1503,
+        source: 'tmdb',
+        media_type: 'tv',
+        name: 'Conflict Show',
+        original_name: 'Conflict Show',
+        first_air_date: '2014-01-01'
+    }, {
+        id: 1603,
+        source: 'tmdb',
+        media_type: 'movie',
+        title: 'Conflict Movie',
+        original_title: 'Conflict Movie',
+        release_date: '2009-05-01'
     }, {
         id: 62099,
         source: 'cub',
@@ -299,11 +321,22 @@ async function runScenario(locale) {
                 }
                 if (method === 'POST' && apiPath === '/sync/add-to-list') {
                     const movies = Array.isArray(body.movies) ? body.movies : [];
+                    const shows = Array.isArray(body.shows) ? body.shows : [];
+                    const addedMovies = movies.filter(item => item.ids && item.ids.tmdb === 1702);
+                    const addedShows = shows.filter(item => item.ids && item.ids.tmdb === 1503);
+                    addedMovies.forEach(item => {
+                        const existing = lists.movies.find(entry => (entry.movie || {}).ids && String(entry.movie.ids.tmdb) === String(item.ids.tmdb));
+                        if (existing) existing.status = item.to;
+                        else lists.movies.push({ movie: { ids: item.ids, title: item.title, year: item.year }, status: item.to });
+                    });
+                    addedShows.forEach(item => {
+                        const existing = lists.shows.find(entry => (entry.show || {}).ids && String(entry.show.ids.tmdb) === String(item.ids.tmdb));
+                        if (existing) existing.status = item.to;
+                    });
                     return Promise.resolve({
                         added: {
-                            movies: movies.filter(item => item.ids && item.ids.tmdb === 1702)
-                                .map(item => ({ ids: item.ids, to: item.to, type: 'movie' })),
-                            shows: [],
+                            movies: addedMovies.map(item => ({ ids: item.ids, to: item.to, type: 'movie' })),
+                            shows: addedShows.map(item => ({ ids: item.ids, to: item.to, type: 'show' })),
                             anime: []
                         },
                         not_found: {
@@ -332,6 +365,12 @@ async function runScenario(locale) {
             text(value) {
                 this.textValue = value;
                 return this;
+            },
+            find() {
+                return {
+                    toggleClass() { return this; },
+                    text(value) { this.textValue = value; return this; }
+                };
             }
         };
     }
@@ -360,6 +399,19 @@ async function runScenario(locale) {
         item.param && item.param.name === 'bylampa_simkl_watchlist_initial_sync');
     assert.ok(initialAction, 'Manual initial-sync action was not registered');
     initialAction.onChange(true);
+    await flush();
+
+    assert.equal(modalCalls.length, 1, 'Status conflicts must be shown before any sync mutation');
+    const conflictModal = modalCalls[0];
+    assert.match(conflictModal.title, /2/);
+    assert.match(conflictModal.html.markup, /Conflict Show/);
+    assert.match(conflictModal.html.markup, /Conflict Movie/);
+    assert.match(conflictModal.html.markup, locale === 'ru_RU' ? /Simkl: Смотрю/ : /Simkl: Watching/);
+    assert.match(conflictModal.html.markup, locale === 'ru_RU' ? /Simkl: Просмотрено/ : /Simkl: Completed/);
+    const uiItem = attributes => ({ attr(name) { return attributes[name] || ''; } });
+    conflictModal.onSelect(uiItem({ 'data-sync-action': 'bulk', 'data-choice': 'simkl' }));
+    conflictModal.onSelect(uiItem({ 'data-sync-action': 'choice', 'data-conflict-index': '0', 'data-choice': 'lampa' }));
+    conflictModal.buttons[0].onSelect();
     await flush();
 
     const importedShow = favoriteCards.find(card => card.id === 1501);
@@ -426,14 +478,23 @@ async function runScenario(locale) {
         [1701, 1702],
         'Initial sync batch must include both Lampa-only cards'
     );
+    assert.deepEqual(initialUploads[0].body.shows.map(item => item.ids.tmdb), [1503],
+        'Choosing Lampa must update the existing Simkl conflict to Plan to Watch');
+    assert.equal(favoriteCards.some(card => card.id === 1503), true,
+        'Choosing Lampa must keep the card in Lampa Watch Later');
+    assert.equal(favoriteCards.some(card => card.id === 1603), false,
+        'Choosing Simkl must remove only the conflicting card from Lampa Watch Later');
+    assert.equal(lists.shows.find(item => item.show.ids.tmdb === 1503).status, 'plantowatch',
+        'The Simkl side of a Lampa-authoritative conflict was not updated');
+    assert.equal(lists.movies.find(item => item.movie.ids.tmdb === 1603).status, 'completed',
+        'A Simkl-authoritative completed status must remain unchanged');
     const uploadResult = store.get(diagnosticsKey, []).find(item =>
         item.event === 'favorites.initial_sync_upload_result');
     assert.ok(uploadResult, 'Batched Simkl result was not recorded');
-    assert.equal(uploadResult.details.added, 1, 'Only the actually added Simkl item should count as uploaded');
+    assert.equal(uploadResult.details.added, 2, 'The batch should add one local-only item and update one conflicting status');
     assert.equal(uploadResult.details.not_found, 1, 'Simkl not_found item was not detected');
-
-    assert.equal(modalCalls.length, 1, 'Initial sync must open a persistent result modal');
-    const modal = modalCalls[0];
+    assert.equal(modalCalls.length, 2, 'Initial sync must show a conflict resolver and then the result modal');
+    const modal = modalCalls[1];
     assert.equal(modal.title, locale === 'ru_RU'
         ? 'Синхронизация завершена с пропусками'
         : 'Sync completed with skipped items');
@@ -447,7 +508,7 @@ async function runScenario(locale) {
     assert.ok(ministryMatch, 'The CUB Watch Later card was not matched to the existing Simkl show');
     assert.equal(ministryMatch.details.collection, 'shows');
     modal.buttons[0].onSelect();
-    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.5/);
+    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.6/);
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
     assert.match(copiedSyncReport, locale === 'ru_RU'
@@ -455,7 +516,7 @@ async function runScenario(locale) {
         : /Simkl could not resolve this title/);
     assert.equal(modalCloseCount, 0, 'Copying the report must leave the result modal open');
     modal.buttons[1].onSelect();
-    assert.equal(modalCloseCount, 1, 'The explicit modal close button must close the result window');
+    assert.equal(modalCloseCount, 2, 'The explicit result modal close follows the conflict resolver close');
 
     const syncStateKey = 'bylampa_simkl_favorites_sync_v1';
     const simklCache = store.get('bylampa_simkl_watchlist_cache_v1');
@@ -564,8 +625,8 @@ async function runScenario(locale) {
     const suppressedBeforeReset = JSON.parse(JSON.stringify(stateBeforeReset.suppressed));
 
     resetAction.onChange(true);
-    assert.equal(modalCalls.length, 2, 'Reset action must open a confirmation dialog');
-    const cancelResetModal = modalCalls[1];
+    assert.equal(modalCalls.length, 3, 'Reset action must open a confirmation dialog after the conflict and result dialogs');
+    const cancelResetModal = modalCalls[2];
     assert.equal(cancelResetModal.title, locale === 'ru_RU'
         ? '⚠️ ОПАСНО: сброс начальной синхронизации'
         : '⚠️ DANGER: reset initial sync');
@@ -575,15 +636,15 @@ async function runScenario(locale) {
     assert.equal(cancelResetModal.buttons[0].name, locale === 'ru_RU' ? 'Отмена' : 'Cancel');
     assert.equal(cancelResetModal.buttons[1].name, locale === 'ru_RU' ? 'Да, сбросить флаг' : 'Yes, reset the flag');
     cancelResetModal.buttons[0].onSelect();
-    assert.equal(modalCloseCount, 2, 'Cancelling reset must close the warning');
+    assert.equal(modalCloseCount, 3, 'Cancelling reset must close the warning');
     assert.equal(store.get(syncStateKey).initial_sync_completed_at, stateBeforeReset.initial_sync_completed_at,
         'Cancelling reset must leave the completion marker intact');
 
     resetAction.onChange(true);
-    assert.equal(modalCalls.length, 3, 'Reset confirmation should be available again after cancellation');
-    const confirmResetModal = modalCalls[2];
+    assert.equal(modalCalls.length, 4, 'Reset confirmation should be available again after cancellation');
+    const confirmResetModal = modalCalls[3];
     confirmResetModal.buttons[1].onSelect();
-    assert.equal(modalCloseCount, 3, 'Confirming reset must close the warning');
+    assert.equal(modalCloseCount, 4, 'Confirming reset must close the warning');
     const clearedState = store.get(syncStateKey);
     assert.equal(clearedState.initial_sync_completed_at, '', 'Reset did not clear the completion marker');
     assert.equal(clearedState.initial_sync_account_id, '', 'Reset did not clear the completed account marker');
@@ -620,6 +681,7 @@ async function runScenario(locale) {
         cubBookmarkMatched: true,
         batchUploadAndNotFound: true,
         resultModal: true,
+        conflictResolutionWithBulkAndOverrides: true,
         copyableResultReport: true,
         preservedPreExisting: true,
         externalIdResolution: true,
