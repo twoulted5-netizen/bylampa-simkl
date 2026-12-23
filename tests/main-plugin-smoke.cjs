@@ -207,7 +207,7 @@ async function smoke(languageValue, withAuth = false) {
     else {
         await assert.rejects(
             companionApi.search('/search/movie?q=Snow%20Queen'),
-            /No Simkl connection|Нет подключения Simkl/,
+            /Simkl is not connected or the Client ID has changed|Simkl не подключён или Client ID изменился/,
             'Search must not run anonymously under AUTH V2'
         );
         assert.equal(fetchCalls.length, 0, 'Unauthenticated Search must not make a network request');
