@@ -42,6 +42,12 @@ assert.match(source, /Lampa\.Utils\.parseTime\(date\.getTime\(\)\)\.briefly/,
     'Account status timestamp must use Lampa date/time formatting');
 assert.doesNotMatch(source, /date\.toLocaleString\(/,
     'Plugin must not override Lampa date/time locale formatting');
+assert.match(source, /\/sync\/all-items\/shows/,
+    'New-show handling must inspect the existing Simkl shows library');
+assert.match(source, /\/sync\/add-to-list/,
+    'New-show handling must add missing shows through Simkl Sync API');
+assert.match(source, /show_watching_check_started/,
+    'New-show check must run only once per playback session');
 
 const dictionarySource = extractObject('var TEXT =');
 assert.doesNotMatch(dictionarySource, /\btr\s*\(/, 'Translation dictionaries must be static data');
@@ -130,7 +136,7 @@ function smoke(languageValue) {
     assert.equal(window.__bylampa_simkl_instance.state, 'initialized', 'Plugin did not initialize for ' + languageValue);
     assert.equal(window.__bylampaSimkl.version, versionRuntime[1], 'Public API version mismatch');
     assert.equal(components.length, 1, 'Settings component was not registered exactly once');
-    assert.equal(params.length, 12, 'Unexpected settings parameter count');
+    assert.equal(params.length, 13, 'Unexpected settings parameter count');
 
     const setting = name => params.find(item => item.param && item.param.name === name);
     const actionSettings = [
@@ -164,6 +170,16 @@ function smoke(languageValue) {
         append(element) { renderedValue = element; }
     });
     assert.equal(renderedValue.text(), 'test-client-id', 'Configured Client ID must be displayed');
+
+    const autoAddShows = setting('bylampa_simkl_auto_add_show_watching');
+    assert.ok(autoAddShows, 'Automatic Watching setting is missing');
+    assert.equal(autoAddShows.param.type, 'trigger', 'Automatic Watching must be a toggle');
+    assert.equal(autoAddShows.param.default, true, 'Automatic Watching must be enabled by default');
+    assert.equal(typeof autoAddShows.onChange, 'function', 'Automatic Watching toggle handler is missing');
+    autoAddShows.onChange(false);
+    assert.equal(values.get('bylampa_simkl_auto_add_show_watching'), false, 'Disabling Automatic Watching must persist false');
+    autoAddShows.onChange(true);
+    assert.equal(values.get('bylampa_simkl_auto_add_show_watching'), true, 'Enabling Automatic Watching must persist true');
 
     const connect = setting('bylampa_simkl_connect');
     const accountStatus = params.find(item => item.param && item.param.name === 'bylampa_simkl_account_status');
