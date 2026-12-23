@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.4.7
+ * @version 0.4.8
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.7';
+    var VERSION = '0.4.8';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -451,6 +451,9 @@
             message: cleanString(error && error.message || error || 'Unknown error', 1000),
             http_status: error && error.status || 0,
             api_code: cleanString(error && error.apiCode || '', 180),
+            decode_code: error && (error.decode_code || error.code) || 0,
+            status_text: cleanString(error && error.statusText || '', 160),
+            response_text: cleanString(sanitizeDiagnosticValue(error && error.responseText || '', 0, 'responseText'), 700),
             stack: cleanString(error && error.stack || '', 1800)
         };
     }
@@ -1453,7 +1456,15 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             var card = source[i];
             if (!isObject(card)) continue;
             if (!simklFavoriteCardTypeMatches(card, collection, media)) continue;
-            if (simklIdsMatch(media && media.ids || {}, cardIds(card))) return card;
+            if (simklIdsMatch(media && media.ids || {}, cardIds(card))) {
+                var existingIds = cardIds(card);
+                var sharedIds = Object.keys(media && media.ids || {}).filter(function (key) {
+                    return existingIds[key] !== null && typeof existingIds[key] !== 'undefined' &&
+                        String(existingIds[key]) === String(media.ids[key]);
+                });
+                var hasNonTmdbId = sharedIds.some(function (key) { return key !== 'tmdb'; });
+                if (hasNonTmdbId || favoriteTitleAndYearMatch(media, card)) return card;
+            }
 
             var cardYear = mediaYear(card);
             var mediaYearValue = parseInteger(media && media.year);
@@ -1491,15 +1502,30 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
-    function findSimklFavoriteCardByLink(link, cards) {
+    function findSimklFavoriteCardByLink(link, cards, expectedMedia) {
         if (!isObject(link)) return null;
         var source = Array.isArray(cards) ? cards : favoriteCards();
+        var expectedTitles = Array.isArray(link.title_keys) ? link.title_keys : [];
+        if (expectedMedia) {
+            expectedTitles = expectedTitles.concat(favoriteTitleAliases(expectedMedia));
+        }
         for (var i = 0; i < source.length; i++) {
             var card = source[i];
             if (!isObject(card)) continue;
-            if (link.lampa_id !== null && typeof link.lampa_id !== 'undefined' &&
-                String(card.id) === String(link.lampa_id)) return card;
-            if (simklIdsMatch(link.ids || {}, cardIds(card))) return card;
+            var sameLampaId = link.lampa_id !== null && typeof link.lampa_id !== 'undefined' &&
+                String(card.id) === String(link.lampa_id);
+            var sameExternalIds = simklIdsMatch(link.ids || {}, cardIds(card));
+            if (!sameLampaId && !sameExternalIds) continue;
+            // Non-imported links were created from an existing local card (or an
+            // explicit initial-sync match). Preserve that trusted association.
+            // Imported links must prove their title identity to avoid ID collisions.
+            if (sameLampaId && link.imported !== true) return card;
+            if (favoriteTitlesMatchKeys(card, expectedTitles)) {
+                var expectedYear = parseInteger(link.year || expectedMedia && expectedMedia.year);
+                var cardYear = mediaYear(card);
+                if (!expectedYear || !cardYear || expectedYear === cardYear) return card;
+            }
+            if (expectedMedia && favoriteTitleAndYearMatch(expectedMedia, card)) return card;
         }
         return null;
     }
@@ -1647,11 +1673,57 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
+    function favoriteTitleAliases(value) {
+        if (!isObject(value)) return [];
+        return [value.title, value.name, value.original_title, value.original_name]
+            .map(normalizeSimklMatchTitle)
+            .filter(Boolean);
+    }
+
+
+    function favoriteTitlesMatch(left, right) {
+        var leftTitles = favoriteTitleAliases(left);
+        var rightTitles = favoriteTitleAliases(right);
+        return leftTitles.some(function (title) {
+            return rightTitles.indexOf(title) >= 0;
+        });
+    }
+
+
+    function favoriteTitlesMatchKeys(card, titleKeys) {
+        var aliases = favoriteTitleAliases(card);
+        return Array.isArray(titleKeys) && titleKeys.some(function (key) {
+            return Boolean(key && aliases.indexOf(String(key)) >= 0);
+        });
+    }
+
+
+    function favoriteTitleAndYearMatch(left, right) {
+        if (!favoriteTitlesMatch(left, right)) return false;
+        var leftYear = mediaYear(left);
+        var rightYear = mediaYear(right);
+        return !(leftYear && rightYear && leftYear !== rightYear);
+    }
+
+
     function favoriteMutationIsApplied(pending) {
         var exists = favoriteCards().some(function (item) {
-            return item && String(item.id) === pending.cardId;
+            return item && String(item.id) === pending.cardId &&
+                favoriteTitleAndYearMatch(pending.card, item);
         });
         return pending.method === 'add' ? exists : !exists;
+    }
+
+
+    function findFavoriteCardIdCollision(expectedCard, cards) {
+        if (!expectedCard || expectedCard.id === null || typeof expectedCard.id === 'undefined') return null;
+        var source = Array.isArray(cards) ? cards : favoriteCards();
+        for (var i = 0; i < source.length; i++) {
+            var candidate = source[i];
+            if (!candidate || String(candidate.id) !== String(expectedCard.id)) continue;
+            if (!favoriteTitleAndYearMatch(expectedCard, candidate)) return candidate;
+        }
+        return null;
     }
 
 
@@ -1726,20 +1798,141 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
+    function cubPremiumDays() {
+        try {
+            var account = Lampa.Account;
+            if (account && typeof account.hasPremium === 'function') {
+                var days = Number(account.hasPremium());
+                return isFinite(days) ? days : null;
+            }
+        }
+        catch (error) {}
+        return null;
+    }
+
+
     function favoriteCardDiagnostics(card) {
         var account = Lampa.Account;
         var permit = account && account.Permit;
         return {
             id: card && card.id,
+            title: cleanString(card && (card.title || card.name || ''), 180),
+            original_title: cleanString(card && (card.original_title || card.original_name || ''), 180),
+            year: mediaYear(card) || null,
             source: card && card.source || '',
-            has_title: Boolean(card && (card.title || card.name)),
             has_release_date: Boolean(card && card.release_date),
             has_first_air_date: Boolean(card && card.first_air_date),
             has_poster_path: Boolean(card && card.poster_path),
-            has_media_type: Boolean(card && card.media_type),
+            media_type: cleanString(card && card.media_type || '', 40),
             has_simkl_ids: Boolean(card && card.ids),
-            cub_sync_enabled: permit ? Boolean(permit.sync) : null
+            cub_sync_enabled: permit ? Boolean(permit.sync) : null,
+            cub_premium_days: cubPremiumDays()
         };
+    }
+
+
+    function cubBookmarkRequestContext(path, post) {
+        var context = { path: String(path || '') };
+        if (!post || typeof post !== 'object') return context;
+        if (typeof post.type !== 'undefined') context.type = cleanString(post.type, 40);
+        if (typeof post.card_id !== 'undefined') context.card_id = post.card_id;
+        if (typeof post.id !== 'undefined') context.bookmark_id = post.id;
+        if (typeof post.data === 'string') {
+            try {
+                var card = JSON.parse(post.data);
+                context.title = cleanString(card.title || card.name || '', 180);
+                context.source = cleanString(card.source || '', 40);
+                context.release_date = cleanString(card.release_date || '', 20);
+                context.first_air_date = cleanString(card.first_air_date || '', 20);
+            }
+            catch (error) {}
+        }
+        return context;
+    }
+
+
+    function cubBookmarkResponseSummary(response) {
+        if (!isObject(response)) return { response_type: typeof response };
+        return {
+            response_keys: Object.keys(response).slice(0, 20),
+            flags: sanitizeDiagnosticValue(pick(response, [
+                'secuses', 'success', 'limited', 'error', 'code', 'status',
+                'message', 'detail', 'id', 'version', 'total'
+            ]), 0, 'response_flags')
+        };
+    }
+
+
+    function installCubBookmarkApiDiagnostics() {
+        var account = Lampa.Account;
+        if (!account) return;
+        var api = account.Api;
+        if (!api || typeof api.load !== 'function') {
+            logEvent('WARN', 'favorites.cub_api_diagnostics_unavailable', {
+                account_api_available: Boolean(api),
+                load_available: Boolean(api && typeof api.load === 'function')
+            });
+            return;
+        }
+        if (api.load.__bylampaSimklWatchlistDiagnostics) return;
+
+        var originalLoad = api.load;
+        var wrappedLoad = function (path, params, post) {
+            var requestPath = String(path || '');
+            var isBookmarkRequest = /^bookmarks\/(add|remove)$/.test(requestPath);
+            var isBookmarkRefresh = /^bookmarks\/(changelog|dump)/.test(requestPath);
+            var relevant = isBookmarkRequest || isBookmarkRefresh;
+            if (!relevant) return originalLoad.apply(this, arguments);
+
+            var context = cubBookmarkRequestContext(requestPath, post);
+            context.cub_sync_enabled = Boolean(account.Permit && account.Permit.sync);
+            context.cub_premium_days = cubPremiumDays();
+
+            var request;
+            try {
+                request = originalLoad.apply(this, arguments);
+            }
+            catch (error) {
+                logEvent('WARN', isBookmarkRequest
+                    ? 'favorites.cub_bookmark_api_rejected'
+                    : 'favorites.cub_bookmarks_refresh_rejected', {
+                    request: context,
+                    error: errorDetails(error)
+                });
+                throw error;
+            }
+
+            if (!request || typeof request.then !== 'function') return request;
+            return request.then(function (response) {
+                logEvent('INFO', isBookmarkRequest
+                    ? 'favorites.cub_bookmark_api_resolved'
+                    : 'favorites.cub_bookmarks_refresh_resolved', {
+                    request: context,
+                    response: cubBookmarkResponseSummary(response)
+                });
+                return response;
+            }, function (error) {
+                var details = errorDetails(error);
+                details.decode_code = error && (error.decode_code || error.code) || 0;
+                details.status_text = cleanString(error && error.statusText || '', 160);
+                details.response_text = cleanString(sanitizeDiagnosticValue(error && error.responseText || '', 0, 'responseText'), 700);
+                logEvent('WARN', isBookmarkRequest
+                    ? 'favorites.cub_bookmark_api_rejected'
+                    : 'favorites.cub_bookmarks_refresh_rejected', {
+                    request: context,
+                    error: details
+                });
+                throw error;
+            });
+        };
+        wrappedLoad.__bylampaSimklWatchlistDiagnostics = true;
+        wrappedLoad.__bylampaSimklWatchlistOriginal = originalLoad;
+        api.load = wrappedLoad;
+
+        logEvent('INFO', 'favorites.cub_api_diagnostics_installed', {
+            cub_sync_enabled: Boolean(account.Permit && account.Permit.sync),
+            cub_premium_days: cubPremiumDays()
+        });
     }
 
 
@@ -2177,6 +2370,8 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         state.links[key] = {
             collection: collection,
             ids: ids,
+            title_keys: favoriteTitleAliases(media),
+            year: mediaYear(media) || null,
             lampa_id: card && card.id,
             imported: typeof imported === 'boolean' ? imported : Boolean(previousImported)
         };
@@ -2193,7 +2388,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             var currentEntry = findRemoteEntryForLink(link, items);
             if (currentEntry && currentEntry.status === 'plantowatch') return;
 
-            var linkedCard = findSimklFavoriteCardByLink(link, cards);
+            var linkedCard = findSimklFavoriteCardByLink(link, cards, currentEntry && simklFavoriteMedia(currentEntry));
             if (linkedCard) {
                 try {
                     favoriteMutation('remove', linkedCard);
@@ -2253,7 +2448,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     var link = state.links[linkKey];
                     if (!remoteLinkCollectionMatches(linkKey, link, collection)) return false;
                     if (linkKey !== expectedLinkKey && !simklIdsMatch(link.ids || {}, media.ids || {})) return false;
-                    linkedCard = findSimklFavoriteCardByLink(link, favoriteCards());
+                    linkedCard = findSimklFavoriteCardByLink(link, favoriteCards(), media);
                     if (linkedCard) {
                         linkedImported = link.imported === true;
                         return true;
@@ -2275,6 +2470,31 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     var current = findSimklFavoriteCard(media, collection, favoriteCards());
                     if (current) {
                         saveRemoteSimklFavoriteLink(state, collection, entry, current, false);
+                        return;
+                    }
+
+                    var idCollision = findFavoriteCardIdCollision(card, favoriteCards());
+                    if (idCollision) {
+                        summary.failed++;
+                        remoteWatchlistSyncState.pending = true;
+                        var invalidatedLinks = [];
+                        Object.keys(state.links).forEach(function (linkKey) {
+                            var link = state.links[linkKey];
+                            if (!link || !remoteLinkCollectionMatches(linkKey, link, collection)) return;
+                            if (String(link.lampa_id) === String(idCollision.id) &&
+                                simklIdsMatch(link.ids || {}, media.ids || {})) {
+                                delete state.links[linkKey];
+                                invalidatedLinks.push(linkKey);
+                            }
+                        });
+                        if (invalidatedLinks.length) saveSimklFavoritesState(state);
+                        logEvent('WARN', 'favorites.remote_plan_to_watch_id_collision', {
+                            collection: collection,
+                            simkl_id: simklItemKey(entry),
+                            target: favoriteCardDiagnostics(card),
+                            existing: favoriteCardDiagnostics(idCollision),
+                            invalidated_links: invalidatedLinks
+                        });
                         return;
                     }
 
@@ -3721,7 +3941,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 });
 
                 return mapSimklFavorites(planItems, 3, function (item) {
-                    var existing = findSimklFavoriteCardByLink(state.links[item.key], favoriteCards()) ||
+                    var existing = findSimklFavoriteCardByLink(state.links[item.key], favoriteCards(), item.media) ||
                         findSimklFavoriteCard(item.media, item.collection, favoriteCards());
                     if (existing) {
                         state.links[item.key] = {
@@ -3984,6 +4204,8 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
 
     function registerSimklWatchLaterSync() {
+        installCubBookmarkApiDiagnostics();
+
         if (Lampa.Favorite && Lampa.Favorite.listener &&
             typeof Lampa.Favorite.listener.follow === 'function') {
             Lampa.Favorite.listener.follow('add,added', onLampaFavoriteAdded);

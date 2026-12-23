@@ -26,7 +26,7 @@ function bus() {
     };
 }
 
-async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache) {
+async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision) {
     const versionHeader = source.match(/@version\s+([^\s*]+)/);
     const versionRuntime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(versionHeader && versionRuntime, 'Version metadata is missing');
@@ -108,6 +108,10 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     const apiCalls = [];
     const tmdbCalls = [];
     const laterCards = [];
+    const cubApiCalls = [];
+    if (idCollision) {
+        laterCards.push({ id: 9002, source: 'tmdb', title: 'Unrelated Existing Movie', original_title: 'Unrelated Existing Movie', release_date: '2021-04-01' });
+    }
     const favoriteListener = bus();
     const appListener = bus();
     const playerListener = bus();
@@ -125,6 +129,47 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         return realSetTimeout(callback, delay);
     }
 
+    const accountApi = {
+        load(path, params, post) {
+            cubApiCalls.push({ path, post });
+            if (path === 'bookmarks/add') {
+                if (cubFailure) return Promise.reject(Object.assign(new Error('Simulated CUB bookmark write failure'), { status: 403, decode_code: 403 }));
+                if (cubLimited) return Promise.resolve({ limited: true, message: 'Premium required' });
+                return Promise.resolve({ success: true, id: post && post.id || 0 });
+            }
+            if (String(path).indexOf('bookmarks/changelog') === 0) return Promise.resolve({ changelog: [], version: 1 });
+            return Promise.resolve({});
+        }
+    };
+
+    if (cubSync) {
+        // Simulate Lampa's internal Account.Bookmarks subscriber. It receives the
+        // Favorite.listener event, sends bookmarks/add, then refreshes local cache.
+        favoriteListener.follow('add,added', event => {
+            if (!event || event.where !== 'wath') return;
+            const post = {
+                type: event.where,
+                data: JSON.stringify(event.card),
+                card_id: event.card.id,
+                id: 0
+            };
+            accountApi.load('bookmarks/add', {}, post).then(response => {
+                if (response && response.limited) return;
+                setImmediate(() => {
+                    const current = laterCards.find(item => String(item.id) === String(event.card.id));
+                    if (!current) {
+                        laterCards.push(event.card);
+                        favoriteAddCount++;
+                    }
+                    else Object.assign(current, event.card);
+                    appListener.send('state:changed', {
+                        target: 'favorite', reason: 'update', method: 'add', type: event.where, card: event.card
+                    });
+                });
+            }).catch(() => {});
+        });
+    }
+
     const Favorite = {
         listener: favoriteListener,
         get(params) {
@@ -133,7 +178,7 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         add(type, card) {
             assert.equal(type, 'wath');
             favoriteListener.send('add', { where: type, card });
-            const persist = () => {
+            if (!cubSync) {
                 if (!laterCards.some(item => String(item.id) === String(card.id))) {
                     laterCards.push(card);
                     favoriteAddCount++;
@@ -141,12 +186,7 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
                 appListener.send('state:changed', {
                     target: 'favorite', reason: 'update', method: 'add', type, card
                 });
-            };
-            // In CUB mode Favorite.add only queues the cloud write. The card becomes
-            // visible in Favorite.get after the asynchronous write and bookmarks refresh.
-            if (cubFailure) return;
-            if (cubSync) setImmediate(persist);
-            else persist();
+            }
         },
         remove(type, card) {
             assert.equal(type, 'wath');
@@ -175,7 +215,16 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         Favorite,
         Account: cubSync ? {
             Permit: { sync: true },
-            Bookmarks: { update(callback) { if (callback) callback(); } }
+            Api: accountApi,
+            hasPremium() { return 0; },
+            Bookmarks: {
+                update(callback) {
+                    accountApi.load('bookmarks/changelog?since=0').then(
+                        () => { if (callback) callback(); },
+                        () => { if (callback) callback(); }
+                    );
+                }
+            }
         } : undefined,
         Player: {
             listener: playerListener,
@@ -275,7 +324,7 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         'During playback the plugin must issue only the light activity request'
     );
     assert.equal(tmdbCalls.length, 0, 'TMDB resolution must not run during playback');
-    assert.equal(laterCards.length, 0, 'Lampa Later must not be modified during playback');
+    assert.equal(laterCards.length, idCollision ? 1 : 0, 'Lampa Later must not be modified during playback');
 
     playerData = null;
     playerListener.send('destroy', {});
@@ -309,8 +358,20 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         assert.equal(apiCalls.some(call => /^\/sync\/all-items\/(shows|movies|anime)$/.test(call.path)), false,
             'Delta sync must not download three separate full collection lists');
     }
+    if (idCollision) {
+        assert.deepEqual(tmdbCalls, ['movie/9002']);
+        assert.equal(favoriteAddCount, 0, 'An ID collision must not overwrite the existing Lampa card');
+        assert.equal(laterCards.length, 1);
+        assert.equal(laterCards[0].title, 'Unrelated Existing Movie');
+        assert.equal(cubApiCalls.length, 0, 'An ID collision must be rejected before writing to CUB');
+        const events = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
+        assert.ok(JSON.stringify(events).includes('favorites.remote_plan_to_watch_id_collision'),
+            'An ID collision must be recorded in diagnostics');
+        return { locale, version: versionRuntime[1], conflictingCardProtected: true };
+    }
+
     assert.deepEqual(tmdbCalls, ['movie/9002']);
-    if (cubFailure) {
+    if (cubFailure || cubLimited) {
         const confirmationTimer = scheduled.filter(timer => timer.delay === 15000).pop();
         assert.ok(confirmationTimer, 'CUB write without a success event must wait for confirmation');
         confirmationTimer.callback();
@@ -320,8 +381,19 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['movies:9001'], undefined,
             'A failed CUB write must not persist an imported card link');
         const failedEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
-        assert.ok(JSON.stringify(failedEvents).includes('favorites.remote_plan_to_watch_add_unconfirmed'),
+        const failedText = JSON.stringify(failedEvents);
+        assert.ok(failedText.includes('favorites.remote_plan_to_watch_add_unconfirmed'),
             'An unconfirmed CUB write must be visible in diagnostics');
+        if (cubFailure) {
+            assert.ok(failedText.includes('favorites.cub_bookmark_api_rejected'),
+                'A rejected CUB API request must be captured');
+            assert.ok(failedText.includes('403'), 'CUB API error status must be retained');
+        }
+        if (cubLimited) {
+            assert.ok(failedText.includes('favorites.cub_bookmark_api_resolved'),
+                'A resolved CUB API response must be captured');
+            assert.ok(failedText.includes('limited'), 'CUB business-limit response must be retained');
+        }
         return { locale, version: versionRuntime[1], cubFailureNotReportedAsImport: true };
     }
     assert.equal(favoriteAddCount, 1, 'New Simkl Plan to Watch item was not added exactly once');
@@ -429,11 +501,13 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         runScenario('en-US', true),
         runScenario('en-US', false, true),
         runScenario('en-US', false, true, true),
-        runScenario('en-US', false, false, false, true)
+        runScenario('en-US', false, false, false, true),
+        runScenario('en-US', false, true, false, false, true),
+        runScenario('en-US', false, false, false, false, false, true)
     ]);
     process.stdout.write('Watchlist remote sync smoke tests passed: ' +
         results.map(result => result.locale + ' v' + result.version + (result.oneTimeUpgradeBootstrap ? ' (upgrade bootstrap)' : '')).join(', ') +
-        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure confirmation, cached import retry without activity changes, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
+        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure and limited-response diagnostics, collision protection, cached import retry without activity changes, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;
