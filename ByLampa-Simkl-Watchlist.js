@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.2.0
+ * @version 0.3.0
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.0';
+    var VERSION = '0.3.0';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -23,6 +23,7 @@
     var watchlistSyncState = {};
     var WATCHLIST_SYNC_TTL_MS = 20000;
     var SIMKL_FAVORITES_SYNC_KEY = 'bylampa_simkl_favorites_sync_v1';
+    var INITIAL_SYNC_PARAM = 'bylampa_simkl_watchlist_initial_sync';
     var SIMKL_ACCOUNT_STATUS_KEY = 'bylampa_simkl_account_status';
     var FAVORITES_SYNC_TTL_MS = 20000;
     var favoritesSyncState = { accountId: '', syncedAt: 0, promise: null };
@@ -62,7 +63,12 @@
             status_read_failed: 'Не удалось получить статус Simkl: ',
             favorites_sync_failed: 'Не удалось синхронизировать Watch Later с Simkl: ',
             favorites_sync_account_unavailable: 'Не удалось определить аккаунт Simkl. Обновите статус аккаунта в настройках и откройте Watch Later повторно.',
-            favorites_sync_complete: 'Watch Later синхронизирован с Simkl. Добавлено: {added}, удалено: {removed}, пропущено: {skipped}.',
+            favorites_sync_complete: 'Начальная синхронизация завершена. В Simkl добавлено: {uploaded}; в Lampa добавлено: {imported}; совпадений: {matched}; сохранено других статусов: {preserved}; пропущено: {skipped}.',
+            initial_sync_name: 'Начальная синхронизация Watch Later',
+            initial_sync_description: 'Однократно сопоставить Lampa Watch Later и Simkl Plan to Watch. Отсутствующие элементы будут добавлены в соответствующий список. Удаление записей в Simkl не выполняется.',
+            initial_sync_already_done: 'Начальная синхронизация для этого аккаунта Simkl уже выполнена.',
+            initial_sync_not_connected: 'Сначала подключите Simkl и обновите статус аккаунта.',
+            initial_sync_failed: 'Начальная синхронизация не завершена. Ошибки записаны в диагностику; действие можно повторить.',
             favorites_to_simkl_failed: 'Не удалось добавить элемент Watch Later в Simkl: ',
             status_loading: 'Получаю статус из Simkl…',
             current_status: 'Текущий статус Simkl',
@@ -108,7 +114,12 @@
             status_read_failed: 'Could not read the Simkl status: ',
             favorites_sync_failed: 'Could not sync Watch Later with Simkl: ',
             favorites_sync_account_unavailable: 'Could not identify the Simkl account. Refresh the account status in settings, then reopen Watch Later.',
-            favorites_sync_complete: 'Watch Later synced with Simkl. Added: {added}, removed: {removed}, skipped: {skipped}.',
+            favorites_sync_complete: 'Initial sync completed. Added to Simkl: {uploaded}; added to Lampa: {imported}; matches: {matched}; other statuses preserved: {preserved}; skipped: {skipped}.',
+            initial_sync_name: 'Initial Watch Later sync',
+            initial_sync_description: 'Compare Lampa Watch Later with Simkl Plan to Watch once. Missing items are added to the corresponding list. No Simkl entries are deleted.',
+            initial_sync_already_done: 'Initial sync has already been completed for this Simkl account.',
+            initial_sync_not_connected: 'Connect Simkl and refresh the account status first.',
+            initial_sync_failed: 'Initial sync did not complete. Errors were logged; you can run it again.'
             favorites_to_simkl_failed: 'Could not add the Watch Later item to Simkl: ',
             status_loading: 'Loading status from Simkl…',
             current_status: 'Current Simkl status',
@@ -358,6 +369,19 @@
             component: SETTINGS_COMPONENT,
             name: 'ByLampa Simkl Watchlist',
             icon: ''
+        });
+
+        api.addParam({
+            component: SETTINGS_COMPONENT,
+            param: { name: INITIAL_SYNC_PARAM, type: 'trigger', default: false },
+            field: {
+                name: tr('initial_sync_name'),
+                description: tr('initial_sync_description')
+            },
+            onChange: function (value) {
+                if (Lampa.Storage) Lampa.Storage.set(INITIAL_SYNC_PARAM, false);
+                if (value === true || value === 'true') runInitialSync();
+            }
         });
 
         api.addParam({
@@ -947,7 +971,8 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             state = {
                 account_id: accountId,
                 links: {},
-                suppressed: []
+                suppressed: [],
+                initial_sync_completed_at: ''
             };
             logEvent('INFO', 'favorites.account_state_initialized', {
                 account_id: accountId
@@ -956,6 +981,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
         if (!isObject(state.links)) state.links = {};
         if (!Array.isArray(state.suppressed)) state.suppressed = [];
+        if (typeof state.initial_sync_completed_at !== 'string') state.initial_sync_completed_at = '';
         return state;
     }
 
@@ -1230,25 +1256,17 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
-    function syncSimklWatchLaterList() {
-        if (!simklApi.isConnected()) return Promise.resolve();
+    function runInitialSync() {
+        if (!simklApi.isConnected()) {
+            notify(tr('initial_sync_not_connected'));
+            return;
+        }
+
         var accountId = currentSimklAccountId();
         if (!accountId) {
-            notify(tr('favorites_sync_account_unavailable'));
-            return Promise.resolve();
+            notify(tr('initial_sync_not_connected'));
+            return;
         }
-
-        if (favoritesSyncState.accountId !== accountId) {
-            favoritesSyncState.accountId = accountId;
-            favoritesSyncState.syncedAt = 0;
-            favoritesSyncState.promise = null;
-        }
-        if (favoritesSyncState.promise) return favoritesSyncState.promise;
-        if (Date.now() - favoritesSyncState.syncedAt < FAVORITES_SYNC_TTL_MS) {
-            return Promise.resolve();
-        }
-
-        ensureSimklWatchlistCacheAccount();
 
         var state;
         try {
@@ -1256,15 +1274,47 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         }
         catch (error) {
             notify(cleanString(error && error.message || error, 220));
-            return Promise.resolve();
+            return;
         }
+
+        if (state.initial_sync_completed_at) {
+            notify(tr('initial_sync_already_done'));
+            return;
+        }
+
+        if (favoritesSyncState.accountId !== accountId) {
+            favoritesSyncState.accountId = accountId;
+            favoritesSyncState.syncedAt = 0;
+            favoritesSyncState.promise = null;
+        }
+        if (favoritesSyncState.promise) return;
+        ensureSimklWatchlistCacheAccount();
 
         var collections = ['shows', 'movies', 'anime'];
         var library = {};
-        var summary = { added: 0, removed: 0, skipped: 0 };
+        var summary = { uploaded: 0, imported: 0, matched: 0, preserved: 0, skipped: 0, failed: 0 };
+        var localCards = favoriteCards();
+        var localTargets = [];
 
-        logEvent('INFO', 'favorites.sync_started', {
-            account_id: accountId
+        localCards.forEach(function (card) {
+            try {
+                var target = simklWatchlistTarget(card);
+                if (!localTargets.some(function (item) {
+                    return simklIdsMatch(item.item.ids, target.item.ids);
+                })) localTargets.push(target);
+            }
+            catch (error) {
+                summary.skipped++;
+                logEvent('DEBUG', 'favorites.initial_sync_local_item_skipped', {
+                    card_id: card && card.id,
+                    message: cleanString(error && error.message || error, 180)
+                });
+            }
+        });
+
+        logEvent('INFO', 'favorites.initial_sync_started', {
+            account_id: accountId,
+            local_count: localTargets.length
         });
 
         var request = collections.reduce(function (promise, collection) {
@@ -1276,79 +1326,70 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         }, Promise.resolve());
 
         favoritesSyncState.promise = request.then(function () {
-            var activePlan = [];
+            var allEntries = [];
             collections.forEach(function (collection) {
                 (library[collection] || []).forEach(function (entry) {
-                    if (!entry || entry.status !== 'plantowatch') return;
                     var media = simklFavoriteMedia(entry);
-                    var key = simklFavoriteKey(collection, entry);
-                    if (!media || !key) {
+                    if (media) allEntries.push({ collection: collection, entry: entry, media: media });
+                });
+            });
+
+            var uploads = [];
+            localTargets.forEach(function (target) {
+                var match = null;
+                for (var i = 0; i < allEntries.length; i++) {
+                    if (simklWatchlistEntryMatches(allEntries[i].entry, target)) {
+                        match = allEntries[i];
+                        break;
+                    }
+                }
+                if (!match) uploads.push(target);
+                else if (match.entry.status === 'plantowatch') summary.matched++;
+                else summary.preserved++;
+            });
+
+            return mapSimklFavorites(uploads, 3, function (target) {
+                var payloadItem = {};
+                Object.keys(target.item).forEach(function (key) { payloadItem[key] = target.item[key]; });
+                payloadItem.to = 'plantowatch';
+                var payload = {};
+                payload[target.collection] = [payloadItem];
+
+                return simklApi.request('POST', '/sync/add-to-list', payload).then(function (result) {
+                    summary.uploaded++;
+                    logEvent('INFO', 'favorites.initial_sync_uploaded', {
+                        collection: target.collection,
+                        ids: target.item.ids,
+                        result: pick(result, ['added', 'not_found', 'already_in_list'])
+                    });
+                }).catch(function (error) {
+                    summary.failed++;
+                    summary.skipped++;
+                    logEvent('WARN', 'favorites.initial_sync_upload_failed', {
+                        collection: target.collection,
+                        ids: target.item.ids,
+                        error: errorDetails(error)
+                    });
+                });
+            }).then(function () {
+                var planItems = [];
+                allEntries.forEach(function (item) {
+                    if (item.entry.status !== 'plantowatch') return;
+                    var key = simklFavoriteKey(item.collection, item.entry);
+                    if (!key) {
                         summary.skipped++;
                         return;
                     }
-                    activePlan.push({
-                        collection: collection,
-                        entry: entry,
-                        media: media,
+                    planItems.push({
+                        collection: item.collection,
+                        entry: item.entry,
+                        media: item.media,
                         key: key
                     });
                 });
-            });
 
-            var activeKeys = {};
-            activePlan.forEach(function (item) { activeKeys[item.key] = true; });
-
-            Object.keys(state.links).forEach(function (key) {
-                if (activeKeys[key]) return;
-                var link = state.links[key];
-                if (link && link.imported) {
-                    var card = findSimklFavoriteCardByLink(link);
-                    favoriteMutation('remove', card || { id: link.lampa_id });
-                    summary.removed++;
-                    logEvent('INFO', 'favorites.imported_item_removed', {
-                        collection: link.collection,
-                        simkl_id: key.split(':').pop(),
-                        lampa_id: link.lampa_id
-                    });
-                }
-                delete state.links[key];
-            });
-
-            state.suppressed = state.suppressed.filter(function (record) {
-                if (!record || !record.active) return true;
-                return activePlan.some(function (item) {
-                    return simklIdsMatch(record.ids || {}, item.media.ids || {});
-                });
-            });
-
-            var cards = favoriteCards();
-            var pending = [];
-            activePlan.forEach(function (item) {
-                if (isSimklFavoriteSuppressed(state, item.media)) {
-                    summary.skipped++;
-                    return;
-                }
-
-                if (state.links[item.key]) return;
-
-                var existing = findSimklFavoriteCard(item.media, item.collection, cards);
-                if (existing) {
-                    state.links[item.key] = {
-                        collection: item.collection,
-                        ids: copySimklIds(item.media.ids),
-                        lampa_id: existing.id,
-                        imported: false
-                    };
-                }
-                else {
-                    pending.push(item);
-                }
-            });
-
-            return mapSimklFavorites(pending, 3, function (item) {
-                return resolveSimklFavoriteCard(item).then(function (card) {
-                    var currentCards = favoriteCards();
-                    var existing = findSimklFavoriteCard(item.media, item.collection, currentCards);
+                return mapSimklFavorites(planItems, 3, function (item) {
+                    var existing = findSimklFavoriteCard(item.media, item.collection, favoriteCards());
                     if (existing) {
                         state.links[item.key] = {
                             collection: item.collection,
@@ -1359,45 +1400,73 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                         return;
                     }
 
-                    favoriteMutation('add', card);
-                    state.links[item.key] = {
-                        collection: item.collection,
-                        ids: copySimklIds(item.media.ids),
-                        lampa_id: card.id,
-                        imported: true
-                    };
-                    summary.added++;
-                    logEvent('INFO', 'favorites.imported_item_added', {
-                        collection: item.collection,
-                        simkl_id: simklItemKey(item.entry),
-                        lampa_id: card.id
-                    });
-                }).catch(function (error) {
-                    summary.skipped++;
-                    logEvent('WARN', 'favorites.import_item_failed', {
-                        collection: item.collection,
-                        simkl_id: simklItemKey(item.entry),
-                        title: cleanString(item.media.title || item.media.name || '', 140),
-                        message: cleanString(error && error.message || error, 220)
+                    if (isSimklFavoriteSuppressed(state, item.media)) {
+                        summary.skipped++;
+                        return;
+                    }
+
+                    return resolveSimklFavoriteCard(item).then(function (card) {
+                        var current = findSimklFavoriteCard(item.media, item.collection, favoriteCards());
+                        if (current) {
+                            state.links[item.key] = {
+                                collection: item.collection,
+                                ids: copySimklIds(item.media.ids),
+                                lampa_id: current.id,
+                                imported: false
+                            };
+                            return;
+                        }
+
+                        favoriteMutation('add', card);
+                        state.links[item.key] = {
+                            collection: item.collection,
+                            ids: copySimklIds(item.media.ids),
+                            lampa_id: card.id,
+                            imported: true
+                        };
+                        summary.imported++;
+                        logEvent('INFO', 'favorites.initial_sync_imported', {
+                            collection: item.collection,
+                            simkl_id: simklItemKey(item.entry),
+                            lampa_id: card.id
+                        });
+                    }).catch(function (error) {
+                        summary.failed++;
+                        summary.skipped++;
+                        logEvent('WARN', 'favorites.initial_sync_import_failed', {
+                            collection: item.collection,
+                            simkl_id: simklItemKey(item.entry),
+                            title: cleanString(item.media.title || item.media.name || '', 140),
+                            error: errorDetails(error)
+                        });
                     });
                 });
             });
         }).then(function () {
+            if (summary.failed === 0) {
+                state.initial_sync_completed_at = new Date().toISOString();
+                state.initial_sync_account_id = accountId;
+            }
             saveSimklFavoritesState(state);
-            favoritesSyncState.syncedAt = Date.now();
+            collections.forEach(function (collection) {
+                clearSimklWatchlistCache({ collection: collection });
+            });
+            favoritesSyncState.syncedAt = 0;
 
-            logEvent('INFO', 'favorites.sync_completed', summary);
-
-            if (summary.added || summary.removed || summary.skipped) {
+            logEvent('INFO', 'favorites.initial_sync_completed', summary);
+            if (summary.failed === 0) {
                 notify(tr('favorites_sync_complete')
-                    .replace('{added}', String(summary.added))
-                    .replace('{removed}', String(summary.removed))
+                    .replace('{uploaded}', String(summary.uploaded))
+                    .replace('{imported}', String(summary.imported))
+                    .replace('{matched}', String(summary.matched))
+                    .replace('{preserved}', String(summary.preserved))
                     .replace('{skipped}', String(summary.skipped)));
             }
+            else notify(tr('initial_sync_failed'));
             return summary;
         }).catch(function (error) {
-            logEvent('WARN', 'favorites.sync_failed', errorDetails(error));
-            notify(tr('favorites_sync_failed') + cleanString(error && error.message || error, 180));
+            logEvent('ERROR', 'favorites.initial_sync_failed', errorDetails(error));
+            notify(tr('initial_sync_failed'));
             throw error;
         }).then(function (result) {
             favoritesSyncState.promise = null;
@@ -1409,7 +1478,6 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
         return favoritesSyncState.promise;
     }
-
 
     function mapSimklFavorites(items, limit, mapper) {
         var index = 0;
@@ -1525,21 +1593,6 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         addSimklFavoriteSuppression(state, target.collection, target.item.ids, active);
         saveSimklFavoritesState(state);
 
-        if (!cached && simklApi.isConnected()) {
-            simklWatchlistSyncCached({ collection: target.collection }).then(function (items) {
-                var currentStatus = simklStatusFromItems(items, target);
-                if (currentStatus === 'plantowatch') {
-                    addSimklFavoriteSuppression(state, target.collection, target.item.ids, true);
-                    saveSimklFavoritesState(state);
-                }
-            }).catch(function (error) {
-                logEvent('WARN', 'favorites.local_remove_status_lookup_failed', {
-                    collection: target.collection,
-                    message: cleanString(error && error.message || error, 180)
-                });
-            });
-        }
-
         logEvent('INFO', 'favorites.local_remove_hidden', {
             collection: target.collection,
             ids: target.item.ids,
@@ -1559,24 +1612,11 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             logEvent('WARN', 'favorites.listener_unavailable', {});
         }
 
-        if (Lampa.Listener && typeof Lampa.Listener.follow === 'function') {
-            Lampa.Listener.follow('activity', function (event) {
-                if (!event || (event.type !== 'start' && event.type !== 'archive') ||
-                    event.component !== 'favorite' || !event.object || event.object.type !== 'wath') return;
-                syncSimklWatchLaterList().catch(function () {});
-            });
-            Lampa.Listener.follow('state:changed', onLampaFavoriteStateChanged);
-        }
-
-        if (isWatchLaterActivityActive()) {
-            setTimeout(function () {
-                if (isWatchLaterActivityActive()) syncSimklWatchLaterList().catch(function () {});
-            }, 0);
-        }
-
-        logEvent('INFO', 'favorites.sync_listener_registered', {});
+        logEvent('INFO', 'favorites.incremental_listener_registered', {
+            direction: 'lampa_to_simkl',
+            event: 'watch_later_add'
+        });
     }
-
 
     function setInstalledPluginName() {
         var plugins = Lampa.Plugins;
