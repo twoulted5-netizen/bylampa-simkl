@@ -26,7 +26,7 @@ function bus() {
     };
 }
 
-async function runScenario(locale, legacyUpgrade, cubSync, cubFailure) {
+async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache) {
     const versionHeader = source.match(/@version\s+([^\s*]+)/);
     const versionRuntime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(versionHeader && versionRuntime, 'Version metadata is missing');
@@ -51,8 +51,10 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure) {
         anime: { all: '2026-12-23T09:00:00Z', watching: null, plantowatch: null, hold: null, completed: null, dropped: null, removed_from_list: null }
     };
     const previousActivities = JSON.parse(JSON.stringify(activities));
-    activities.all = '2026-12-23T11:00:00Z';
-    activities.movies.plantowatch = '2026-12-23T11:00:00Z';
+    if (!retryCache) {
+        activities.all = '2026-12-23T11:00:00Z';
+        activities.movies.plantowatch = '2026-12-23T11:00:00Z';
+    }
 
     const movie = {
         movie: {
@@ -86,6 +88,15 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure) {
             remote_activity_snapshot: previousActivities,
             shows: [], movies: [], anime: []
         });
+    }
+    if (retryCache) {
+        values.get('bylampa_simkl_favorites_sync_v1').links['movies:9001'] = {
+            collection: 'movies',
+            ids: { simkl: 9001, tmdb: 9002 },
+            lampa_id: 9002,
+            imported: true
+        };
+        values.get('bylampa_simkl_remote_watchlist_sync_v1').movies = [movie];
     }
 
     let now = Date.parse('2026-12-23T20:00:00Z');
@@ -273,6 +284,17 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure) {
     resumeTimer.callback();
     await flush();
 
+    if (retryCache) {
+        assert.deepEqual(apiCalls.map(call => call.path), ['/sync/activities'],
+            'A missing local card must be retried from the cached Simkl list even when activity timestamps are unchanged');
+        assert.deepEqual(tmdbCalls, ['movie/9002']);
+        assert.equal(favoriteAddCount, 1, 'Cached Plan to Watch item was not retried exactly once');
+        assert.equal(laterCards.length, 1);
+        assert.equal(laterCards[0].id, 9002);
+        assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['movies:9001'].imported, true);
+        return { locale, version: versionRuntime[1], cachedImportRetriedWithoutActivityChange: true };
+    }
+
     if (legacyUpgrade) {
         assert.deepEqual(apiCalls.filter(call => /^\/sync\/all-items\/(shows|movies|anime)$/.test(call.path))
             .map(call => call.path),
@@ -406,11 +428,12 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure) {
         runScenario('ru_RU'),
         runScenario('en-US', true),
         runScenario('en-US', false, true),
-        runScenario('en-US', false, true, true)
+        runScenario('en-US', false, true, true),
+        runScenario('en-US', false, false, false, true)
     ]);
     process.stdout.write('Watchlist remote sync smoke tests passed: ' +
         results.map(result => result.locale + ' v' + result.version + (result.oneTimeUpgradeBootstrap ? ' (upgrade bootstrap)' : '')).join(', ') +
-        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure confirmation, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
+        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure confirmation, cached import retry without activity changes, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;

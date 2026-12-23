@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.4.6
+ * @version 0.4.7
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.6';
+    var VERSION = '0.4.7';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -1866,6 +1866,28 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
+    function remoteWatchlistCacheNeedsLocalReconciliation(cache) {
+        var state;
+        try {
+            state = simklFavoritesState();
+        }
+        catch (error) {
+            return false;
+        }
+
+        var cards = favoriteCards();
+        return REMOTE_WATCHLIST_TYPES.some(function (collection) {
+            var items = cache && Array.isArray(cache[collection]) ? cache[collection] : [];
+            return items.some(function (entry) {
+                if (!entry || entry.status !== 'plantowatch') return false;
+                var media = simklFavoriteMedia(entry);
+                if (!media || !isObject(media.ids) || isSimklFavoriteSuppressed(state, media)) return false;
+                return !findSimklFavoriteCard(media, collection, cards);
+            });
+        });
+    }
+
+
     function remoteWatchlistInitialSyncCompleted() {
         try {
             var accountId = currentSimklAccountId();
@@ -2427,8 +2449,11 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             var bootstrap = changes.bootstrap || remoteWatchlistNeedsBootstrap(cache);
 
             if (!bootstrap && !changes.globalChanged) {
-                if (remoteWatchlistSyncState.pending && !remoteWatchlistPlaybackActive()) {
-                    return runRemoteWatchLaterSync(remoteWatchlistSyncState.pendingActivities || activities, 'retry');
+                if (remoteWatchlistSyncState.pending || remoteWatchlistCacheNeedsLocalReconciliation(cache)) {
+                    remoteWatchlistSyncState.pending = true;
+                    if (!remoteWatchlistPlaybackActive()) {
+                        return runRemoteWatchLaterSync(remoteWatchlistSyncState.pendingActivities, 'retry');
+                    }
                 }
                 return null;
             }
@@ -2449,8 +2474,11 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     account_id: accountId,
                     reason: 'no_watchlist_bucket_changed'
                 });
-                if (remoteWatchlistSyncState.pending && !remoteWatchlistPlaybackActive()) {
-                    return runRemoteWatchLaterSync(remoteWatchlistSyncState.pendingActivities || activities, 'retry');
+                if (remoteWatchlistSyncState.pending || remoteWatchlistCacheNeedsLocalReconciliation(cache)) {
+                    remoteWatchlistSyncState.pending = true;
+                    if (!remoteWatchlistPlaybackActive()) {
+                        return runRemoteWatchLaterSync(remoteWatchlistSyncState.pendingActivities, 'retry');
+                    }
                 }
                 return null;
             }
