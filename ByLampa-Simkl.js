@@ -2460,7 +2460,7 @@
             disconnectSimkl: disconnectSimkl,
             api: {
                 version: 2,
-                isConnected: function () { return Boolean(getSimklAuth()); }
+                isConnected: function () { return Boolean(getSimklAuth()); },
                 request: simklApiRequest,
                 search: simklApiSearch
             }
