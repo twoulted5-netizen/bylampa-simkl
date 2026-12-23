@@ -342,7 +342,7 @@ async function runScenario(locale) {
                     }
                     if (query.includes('снежная')) {
                         return Promise.resolve([{
-                            title: 'The Snow Queen and the Princess', year: 2023, endpoint_type: 'movies',
+                            title: 'The Snow Queen and the Princess', year: 2022, endpoint_type: 'movies',
                             ids: { simkl_id: 605, slug: 'the-snow-queen-and-the-princess', tmdb: '898230' },
                             all_titles: ['Снежная Королева: Разморозка']
                         }]);
@@ -566,12 +566,14 @@ async function runScenario(locale) {
         'PUB card must be searched by its Russian title');
     assert.ok(requestedTitles.some(title => title.includes('снежная королева')),
         'Snow Queen with an unresolved TMDB ID must be searched by its Russian title');
+    assert.ok(requestedTitles.some(title => title.includes('снежная королева') && !title.includes('2023')),
+        'Snow Queen search must not require Lampa\'s year in the Simkl query');
     assert.equal(favoriteCards.filter(card => card.id === 1889).length, 1,
         'The PUB card must remain as a single Lampa Watch Later entry');
     assert.equal(favoriteCards.filter(card => card.id === 1890).length, 1,
         'The Snow Queen card must remain as a single Lampa Watch Later entry');
     modal.buttons[0].onSelect();
-    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.8/);
+    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.9/);
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
     assert.match(copiedSyncReport, locale === 'ru_RU'
@@ -599,7 +601,7 @@ async function runScenario(locale) {
     assert.equal(linkState.links['movies:602'].imported, true, 'Imported movie ownership was not recorded');
     assert.ok(linkState.initial_sync_completed_at, 'Successful initial sync was not persisted');
     assert.equal(linkState.initial_sync_account_id, '42');
-    assert.equal(linkState.initial_sync_revision, 3, 'Corrective initial sync revision was not persisted');
+    assert.equal(linkState.initial_sync_revision, 4, 'Corrective initial sync revision was not persisted');
     assert.ok(store.get(diagnosticsKey, []).some(item =>
         item.event === 'favorites.initial_sync_revision_reset'),
         'The previous completion marker was not invalidated for the corrective sync');
@@ -726,7 +728,7 @@ async function runScenario(locale) {
     const clearedState = store.get(syncStateKey);
     assert.equal(clearedState.initial_sync_completed_at, '', 'Reset did not clear the completion marker');
     assert.equal(clearedState.initial_sync_account_id, '', 'Reset did not clear the completed account marker');
-    assert.equal(clearedState.initial_sync_revision, 3, 'Reset must retain the sync revision');
+    assert.equal(clearedState.initial_sync_revision, 4, 'Reset must retain the sync revision');
     assert.deepEqual(JSON.parse(JSON.stringify(clearedState.links)), linksBeforeReset,
         'Reset must preserve existing Lampa-Simkl links');
     assert.deepEqual(JSON.parse(JSON.stringify(clearedState.suppressed)), suppressedBeforeReset,
