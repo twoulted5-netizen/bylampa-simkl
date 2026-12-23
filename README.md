@@ -102,15 +102,16 @@ Watchlist uses the main plugin API, does not replace native CUB/Lampa buttons, a
 
 ### Simkl Plan to Watch ↔ Lampa Watch Later
 
-When the built-in **Watch Later** list (`wath`) is opened, Watchlist syncs Simkl items with the `plantowatch` status into the existing Lampa list. It fetches full TMDB cards, so the result remains a native Lampa list: open a card and start playback directly.
+The first comparison is started manually from **ByLampa Simkl Watchlist → Initial Watch Later sync** after connecting Simkl. It compares the existing Lampa Watch Later (`wath`) list with Simkl Plan to Watch:
 
-- Movies, shows, and anime are handled separately. Matching uses TMDB IDs, or IMDb/TVDB IDs when TMDB returns an unambiguous result.
-- Existing Lampa cards are preserved and not duplicated. They are not bulk-uploaded to Simkl on first run; only new Watch Later additions made after this version is installed are sent to Simkl.
-- When an item's Simkl status changes, a card imported by this plugin is removed from Watch Later. Cards that were already in Lampa before import are not removed.
-- Manually removing a card from Watch Later hides it locally; it does not delete the Simkl library entry or watch history. Adding the card again clears the hide and sends it to Simkl as `plantowatch`.
+- Lampa-only items are added to Simkl as `plantowatch`, unless the item already exists in another Simkl status.
+- Simkl Plan to Watch-only items are resolved to full TMDB cards and added to Lampa Watch Later.
+- Matches are left unchanged. Existing Lampa cards are preserved and not duplicated.
+- Movies, shows, and anime are handled separately. Matching uses supported external IDs; IMDb/TVDB IDs are resolved through TMDB only when the result is unambiguous.
+- The initial action is account-scoped and is marked complete only when all API/TMDB operations succeed. If an operation fails, the action can be retried; already completed operations are detected on the next run.
 - Items without usable identifiers or with ambiguous TMDB matches are skipped and recorded in diagnostics.
 
-Synchronization runs when Watch Later is opened or revisited. It uses a local cache and Simkl activity/delta API; there is no continuous background polling.
+After that, synchronization is incremental: adding a card to Lampa Watch Later sends that item to Simkl as `plantowatch`. The plugin does not periodically rescan either list and does not automatically mirror removals. Removing a card from Lampa only changes the local list; it does not delete a Simkl library entry, rating, memo, or history. Changes made directly in Simkl are not automatically reflected in Lampa after the initial import.
 
 The menu also offers **Remove from Simkl** for items already in the library. After confirmation, this removes the title from the library and watch history; Simkl also deletes its rating and memo. This is a destructive removal, not another status.
 
