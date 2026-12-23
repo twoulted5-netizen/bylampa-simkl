@@ -478,7 +478,7 @@ async function runScenario(locale) {
         [1701, 1702],
         'Initial sync batch must include both Lampa-only cards'
     );
-    assert.deepEqual(initialUploads[0].body.shows.map(item => item.ids.tmdb), [1503],
+    assert.deepEqual(JSON.parse(JSON.stringify(initialUploads[0].body.shows.map(item => item.ids.tmdb))), [1503],
         'Choosing Lampa must update the existing Simkl conflict to Plan to Watch');
     assert.equal(favoriteCards.some(card => card.id === 1503), true,
         'Choosing Lampa must keep the card in Lampa Watch Later');
