@@ -243,14 +243,19 @@ async function smoke(languageValue) {
     };
 }
 
-const results = await Promise.all([
-    smoke('en-US'),
-    smoke('ru_RU'),
-    smoke('fr')
-]);
+(async function main() {
+    const results = await Promise.all([
+        smoke('en-US'),
+        smoke('ru_RU'),
+        smoke('fr')
+    ]);
 
-process.stdout.write(
-    'Main plugin smoke tests passed: ' +
-    results.map(item => item.locale + ' (' + item.settings + ' settings)').join(', ') +
-    '; ' + ruKeys.length + ' RU/EN translation keys validated.\n'
-);
+    process.stdout.write(
+        'Main plugin smoke tests passed: ' +
+        results.map(item => item.locale + ' (' + item.settings + ' settings)').join(', ') +
+        '; ' + ruKeys.length + ' RU/EN translation keys validated.\\n'
+    );
+})().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});
