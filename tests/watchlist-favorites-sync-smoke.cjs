@@ -35,6 +35,13 @@ async function runScenario(locale) {
         plan: 'pro',
         checked_at: new RealDate(now).toISOString()
     });
+    store.set('bylampa_simkl_favorites_sync_v1', {
+        account_id: '42',
+        links: {},
+        suppressed: [],
+        initial_sync_completed_at: '2026-12-22T00:00:00.000Z',
+        initial_sync_account_id: '42'
+    });
 
     const activitySnapshot = {
         tv_shows: {
@@ -70,6 +77,10 @@ async function runScenario(locale) {
         show: { ids: { simkl: 501, tmdb: 1501 }, title: 'Imported Show', year: 2020 },
         status: 'plantowatch'
     };
+    const ministryEntry = {
+        show: { ids: { simkl: 502, tmdb: 62099 }, title: 'The Ministry of Time', year: 2015 },
+        status: 'plantowatch'
+    };
     const existingMovieEntry = {
         movie: { ids: { simkl: 601, tmdb: 1601 }, title: 'Existing Movie', year: 2022 },
         status: 'plantowatch'
@@ -79,7 +90,7 @@ async function runScenario(locale) {
         status: 'plantowatch'
     };
     const lists = {
-        shows: [showEntry],
+        shows: [showEntry, ministryEntry],
         movies: [existingMovieEntry, hiddenMovieEntry],
         anime: []
     };
@@ -87,6 +98,8 @@ async function runScenario(locale) {
     const apiCalls = [];
     const tmdbCalls = [];
     const notifications = [];
+    const modalCalls = [];
+    let modalCloseCount = 0;
     let copiedDiagnostics = '';
     const pluginRegistry = [];
     const settingsParams = [];
@@ -107,6 +120,21 @@ async function runScenario(locale) {
         release_date: '2023-03-03',
         year: 2023,
         ids: { tmdb: 1701 }
+    }, {
+        id: 1702,
+        source: 'tmdb',
+        media_type: 'movie',
+        title: 'Resolved Lampa-only Movie',
+        original_title: 'Resolved Lampa-only Movie',
+        release_date: '2023-05-01',
+        year: 2023,
+        ids: { tmdb: 1702 }
+    }, {
+        id: 62099,
+        source: 'cub',
+        name: 'The Ministry of Time',
+        original_name: 'The Ministry of Time',
+        first_air_date: '2015-02-24'
     }, {
         id: 1888,
         source: 'local',
@@ -241,7 +269,10 @@ async function runScenario(locale) {
             show(message) { notifications.push(message); }
         },
         Select: { show() {} },
-        Modal: { open() {}, close() {} }
+        Modal: {
+            open(options) { modalCalls.push(options); },
+            close() { modalCloseCount++; }
+        }
     };
 
     const mainPlugin = {
@@ -265,7 +296,20 @@ async function runScenario(locale) {
                     return Promise.resolve({ [pathType]: JSON.parse(JSON.stringify(lists[pathType])) });
                 }
                 if (method === 'POST' && apiPath === '/sync/add-to-list') {
-                    return Promise.resolve({ added: body && body.movies ? { movies: 1 } : {} });
+                    const movies = Array.isArray(body.movies) ? body.movies : [];
+                    return Promise.resolve({
+                        added: {
+                            movies: movies.filter(item => item.ids && item.ids.tmdb === 1702)
+                                .map(item => ({ ids: item.ids, to: item.to, type: 'movie' })),
+                            shows: [],
+                            anime: []
+                        },
+                        not_found: {
+                            movies: movies.filter(item => item.ids && item.ids.tmdb === 1701),
+                            shows: [],
+                            anime: []
+                        }
+                    });
                 }
                 return Promise.reject(new Error('Unexpected Simkl request: ' + method + ' ' + apiPath));
             }
@@ -280,8 +324,9 @@ async function runScenario(locale) {
         addEventListener() {}
     };
 
-    function jqueryStub() {
+    function jqueryStub(markup) {
         return {
+            markup,
             text(value) {
                 this.textValue = value;
                 return this;
@@ -319,6 +364,10 @@ async function runScenario(locale) {
     const importedMovie = favoriteCards.find(card => card.id === 1602);
     assert.ok(importedShow, 'Simkl Plan to Watch show was not imported into Lampa wath');
     assert.ok(importedMovie, 'Simkl Plan to Watch movie was not imported into Lampa wath');
+    assert.equal(favoriteCards.filter(card => card.id === 62099).length, 1,
+        'The CUB Watch Later card must match its TMDB-backed Simkl item without re-importing');
+    assert.equal(favoriteCards.find(card => card.id === 62099).source, 'cub',
+        'The original CUB bookmark must be preserved instead of replaced by a duplicate TMDB card');
 
     const diagnosticsKey = 'bylampa_simkl_watchlist_diagnostics_v1';
     const skippedCardEvent = store.get(diagnosticsKey, []).find(item =>
@@ -347,6 +396,10 @@ async function runScenario(locale) {
         favoriteCards.length,
         'Diagnostics export must include the current complete Watch Later list'
     );
+    const exportedCubCard = exportedDiagnostics.watch_later_snapshot.entries.find(item => item.lampa_id === 62099);
+    assert.ok(exportedCubCard, 'CUB Watch Later card was omitted from diagnostics');
+    assert.equal(exportedCubCard.ids.tmdb, 62099, 'CUB card ID was not normalized as a TMDB ID');
+    assert.equal(exportedCubCard.has_supported_external_ids, true);
     const exportedNoIdCard = exportedDiagnostics.watch_later_snapshot.entries.find(item => item.lampa_id === 1888);
     assert.ok(exportedNoIdCard, 'Watch Later snapshot omitted the card without external IDs');
     assert.equal(exportedNoIdCard.title, 'Local Card Without External IDs');
@@ -363,11 +416,35 @@ async function runScenario(locale) {
     assert.ok(favoriteCards.some(card => card.id === 1701), 'Lampa-only card was removed during initial sync');
     assert.equal(favoriteCards.filter(card => card.id === 1601).length, 1, 'Pre-existing Lampa entry was duplicated');
     assert.ok(tmdbCalls.includes('find/tt0000602?external_source=imdb_id'), 'TMDB external-ID lookup was not used');
-    assert.equal(
-        apiCalls.filter(call => call.method === 'POST' && call.path === '/sync/add-to-list').length,
-        1,
-        'Initial sync must upload the existing Lampa-only item once, without echoing Simkl imports'
+    const initialUploads = apiCalls.filter(call => call.method === 'POST' && call.path === '/sync/add-to-list');
+    assert.equal(initialUploads.length, 1,
+        'Initial sync must use one batch request, without echoing Simkl imports');
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(initialUploads[0].body.movies.map(item => item.ids.tmdb).sort())),
+        [1701, 1702],
+        'Initial sync batch must include both Lampa-only cards'
     );
+    const uploadResult = store.get(diagnosticsKey, []).find(item =>
+        item.event === 'favorites.initial_sync_upload_result');
+    assert.ok(uploadResult, 'Batched Simkl result was not recorded');
+    assert.equal(uploadResult.details.added, 1, 'Only the actually added Simkl item should count as uploaded');
+    assert.equal(uploadResult.details.not_found, 1, 'Simkl not_found item was not detected');
+
+    assert.equal(modalCalls.length, 1, 'Initial sync must open a persistent result modal');
+    const modal = modalCalls[0];
+    assert.equal(modal.title, locale === 'ru_RU'
+        ? 'Синхронизация завершена с пропусками'
+        : 'Sync completed with skipped items');
+    assert.equal(modal.buttons[0].name, locale === 'ru_RU' ? 'Закрыть' : 'Close');
+    assert.match(modal.html.markup, /Lampa-only Movie/);
+    assert.match(modal.html.markup, /Local Card Without External IDs/);
+    const ministryMatch = store.get(diagnosticsKey, []).find(item =>
+        item.event === 'favorites.initial_sync_local_matched' &&
+        item.details.local_card && item.details.local_card.lampa_id === 62099);
+    assert.ok(ministryMatch, 'The CUB Watch Later card was not matched to the existing Simkl show');
+    assert.equal(ministryMatch.details.collection, 'shows');
+    modal.buttons[0].onSelect();
+    assert.equal(modalCloseCount, 1, 'The explicit modal close button must close the result window');
 
     const syncStateKey = 'bylampa_simkl_favorites_sync_v1';
     const simklCache = store.get('bylampa_simkl_watchlist_cache_v1');
@@ -384,6 +461,12 @@ async function runScenario(locale) {
     assert.equal(linkState.links['movies:602'].imported, true, 'Imported movie ownership was not recorded');
     assert.ok(linkState.initial_sync_completed_at, 'Successful initial sync was not persisted');
     assert.equal(linkState.initial_sync_account_id, '42');
+    assert.equal(linkState.initial_sync_revision, 2, 'Corrective initial sync revision was not persisted');
+    assert.ok(store.get(diagnosticsKey, []).some(item =>
+        item.event === 'favorites.initial_sync_revision_reset'),
+        'The previous completion marker was not invalidated for the corrective sync');
+    assert.equal(linkState.links['shows:502'].imported, false,
+        'The existing CUB bookmark must be linked as pre-existing, not recorded as a new import');
 
     const manualCard = {
         id: 1777,
@@ -465,6 +548,9 @@ async function runScenario(locale) {
         locale,
         version: runtime[1],
         imported: 2,
+        cubBookmarkMatched: true,
+        batchUploadAndNotFound: true,
+        resultModal: true,
         preservedPreExisting: true,
         externalIdResolution: true,
         manualAddSyncedToSimkl: true,
