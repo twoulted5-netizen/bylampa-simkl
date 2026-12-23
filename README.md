@@ -13,7 +13,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 | Component | Version | Purpose |
 |---|---:|---|
 | **ByLampa ↔ Simkl** | `0.2.23` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
-| **ByLampa Simkl Watchlist** | `0.4.2` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
+| **ByLampa Simkl Watchlist** | `0.4.3` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
@@ -115,7 +115,7 @@ The first comparison is started manually from **ByLampa Simkl Watchlist → Init
 
 After that, synchronization is incremental: adding a card to Lampa Watch Later sends that item to Simkl as `plantowatch`. The plugin does not periodically rescan either list and does not automatically mirror removals. Removing a card from Lampa only changes the local list; it does not delete a Simkl library entry, rating, memo, or history. Changes made directly in Simkl are not automatically reflected in Lampa after the initial import.
 
-The menu also offers **Remove from Simkl** for items already in the library. After confirmation, this removes the title from the library and watch history; Simkl also deletes its rating and memo. This is a destructive removal, not another status.
+The menu also offers **Remove from Simkl** for items already in the library. After confirmation, this removes the title from the library and watch history; Simkl also deletes its rating and memo. The matching Lampa Watch Later card and local link are removed only after Simkl confirms the deletion. Cancelling or a failed Simkl request leaves the Lampa card untouched. This is a destructive removal, not another status.
 
 ### Watchlist diagnostics
 
