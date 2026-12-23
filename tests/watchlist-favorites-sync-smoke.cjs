@@ -317,10 +317,11 @@ async function runScenario(locale) {
 
     const syncStateKey = 'bylampa_simkl_favorites_sync_v1';
     const simklCache = store.get('bylampa_simkl_watchlist_cache_v1');
-    assert.ok(Array.isArray(simklCache.movies), 'Movie list cache was overwritten by its activity snapshot');
-    assert.ok(Array.isArray(simklCache.anime), 'Anime list cache was overwritten by its activity snapshot');
-    assert.ok(simklCache.activity_movies && typeof simklCache.activity_movies === 'object', 'Movie activity snapshot was not stored separately');
-    assert.ok(simklCache.activity_anime && typeof simklCache.activity_anime === 'object', 'Anime activity snapshot was not stored separately');
+    assert.equal(simklCache.movies, undefined, 'Initial sync must invalidate the stale movie list cache');
+    assert.equal(simklCache.shows, undefined, 'Initial sync must invalidate the stale show list cache');
+    assert.equal(simklCache.anime, undefined, 'Initial sync must invalidate the stale anime list cache');
+    assert.equal(simklCache.activity_movies, undefined, 'Initial sync must invalidate stale movie activity snapshots');
+    assert.equal(simklCache.activity_anime, undefined, 'Initial sync must invalidate stale anime activity snapshots');
 
     const linkState = store.get(syncStateKey);
     assert.equal(linkState.account_id, '42');
