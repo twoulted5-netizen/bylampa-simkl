@@ -119,7 +119,7 @@
             initial_sync_description: 'Compare Lampa Watch Later with Simkl Plan to Watch once. Missing items are added to the corresponding list. No Simkl entries are deleted.',
             initial_sync_already_done: 'Initial sync has already been completed for this Simkl account.',
             initial_sync_not_connected: 'Connect Simkl and refresh the account status first.',
-            initial_sync_failed: 'Initial sync did not complete. Errors were logged; you can run it again.'
+            initial_sync_failed: 'Initial sync did not complete. Errors were logged; you can run it again.',
             favorites_to_simkl_failed: 'Could not add the Watch Later item to Simkl: ',
             status_loading: 'Loading status from Simkl…',
             current_status: 'Current Simkl status',
