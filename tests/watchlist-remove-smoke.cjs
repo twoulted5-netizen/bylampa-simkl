@@ -177,7 +177,8 @@ async function runScenario(locale) {
         Lampa,
         $: jqueryStub,
         console,
-        setTimeout(callback) {
+        setTimeout(callback, delay) {
+            if (delay >= 1000) return { unref() {} };
             callback();
             return 1;
         },

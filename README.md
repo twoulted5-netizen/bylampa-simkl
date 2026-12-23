@@ -13,7 +13,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 | Component | Version | Purpose |
 |---|---:|---|
 | **ByLampa ↔ Simkl** | `0.2.23` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
-| **ByLampa Simkl Watchlist** | `0.4.4` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
+| **ByLampa Simkl Watchlist** | `0.4.5` | Manage Simkl statuses and periodically mirror Simkl Plan to Watch changes into Lampa Watch Later. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
@@ -77,7 +77,7 @@ Configure the threshold with **Порог завершения в Simkl** (Russi
 
 ### Not implemented yet
 
-Full reverse synchronization of statuses, watch history, and playback position **from Simkl to ByLampa** is not implemented yet. The Watchlist companion is an exception: it imports Simkl Plan to Watch into Lampa Watch Later (`wath`) and sends new additions to that Lampa list back to Simkl.
+Full reverse synchronization of all statuses, watch history, and playback position **from Simkl to ByLampa** is not implemented yet. The Watchlist companion supports a bidirectional exception: Simkl Plan to Watch ↔ Lampa Watch Later (`wath`).
 
 ## Watchlist: manage Simkl statuses
 
@@ -113,7 +113,13 @@ The first comparison is started manually from **ByLampa Simkl Watchlist → Init
 - The initial action is account-scoped and is marked complete only when all API/TMDB operations succeed. If an operation fails, the action can be retried; already completed operations are detected on the next run.
 - Cards without supported external IDs, and cards whose supplied IDs do not match an existing Simkl library entry, can be resolved through Simkl's localized title aliases. Matching requires an exact normalized title and a release year within one calendar year; exact-year results take priority, and ambiguous matches are left unresolved. Successful title resolution replaces stale local IDs with canonical IDs returned by Simkl. If the Search API request fails, the sync aborts before applying changes and remains retryable.
 
-After that, synchronization is incremental: adding a card to Lampa Watch Later sends that item to Simkl as `plantowatch`. The plugin does not periodically rescan either list and does not automatically mirror removals. Removing a card from Lampa only changes the local list; it does not delete a Simkl library entry, rating, memo, or history. Changes made directly in Simkl are not automatically reflected in Lampa after the initial import.
+After the initial comparison, Lampa additions are still sent to Simkl incrementally. The reverse direction now runs automatically while Lampa is open: the plugin checks `GET /sync/activities` every 20 minutes, once shortly after startup, and on application focus when at least 15 minutes have elapsed since the previous check. It first compares the global activity timestamp, then checks only the watchlist-related activity buckets. A relevant status change fetches the multi-type delta from `/sync/all-items?date_from=...`; a change to `removed_from_list` triggers an additional ID-only list request to identify deletions.
+
+During video playback, the plugin sends only the small `/sync/activities` check. It does not download lists, resolve TMDB cards, or modify Lampa favorites while the player is open. Relevant changes detected during playback are held until the player closes; the delta fetch and Later update then run. Outside playback, detected changes can be applied immediately. No requests run while Lampa is closed; the startup check catches up on the next launch. A transient API or TMDB error leaves reconciliation pending for a later retry.
+
+Accounts whose initial comparison was completed by version 0.4.4 or earlier need a one-time full cache bootstrap after upgrading, because those versions did not retain the complete library snapshot for delta synchronization. It is deferred until the player closes when playback is active; subsequent checks use the incremental delta only. New initial comparisons in 0.4.5 retain their Phase 1 lists and snapshot, so they do not need this second pull.
+
+A Simkl item with `plantowatch` is added to Lampa Later if there is no matching card; existing matching cards are reused. A linked card is removed from Later when its Simkl status changes away from `plantowatch` or the item is removed from the Simkl library. Locally hidden items remain suppressed and are not re-imported automatically. Removing a card manually from Lampa only changes the local list; it does not delete a Simkl library entry, rating, memo, or history. Reverse sync mutations are local-only and are not echoed back to Simkl.
 
 Status changes made through the Lampa Watchlist menu keep Watch Later aligned with `plantowatch`: every other status removes the linked card, and switching back to `plantowatch` restores it. This does not remove the title from the Simkl library. The menu also offers **Remove from Simkl** for items already in the library. After confirmation, this removes the title from the library and watch history; Simkl also deletes its rating and memo. The matching Lampa Watch Later card and local link are removed only after Simkl confirms the deletion. Cancelling or a failed Simkl request leaves the Lampa card untouched. This is a destructive removal, not another status.
 

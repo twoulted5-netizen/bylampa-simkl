@@ -52,6 +52,7 @@ async function runScenario(locale) {
     });
 
     const activitySnapshot = {
+        all: '2026-12-23T00:05:00Z',
         tv_shows: {
             all: '2026-12-23T00:00:00Z',
             plantowatch: '2026-12-23T00:01:00Z',
@@ -598,7 +599,7 @@ async function runScenario(locale) {
     assert.equal(favoriteCards.filter(card => card.id === 1067207).length, 1,
         'The Snow Queen card must remain as a single Lampa Watch Later entry');
     modal.buttons[0].onSelect();
-    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.4\.4/);
+    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.4\.5/);
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
     assert.match(copiedSyncReport, locale === 'ru_RU'
@@ -613,11 +614,37 @@ async function runScenario(locale) {
 
     const syncStateKey = 'bylampa_simkl_favorites_sync_v1';
     const simklCache = store.get('bylampa_simkl_watchlist_cache_v1');
-    assert.equal(simklCache.movies, undefined, 'Initial sync must invalidate the stale movie list cache');
-    assert.equal(simklCache.shows, undefined, 'Initial sync must invalidate the stale show list cache');
-    assert.equal(simklCache.anime, undefined, 'Initial sync must invalidate the stale anime list cache');
-    assert.equal(simklCache.activity_movies, undefined, 'Initial sync must invalidate stale movie activity snapshots');
-    assert.equal(simklCache.activity_anime, undefined, 'Initial sync must invalidate stale anime activity snapshots');
+    assert.equal(simklCache.movies.length, 5,
+        'Initial sync must preserve the five movies pulled before initial-sync uploads');
+    assert.equal(simklCache.shows.length, lists.shows.length,
+        'Initial sync must preserve the full show list for incremental reverse sync');
+    assert.equal(simklCache.anime.length, lists.anime.length,
+        'Initial sync must preserve the full anime list for incremental reverse sync');
+    const remoteSyncCache = store.get('bylampa_simkl_remote_watchlist_sync_v1');
+    assert.equal(remoteSyncCache.account_id, '42');
+    assert.equal(remoteSyncCache.remote_activity_snapshot.all, activitySnapshot.all,
+        'Initial sync must persist an independent global activity snapshot for the reverse-sync poller');
+    assert.equal(remoteSyncCache.movies.length, 5);
+    assert.equal(remoteSyncCache.shows.length, lists.shows.length);
+    assert.equal(remoteSyncCache.anime.length, lists.anime.length);
+    assert.equal(simklCache.activity_movies.plantowatch, activitySnapshot.movies.plantowatch,
+        'Initial sync must persist the movie activity snapshot');
+    assert.deepEqual(JSON.parse(JSON.stringify(simklCache.activity_anime)),
+        JSON.parse(JSON.stringify(activitySnapshot.anime)),
+        'Initial sync must persist the anime activity snapshot');
+    assert.equal(apiCalls.filter(call => call.method === 'GET' && call.path === '/sync/activities').length, 1,
+        'Initial sync must obtain one global activities snapshot before all three full collection pulls');
+    assert.deepEqual(
+        apiCalls.filter(call => call.method === 'GET' && call.path.indexOf('/sync/all-items/') === 0)
+            .map(call => call.path),
+        ['/sync/all-items/shows', '/sync/all-items/movies', '/sync/all-items/anime'],
+        'Initial full collection pulls must run sequentially in documented order');
+    assert.deepEqual(
+        apiCalls.filter(call => call.method === 'GET' &&
+            (call.path === '/sync/activities' || /^\/sync\/all-items\/(shows|movies|anime)$/.test(call.path)))
+            .map(call => call.path),
+        ['/sync/activities', '/sync/all-items/shows', '/sync/all-items/movies', '/sync/all-items/anime'],
+        'The initial activity snapshot must be taken before the sequential full pulls');
 
     const linkState = store.get(syncStateKey);
     assert.equal(linkState.account_id, '42');
@@ -813,7 +840,7 @@ async function runScenario(locale) {
     process.stdout.write(
         'Watchlist Favorites sync smoke tests passed: ' +
         results.map(item => item.locale).join(', ') +
-        '. Manual initial reconciliation, one-time account guard, no activity-triggered full scans, incremental add, local hide and no automatic Simkl-to-Lampa deletion verified.\n'
+        '. Manual Phase 1 snapshot, sequential full pulls, one-time account guard, incremental Lampa add, and local hide without Simkl deletion verified.\n'
     );
 })().catch(error => {
     console.error(error);

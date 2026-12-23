@@ -1,14 +1,15 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.4.4
+ * @version 0.4.5
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.4';
+    var VERSION = '0.4.5';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
+    var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
     var PLUGIN_ID = 'bylampa_simkl_watchlist';
     var PLUGIN_NAME = 'ByLampa Simkl Watchlist v' + VERSION;
@@ -31,6 +32,23 @@
     var favoritesSyncState = { accountId: '', syncedAt: 0, promise: null };
     var favoriteMutationDepth = 0;
     var favoriteRefreshTimer = null;
+    var REMOTE_WATCHLIST_SYNC_INTERVAL_MS = 20 * 60 * 1000;
+    var REMOTE_WATCHLIST_RESUME_DELAY_MS = 1800;
+    var REMOTE_WATCHLIST_MIN_POLL_INTERVAL_MS = 15 * 60 * 1000;
+    var REMOTE_WATCHLIST_TYPES = ['shows', 'movies', 'anime'];
+    var remoteWatchlistSyncState = {
+        pollTimer: null,
+        resumeTimer: null,
+        playerActive: false,
+        playerStateKnown: false,
+        pending: false,
+        pendingActivities: null,
+        checking: false,
+        applying: false,
+        lastPollAt: 0,
+        accountId: '',
+        promise: null
+    };
 
     var TEXT = {
         ru: {
@@ -802,7 +820,7 @@ function currentSimklAccountId() {
         if (String(cache.account_id || '') === accountId) return false;
 
         var previousAccountId = cache.account_id || '';
-        ['shows', 'movies', 'anime', 'tv_shows', 'activity_tv_shows', 'activity_movies', 'activity_anime'].forEach(function (key) {
+        ['shows', 'movies', 'anime', 'tv_shows', 'activity_tv_shows', 'activity_movies', 'activity_anime', 'remote_activity_snapshot'].forEach(function (key) {
             delete cache[key];
         });
         cache.account_id = accountId;
@@ -1728,6 +1746,727 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             if (simklIdsMatch(ids, target.item.ids)) return ids;
         }
         return rows.length === 1 ? responseItemIds(rows[0]) : null;
+    }
+
+
+    function remoteWatchlistCache() {
+        var accountId = currentSimklAccountId();
+        if (!accountId) throw new Error(tr('favorites_sync_account_unavailable'));
+        var cache = Lampa.Storage.get(REMOTE_WATCHLIST_SYNC_CACHE_KEY, {});
+        if (!isObject(cache) || String(cache.account_id || '') !== accountId) {
+            cache = {
+                account_id: accountId,
+                remote_activity_snapshot: null,
+                shows: [],
+                movies: [],
+                anime: []
+            };
+            Lampa.Storage.set(REMOTE_WATCHLIST_SYNC_CACHE_KEY, cache);
+            logEvent('INFO', 'favorites.remote_cache_initialized', { account_id: accountId });
+        }
+        return cache;
+    }
+
+
+    function remoteWatchlistInitialSyncCompleted() {
+        try {
+            var accountId = currentSimklAccountId();
+            if (!accountId) return false;
+            var state = Lampa.Storage.get(SIMKL_FAVORITES_SYNC_KEY, {});
+            return Boolean(isObject(state) && String(state.account_id || '') === accountId &&
+                state.initial_sync_completed_at &&
+                String(state.initial_sync_account_id || state.account_id || '') === accountId &&
+                (parseInteger(state.initial_sync_revision) || 0) >= INITIAL_SYNC_REVISION);
+        }
+        catch (error) {
+            return false;
+        }
+    }
+
+
+    function remoteWatchlistPlaybackActive() {
+        if (remoteWatchlistSyncState.playerStateKnown) return Boolean(remoteWatchlistSyncState.playerActive);
+        try {
+            return Boolean(Lampa.Player && typeof Lampa.Player.playdata === 'function' && Lampa.Player.playdata());
+        }
+        catch (error) {
+            return false;
+        }
+    }
+
+
+    function remoteWatchlistNeedsBootstrap(cache) {
+        var value = cache || remoteWatchlistCache();
+        if (!isObject(value.remote_activity_snapshot)) return true;
+        return REMOTE_WATCHLIST_TYPES.some(function (type) {
+            return !Array.isArray(value[type]);
+        });
+    }
+
+
+    function remoteWatchlistActivityChanges(activities, previous) {
+        var result = { bootstrap: false, globalChanged: false, listChanged: false, removedChanged: false };
+        if (!isObject(activities)) {
+            throw new Error('Simkl activities response is invalid.');
+        }
+        if (!isObject(previous)) {
+            result.bootstrap = true;
+            return result;
+        }
+        if (!previous.all) {
+            if (activities.all) result.bootstrap = true;
+            return result;
+        }
+        if (!activities.all) {
+            throw new Error('Simkl activities global timestamp unexpectedly became empty.');
+        }
+        if (activities.all === previous.all) return result;
+        result.globalChanged = true;
+
+        var statusKeys = ['watching', 'plantowatch', 'hold', 'completed', 'dropped'];
+        REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+            var block = simklWatchlistBlock(type);
+            var before = isObject(previous[block]) ? previous[block] : {};
+            var after = activities && isObject(activities[block]) ? activities[block] : {};
+            if (statusKeys.some(function (key) {
+                return (after[key] || null) !== (before[key] || null);
+            })) result.listChanged = true;
+            if ((after.removed_from_list || null) !== (before.removed_from_list || null)) {
+                result.removedChanged = true;
+            }
+        });
+        return result;
+    }
+
+
+    function mergeRemoteWatchlistItems(previousItems, deltaItems) {
+        var byId = {};
+        (Array.isArray(previousItems) ? previousItems : []).forEach(function (entry, index) {
+            var key = simklItemKey(entry);
+            if (key) byId[key] = entry;
+            else byId['legacy:' + index] = entry;
+        });
+        (Array.isArray(deltaItems) ? deltaItems : []).forEach(function (entry, index) {
+            var key = simklItemKey(entry);
+            if (key) byId[key] = entry;
+            else byId['delta:' + index] = entry;
+        });
+        return Object.keys(byId).map(function (key) { return byId[key]; });
+    }
+
+
+    function requestRemoteWatchlistData(path) {
+        if (remoteWatchlistPlaybackActive()) return Promise.resolve({ deferred: true });
+        return simklApi.request('GET', path).then(function (response) {
+            if (remoteWatchlistPlaybackActive()) return { deferred: true };
+            return { response: response || {} };
+        });
+    }
+
+
+    function saveInitialSimklWatchlistCache(library, activities) {
+        if (!isObject(activities)) {
+            throw new Error('Cannot save the initial Simkl cache without an activities snapshot.');
+        }
+        var cache = remoteWatchlistCache();
+        var legacy = simklWatchlistCache();
+        cache.remote_activity_snapshot = JSON.parse(JSON.stringify(activities));
+        REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+            var items = Array.isArray(library && library[type]) ? library[type] : [];
+            var block = simklWatchlistBlock(type);
+            var snapshot = activities && isObject(activities[block]) ? activities[block] : {};
+            cache[type] = items;
+            legacy[type] = items;
+            cache[simklWatchlistSnapshotKey(type)] = snapshot;
+            legacy[simklWatchlistSnapshotKey(type)] = snapshot;
+            var state = watchlistSyncState[type] || { items: null, syncedAt: 0, promise: null };
+            state.items = items;
+            state.syncedAt = Date.now();
+            state.promise = null;
+            watchlistSyncState[type] = state;
+        });
+        Lampa.Storage.set(REMOTE_WATCHLIST_SYNC_CACHE_KEY, cache);
+        Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, legacy);
+        logEvent('INFO', 'favorites.initial_sync_cache_saved', {
+            global_all: activities.all,
+            counts: {
+                shows: cache.shows.length,
+                movies: cache.movies.length,
+                anime: cache.anime.length
+            }
+        });
+    }
+
+
+    function setRemoteWatchlistCache(cache, activities) {
+        var latest = isObject(cache) ? cache : remoteWatchlistCache();
+        latest.remote_activity_snapshot = JSON.parse(JSON.stringify(activities || {}));
+        REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+            var block = simklWatchlistBlock(type);
+            latest[simklWatchlistSnapshotKey(type)] = activities && isObject(activities[block])
+                ? activities[block]
+                : {};
+            var state = watchlistSyncState[type] || { items: null, syncedAt: 0, promise: null };
+            state.items = Array.isArray(latest[type]) ? latest[type] : [];
+            state.syncedAt = Date.now();
+            state.promise = null;
+            watchlistSyncState[type] = state;
+        });
+        Lampa.Storage.set(REMOTE_WATCHLIST_SYNC_CACHE_KEY, latest);
+        var legacy = simklWatchlistCache();
+        REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+            legacy[type] = latest[type];
+            legacy[simklWatchlistSnapshotKey(type)] = latest[simklWatchlistSnapshotKey(type)];
+        });
+        Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, legacy);
+    }
+
+
+    function syncRemoteWatchlistData(activities) {
+        var accountId = currentSimklAccountId();
+        var cache = remoteWatchlistCache();
+        var previous = isObject(cache.remote_activity_snapshot) ? cache.remote_activity_snapshot : null;
+        var changes = remoteWatchlistActivityChanges(activities, previous);
+        var bootstrap = changes.bootstrap || remoteWatchlistNeedsBootstrap(cache);
+        var working = {};
+        REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+            working[type] = Array.isArray(cache[type]) ? cache[type].slice() : [];
+        });
+
+        var request = Promise.resolve();
+        if (bootstrap) {
+            // Simkl requires the first multi-type library read to be sequential.
+            REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+                request = request.then(function () {
+                    if (remoteWatchlistPlaybackActive()) return { deferred: true };
+                    return requestRemoteWatchlistData('/sync/all-items/' + type).then(function (result) {
+                        if (result.deferred) return result;
+                        working[type] = result.response && Array.isArray(result.response[type])
+                            ? result.response[type]
+                            : [];
+                    });
+                });
+            });
+        }
+        else if (changes.listChanged) {
+            var deltaPath = '/sync/all-items' + (previous.all
+                ? '?date_from=' + encodeURIComponent(previous.all)
+                : '');
+            request = request.then(function () {
+                return requestRemoteWatchlistData(deltaPath);
+            }).then(function (result) {
+                if (result.deferred) return result;
+                REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+                    var delta = result.response && result.response[type];
+                    if (Array.isArray(delta)) working[type] = mergeRemoteWatchlistItems(working[type], delta);
+                });
+            });
+        }
+
+        if (!bootstrap && changes.removedChanged) {
+            request = request.then(function () {
+                return requestRemoteWatchlistData('/sync/all-items?extended=simkl_ids_only');
+            }).then(function (result) {
+                if (result.deferred) return result;
+                REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+                    var ids = {};
+                    var rows = result.response && Array.isArray(result.response[type]) ? result.response[type] : [];
+                    rows.forEach(function (entry) {
+                        var key = simklItemKey(entry);
+                        if (key) ids[key] = true;
+                    });
+                    working[type] = working[type].filter(function (entry) {
+                        var key = simklItemKey(entry);
+                        return Boolean(key && ids[key]);
+                    });
+                });
+            });
+        }
+
+        return request.then(function (result) {
+            if (result && result.deferred || remoteWatchlistPlaybackActive()) {
+                remoteWatchlistSyncState.pending = true;
+                remoteWatchlistSyncState.pendingActivities = activities;
+                logEvent('INFO', 'favorites.remote_sync_deferred_for_playback', {
+                    account_id: accountId,
+                    reason: 'playback_started_during_fetch'
+                });
+                return { deferred: true };
+            }
+            if (currentSimklAccountId() !== accountId) {
+                throw new Error('Simkl account changed during reverse synchronization.');
+            }
+
+            var latestCache = remoteWatchlistCache();
+            REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+                latestCache[type] = working[type];
+            });
+            setRemoteWatchlistCache(latestCache, activities);
+
+            logEvent('INFO', 'favorites.remote_delta_loaded', {
+                account_id: accountId,
+                bootstrap: bootstrap,
+                list_changed: changes.listChanged,
+                removed_changed: changes.removedChanged,
+                counts: {
+                    shows: working.shows.length,
+                    movies: working.movies.length,
+                    anime: working.anime.length
+                }
+            });
+            return { deferred: false, cache: latestCache, bootstrap: bootstrap };
+        });
+    }
+
+
+    function remoteLinkCollectionMatches(key, link, collection) {
+        return Boolean(link && (link.collection === collection ||
+            (!link.collection && String(key).indexOf(collection + ':') === 0)));
+    }
+
+
+    function findRemoteEntryForLink(link, items) {
+        for (var i = 0; Array.isArray(items) && i < items.length; i++) {
+            var media = simklFavoriteMedia(items[i]);
+            if (media && simklIdsMatch(media.ids || {}, link && link.ids || {})) return items[i];
+        }
+        return null;
+    }
+
+
+    function saveRemoteSimklFavoriteLink(state, collection, entry, card, imported) {
+        var media = simklFavoriteMedia(entry);
+        var ids = copySimklIds(media && media.ids || {});
+        var key = simklFavoriteKey(collection, entry);
+        if (!key) key = collection + ':local:' + String(card && card.id);
+        var previousImported = null;
+        var duplicateKeys = [];
+
+        Object.keys(state.links).forEach(function (existingKey) {
+            var link = state.links[existingKey];
+            if (!link || !remoteLinkCollectionMatches(existingKey, link, collection)) return;
+            var sameCard = card && card.id !== null && typeof card.id !== 'undefined' &&
+                String(link.lampa_id) === String(card.id);
+            var sameIds = simklIdsMatch(link.ids || {}, ids);
+            if (!sameCard && !sameIds) return;
+            if (existingKey === key) previousImported = link.imported === true;
+            else duplicateKeys.push(existingKey);
+        });
+
+        duplicateKeys.forEach(function (existingKey) { delete state.links[existingKey]; });
+        state.links[key] = {
+            collection: collection,
+            ids: ids,
+            lampa_id: card && card.id,
+            imported: typeof imported === 'boolean' ? imported : Boolean(previousImported)
+        };
+    }
+
+
+    function reconcileRemoteWatchLaterCollection(state, collection, items, summary) {
+        var cards = favoriteCards();
+        var linkKeys = Object.keys(state.links);
+
+        linkKeys.forEach(function (key) {
+            var link = state.links[key];
+            if (!remoteLinkCollectionMatches(key, link, collection)) return;
+            var currentEntry = findRemoteEntryForLink(link, items);
+            if (currentEntry && currentEntry.status === 'plantowatch') return;
+
+            var linkedCard = findSimklFavoriteCardByLink(link, cards);
+            if (linkedCard) {
+                try {
+                    favoriteMutation('remove', linkedCard);
+                    summary.removed++;
+                    logEvent('INFO', 'favorites.remote_plan_to_watch_removed', {
+                        collection: collection,
+                        ids: copySimklIds(link.ids || {}),
+                        lampa_id: linkedCard.id,
+                        reason: currentEntry ? 'status_changed' : 'removed_from_simkl'
+                    });
+                }
+                catch (error) {
+                    summary.failed++;
+                    logEvent('WARN', 'favorites.remote_lampa_remove_failed', {
+                        collection: collection,
+                        ids: copySimklIds(link.ids || {}),
+                        message: cleanString(error && error.message || error, 180)
+                    });
+                    return;
+                }
+            }
+            delete state.links[key];
+        });
+
+        var planItems = (Array.isArray(items) ? items : []).filter(function (entry) {
+            return entry && entry.status === 'plantowatch' && simklFavoriteMedia(entry);
+        });
+
+        return planItems.reduce(function (promise, entry) {
+            return promise.then(function () {
+                if (remoteWatchlistPlaybackActive()) {
+                    summary.failed++;
+                    remoteWatchlistSyncState.pending = true;
+                    return;
+                }
+
+                var media = simklFavoriteMedia(entry);
+                if (!media || !isObject(media.ids)) return;
+                if (isSimklFavoriteSuppressed(state, media)) {
+                    logEvent('DEBUG', 'favorites.remote_plan_to_watch_suppressed', {
+                        collection: collection,
+                        ids: copySimklIds(media.ids)
+                    });
+                    return;
+                }
+
+                var existing = findSimklFavoriteCard(media, collection, favoriteCards());
+                if (existing) {
+                    saveRemoteSimklFavoriteLink(state, collection, entry, existing, undefined);
+                    return;
+                }
+
+                var expectedLinkKey = simklFavoriteKey(collection, entry);
+                var linkedCard = null;
+                var linkedImported = false;
+                Object.keys(state.links).some(function (linkKey) {
+                    var link = state.links[linkKey];
+                    if (!remoteLinkCollectionMatches(linkKey, link, collection)) return false;
+                    if (linkKey !== expectedLinkKey && !simklIdsMatch(link.ids || {}, media.ids || {})) return false;
+                    linkedCard = findSimklFavoriteCardByLink(link, favoriteCards());
+                    if (linkedCard) {
+                        linkedImported = link.imported === true;
+                        return true;
+                    }
+                    return false;
+                });
+                if (linkedCard) {
+                    saveRemoteSimklFavoriteLink(state, collection, entry, linkedCard, linkedImported);
+                    return;
+                }
+
+                return resolveSimklFavoriteCard({ collection: collection, entry: entry }).then(function (card) {
+                    if (remoteWatchlistPlaybackActive()) {
+                        summary.failed++;
+                        remoteWatchlistSyncState.pending = true;
+                        return;
+                    }
+
+                    var current = findSimklFavoriteCard(media, collection, favoriteCards());
+                    if (current) {
+                        saveRemoteSimklFavoriteLink(state, collection, entry, current, false);
+                        return;
+                    }
+
+                    favoriteMutation('add', card);
+                    saveRemoteSimklFavoriteLink(state, collection, entry, card, true);
+                    summary.added++;
+                    logEvent('INFO', 'favorites.remote_plan_to_watch_imported', {
+                        collection: collection,
+                        simkl_id: simklItemKey(entry),
+                        title: cleanString(media.title || media.name || card.title || card.name || '', 180),
+                        lampa_id: card.id
+                    });
+                }).catch(function (error) {
+                    summary.failed++;
+                    logEvent('WARN', 'favorites.remote_plan_to_watch_import_failed', {
+                        collection: collection,
+                        simkl_id: simklItemKey(entry),
+                        title: cleanString(media.title || media.name || '', 180),
+                        error: errorDetails(error)
+                    });
+                });
+            });
+        }, Promise.resolve());
+    }
+
+
+    function reconcileRemoteWatchLaterFromCache() {
+        if (remoteWatchlistPlaybackActive()) {
+            remoteWatchlistSyncState.pending = true;
+            return Promise.resolve({ deferred: true });
+        }
+        var state;
+        var cache = remoteWatchlistCache();
+        try {
+            state = simklFavoritesState();
+        }
+        catch (error) {
+            return Promise.reject(error);
+        }
+
+        var summary = { added: 0, removed: 0, failed: 0 };
+        return REMOTE_WATCHLIST_TYPES.reduce(function (promise, collection) {
+            return promise.then(function () {
+                if (remoteWatchlistPlaybackActive()) {
+                    summary.failed++;
+                    remoteWatchlistSyncState.pending = true;
+                    return;
+                }
+                return reconcileRemoteWatchLaterCollection(state, collection,
+                    Array.isArray(cache[collection]) ? cache[collection] : [], summary);
+            });
+        }, Promise.resolve()).then(function () {
+            saveSimklFavoritesState(state);
+            if (summary.added || summary.removed) refreshWatchLaterActivity();
+            remoteWatchlistSyncState.pending = summary.failed > 0;
+            if (!remoteWatchlistSyncState.pending) remoteWatchlistSyncState.pendingActivities = null;
+            logEvent(summary.failed ? 'WARN' : 'INFO', 'favorites.remote_sync_reconciled', {
+                account_id: currentSimklAccountId(),
+                added: summary.added,
+                removed: summary.removed,
+                failed: summary.failed
+            });
+            return summary;
+        });
+    }
+
+
+    function runRemoteWatchLaterSync(activities, reason) {
+        if (remoteWatchlistPlaybackActive()) {
+            remoteWatchlistSyncState.pending = true;
+            if (activities) remoteWatchlistSyncState.pendingActivities = activities;
+            return Promise.resolve({ deferred: true });
+        }
+        if (remoteWatchlistSyncState.applying) return remoteWatchlistSyncState.promise || Promise.resolve();
+        if (!remoteWatchlistInitialSyncCompleted() || !simklApi.isConnected()) return Promise.resolve();
+
+        var accountId = currentSimklAccountId();
+        remoteWatchlistSyncState.applying = true;
+        logEvent('INFO', 'favorites.remote_sync_started', {
+            account_id: accountId,
+            reason: reason || 'activity_poll',
+            has_activity_snapshot: Boolean(activities)
+        });
+
+        var request = activities
+            ? syncRemoteWatchlistData(activities)
+            : Promise.resolve({ deferred: false, cache: remoteWatchlistCache(), retry_only: true });
+
+        remoteWatchlistSyncState.promise = request.then(function (result) {
+            if (result && result.deferred) {
+                remoteWatchlistSyncState.pending = true;
+                if (activities) remoteWatchlistSyncState.pendingActivities = activities;
+                return result;
+            }
+            if (currentSimklAccountId() !== accountId || remoteWatchlistPlaybackActive()) {
+                remoteWatchlistSyncState.pending = true;
+                if (activities) remoteWatchlistSyncState.pendingActivities = activities;
+                return { deferred: true };
+            }
+            if (activities) remoteWatchlistSyncState.pendingActivities = null;
+            return reconcileRemoteWatchLaterFromCache();
+        }).catch(function (error) {
+            remoteWatchlistSyncState.pending = true;
+            if (activities) remoteWatchlistSyncState.pendingActivities = activities;
+            logEvent('WARN', 'favorites.remote_sync_failed', {
+                account_id: accountId,
+                http_status: error && error.status || 0,
+                api_code: error && error.apiCode || '',
+                message: cleanString(error && error.message || error, 180)
+            });
+            return { failed: true, error: error };
+        }).then(function (result) {
+            remoteWatchlistSyncState.applying = false;
+            remoteWatchlistSyncState.promise = null;
+            return result;
+        }, function (error) {
+            remoteWatchlistSyncState.applying = false;
+            remoteWatchlistSyncState.promise = null;
+            throw error;
+        });
+
+        return remoteWatchlistSyncState.promise;
+    }
+
+
+    function pollRemoteWatchLater(reason) {
+        if (remoteWatchlistSyncState.checking || remoteWatchlistSyncState.applying ||
+            favoritesSyncState.promise || !simklApi.isConnected() ||
+            !remoteWatchlistInitialSyncCompleted()) return Promise.resolve();
+
+        var accountId = currentSimklAccountId();
+        if (!accountId) return Promise.resolve();
+        if (reason !== 'startup' && remoteWatchlistSyncState.lastPollAt &&
+            Date.now() - remoteWatchlistSyncState.lastPollAt < REMOTE_WATCHLIST_MIN_POLL_INTERVAL_MS) {
+            return Promise.resolve();
+        }
+        if (remoteWatchlistSyncState.accountId !== accountId) {
+            remoteWatchlistSyncState.accountId = accountId;
+            remoteWatchlistSyncState.pending = false;
+            remoteWatchlistSyncState.pendingActivities = null;
+            remoteWatchlistSyncState.lastPollAt = 0;
+        }
+
+        remoteWatchlistSyncState.checking = true;
+        return simklApi.request('GET', '/sync/activities').then(function (activities) {
+            remoteWatchlistSyncState.lastPollAt = Date.now();
+            var cache = remoteWatchlistCache();
+            var previous = isObject(cache.remote_activity_snapshot) ? cache.remote_activity_snapshot : null;
+            var changes = remoteWatchlistActivityChanges(activities, previous);
+            var bootstrap = changes.bootstrap || remoteWatchlistNeedsBootstrap(cache);
+
+            if (!bootstrap && !changes.globalChanged) {
+                if (remoteWatchlistSyncState.pending && !remoteWatchlistPlaybackActive()) {
+                    return runRemoteWatchLaterSync(remoteWatchlistSyncState.pendingActivities || activities, 'retry');
+                }
+                return null;
+            }
+            if (!bootstrap && !changes.listChanged && !changes.removedChanged) {
+                cache.remote_activity_snapshot = JSON.parse(JSON.stringify(activities));
+                REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+                    var block = simklWatchlistBlock(type);
+                    cache[simklWatchlistSnapshotKey(type)] = activities[block] || {};
+                });
+                Lampa.Storage.set(REMOTE_WATCHLIST_SYNC_CACHE_KEY, cache);
+                var legacyCache = simklWatchlistCache();
+                REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+                    var block = simklWatchlistBlock(type);
+                    legacyCache[simklWatchlistSnapshotKey(type)] = activities[block] || {};
+                });
+                Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, legacyCache);
+                logEvent('DEBUG', 'favorites.remote_activity_snapshot_advanced', {
+                    account_id: accountId,
+                    reason: 'no_watchlist_bucket_changed'
+                });
+                if (remoteWatchlistSyncState.pending && !remoteWatchlistPlaybackActive()) {
+                    return runRemoteWatchLaterSync(remoteWatchlistSyncState.pendingActivities || activities, 'retry');
+                }
+                return null;
+            }
+
+            if (bootstrap || changes.listChanged || changes.removedChanged) {
+                remoteWatchlistSyncState.pending = true;
+                remoteWatchlistSyncState.pendingActivities = activities;
+                logEvent('INFO', 'favorites.remote_changes_detected', {
+                    account_id: accountId,
+                    bootstrap: bootstrap,
+                    list_changed: changes.listChanged,
+                    removed_changed: changes.removedChanged,
+                    reason: reason || 'interval'
+                });
+            }
+
+            if (remoteWatchlistSyncState.pending && !remoteWatchlistPlaybackActive()) {
+                return runRemoteWatchLaterSync(remoteWatchlistSyncState.pendingActivities || activities, reason || 'activity_poll');
+            }
+            if (remoteWatchlistSyncState.pending && remoteWatchlistPlaybackActive()) {
+                logEvent('INFO', 'favorites.remote_changes_waiting_for_player', {
+                    account_id: accountId,
+                    reason: reason || 'interval'
+                });
+            }
+            return null;
+        }).catch(function (error) {
+            logEvent('WARN', 'favorites.remote_activity_check_failed', {
+                account_id: accountId,
+                http_status: error && error.status || 0,
+                api_code: error && error.apiCode || '',
+                message: cleanString(error && error.message || error, 180)
+            });
+            return null;
+        }).then(function (result) {
+            remoteWatchlistSyncState.checking = false;
+            return result;
+        }, function (error) {
+            remoteWatchlistSyncState.checking = false;
+            throw error;
+        });
+    }
+
+
+    function scheduleRemoteWatchLaterPoll() {
+        if (remoteWatchlistSyncState.pollTimer !== null) {
+            clearTimeout(remoteWatchlistSyncState.pollTimer);
+        }
+        remoteWatchlistSyncState.pollTimer = setTimeout(function () {
+            remoteWatchlistSyncState.pollTimer = null;
+            pollRemoteWatchLater('interval').then(function () {
+                scheduleRemoteWatchLaterPoll();
+            });
+        }, REMOTE_WATCHLIST_SYNC_INTERVAL_MS);
+        if (remoteWatchlistSyncState.pollTimer && typeof remoteWatchlistSyncState.pollTimer.unref === 'function') {
+            remoteWatchlistSyncState.pollTimer.unref();
+        }
+    }
+
+
+    function onRemoteWatchLaterPlayerStart() {
+        remoteWatchlistSyncState.playerStateKnown = true;
+        remoteWatchlistSyncState.playerActive = true;
+        if (remoteWatchlistSyncState.resumeTimer !== null) {
+            clearTimeout(remoteWatchlistSyncState.resumeTimer);
+            remoteWatchlistSyncState.resumeTimer = null;
+        }
+        logEvent('DEBUG', 'favorites.remote_player_started', {});
+    }
+
+
+    function onRemoteWatchLaterPlayerEnd() {
+        if (remoteWatchlistSyncState.playerStateKnown && !remoteWatchlistSyncState.playerActive &&
+            remoteWatchlistSyncState.resumeTimer === null) return;
+        if (remoteWatchlistSyncState.resumeTimer !== null) {
+            clearTimeout(remoteWatchlistSyncState.resumeTimer);
+        }
+        remoteWatchlistSyncState.resumeTimer = setTimeout(function () {
+            remoteWatchlistSyncState.resumeTimer = null;
+            remoteWatchlistSyncState.playerStateKnown = true;
+            remoteWatchlistSyncState.playerActive = false;
+            if (remoteWatchlistSyncState.pending) {
+                // Apply the most recent snapshot observed during playback without another API poll.
+                runRemoteWatchLaterSync(remoteWatchlistSyncState.pendingActivities, 'player_closed');
+            }
+            else if (!remoteWatchlistSyncState.lastPollAt ||
+                Date.now() - remoteWatchlistSyncState.lastPollAt >= REMOTE_WATCHLIST_SYNC_INTERVAL_MS) {
+                pollRemoteWatchLater('player_closed');
+            }
+        }, REMOTE_WATCHLIST_RESUME_DELAY_MS);
+    }
+
+
+    function registerRemoteWatchLaterSync() {
+        if (Lampa.Player && Lampa.Player.listener &&
+            typeof Lampa.Player.listener.follow === 'function') {
+            Lampa.Player.listener.follow('start', onRemoteWatchLaterPlayerStart);
+            Lampa.Player.listener.follow('external', onRemoteWatchLaterPlayerStart);
+            Lampa.Player.listener.follow('destroy', onRemoteWatchLaterPlayerEnd);
+            Lampa.Player.listener.follow('close', onRemoteWatchLaterPlayerEnd);
+        }
+        else {
+            logEvent('WARN', 'favorites.remote_player_listener_unavailable', {});
+        }
+
+        if (window && typeof window.addEventListener === 'function') {
+            window.addEventListener('focus', function () {
+                var playbackStillActive = Boolean(Lampa.Player &&
+                    typeof Lampa.Player.playdata === 'function' && Lampa.Player.playdata());
+                if (remoteWatchlistSyncState.playerActive && !playbackStillActive) {
+                    remoteWatchlistSyncState.playerStateKnown = true;
+                    remoteWatchlistSyncState.playerActive = false;
+                    if (remoteWatchlistSyncState.pending) {
+                        runRemoteWatchLaterSync(remoteWatchlistSyncState.pendingActivities, 'player_focus');
+                        return;
+                    }
+                }
+                if (!remoteWatchlistSyncState.lastPollAt ||
+                    Date.now() - remoteWatchlistSyncState.lastPollAt >= REMOTE_WATCHLIST_MIN_POLL_INTERVAL_MS) {
+                    pollRemoteWatchLater('app_focus');
+                }
+            });
+        }
+
+        if (!remoteWatchlistSyncState.playerStateKnown && remoteWatchlistPlaybackActive()) {
+            remoteWatchlistSyncState.playerActive = true;
+        }
+        scheduleRemoteWatchLaterPoll();
+        var startupPollTimer = setTimeout(function () {
+            pollRemoteWatchLater('startup');
+        }, 5000);
+        if (startupPollTimer && typeof startupPollTimer.unref === 'function') startupPollTimer.unref();
+        logEvent('INFO', 'favorites.remote_sync_registered', {
+            interval_ms: REMOTE_WATCHLIST_SYNC_INTERVAL_MS,
+            playback_policy: 'activities_only_during_playback'
+        });
     }
 
 
@@ -2661,13 +3400,25 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             local_without_supported_ids: summary.local_unsupported
         });
 
-        var request = collections.reduce(function (promise, collection) {
-            return promise.then(function () {
-                return simklWatchlistSyncCached({ collection: collection }).then(function (items) {
-                    library[collection] = items;
+        var initialActivities = null;
+        var request = simklApi.request('GET', '/sync/activities').then(function (activities) {
+            if (!isObject(activities)) {
+                throw new Error('Simkl activities response is invalid.');
+            }
+            initialActivities = activities;
+
+            // Phase 1: take one global snapshot, then pull each collection sequentially.
+            // Keep all results in memory until every full pull has succeeded.
+            return collections.reduce(function (promise, collection) {
+                return promise.then(function () {
+                    return simklApi.request('GET', '/sync/all-items/' + collection).then(function (response) {
+                        library[collection] = response && Array.isArray(response[collection])
+                            ? response[collection]
+                            : [];
+                    });
                 });
-            });
-        }, Promise.resolve());
+            }, Promise.resolve());
+        });
 
         favoritesSyncState.promise = request.then(function () {
             var allEntries = [];
@@ -2909,12 +3660,18 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 state.initial_sync_completed_at = new Date().toISOString();
                 state.initial_sync_account_id = accountId;
                 state.initial_sync_revision = INITIAL_SYNC_REVISION;
+                saveInitialSimklWatchlistCache(library, initialActivities);
+            }
+            else {
+                collections.forEach(function (collection) {
+                    clearSimklWatchlistCache({ collection: collection });
+                });
+                var incompleteCache = simklWatchlistCache();
+                delete incompleteCache.remote_activity_snapshot;
+                Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, incompleteCache);
+                favoritesSyncState.syncedAt = 0;
             }
             saveSimklFavoritesState(state);
-            collections.forEach(function (collection) {
-                clearSimklWatchlistCache({ collection: collection });
-            });
-            favoritesSyncState.syncedAt = 0;
 
             logEvent('INFO', 'favorites.initial_sync_completed', summary);
             showInitialSyncResult(summary, issues);
@@ -3285,6 +4042,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         registerMenu();
         registerSimklWatchLaterSync();
         registerFullButton();
+        registerRemoteWatchLaterSync();
         window[READY_FLAG] = {
             version: VERSION,
             state: 'initialized',

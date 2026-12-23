@@ -1,0 +1,387 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.resolve(process.argv[2]), 'utf8');
+const realSetTimeout = setTimeout;
+
+async function flush() {
+    for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+}
+
+function bus() {
+    const handlers = Object.create(null);
+    return {
+        follow(types, callback) {
+            String(types).split(',').forEach(type => {
+                (handlers[type] || (handlers[type] = [])).push(callback);
+            });
+        },
+        send(type, event) {
+            (handlers[type] || []).slice().forEach(callback => callback(event));
+        }
+    };
+}
+
+async function runScenario(locale, legacyUpgrade) {
+    const versionHeader = source.match(/@version\s+([^\s*]+)/);
+    const versionRuntime = source.match(/var VERSION = '([^']+)';/);
+    assert.ok(versionHeader && versionRuntime, 'Version metadata is missing');
+    assert.equal(versionHeader[1], versionRuntime[1]);
+
+    const values = new Map();
+    values.set('language', locale);
+    values.set('bylampa_simkl_account_status', { account_id: 42, plan: 'pro' });
+    values.set('bylampa_simkl_favorites_sync_v1', {
+        account_id: '42',
+        links: {},
+        suppressed: [{ collection: 'movies', ids: { simkl: 9003, tmdb: 9004 }, active: true }],
+        initial_sync_completed_at: '2026-12-20T12:00:00.000Z',
+        initial_sync_account_id: '42',
+        initial_sync_revision: 5
+    });
+
+    let activities = {
+        all: '2026-12-23T10:00:00Z',
+        tv_shows: { all: '2026-12-23T09:00:00Z', watching: null, plantowatch: null, hold: null, completed: null, dropped: null, removed_from_list: null },
+        movies: { all: '2026-12-23T09:30:00Z', watching: null, plantowatch: '2026-12-23T09:30:00Z', hold: null, completed: null, dropped: null, removed_from_list: null },
+        anime: { all: '2026-12-23T09:00:00Z', watching: null, plantowatch: null, hold: null, completed: null, dropped: null, removed_from_list: null }
+    };
+    const previousActivities = JSON.parse(JSON.stringify(activities));
+    activities.all = '2026-12-23T11:00:00Z';
+    activities.movies.plantowatch = '2026-12-23T11:00:00Z';
+
+    const movie = {
+        movie: {
+            ids: { simkl: 9001, tmdb: 9002 },
+            title: 'Remote Planned Movie',
+            original_title: 'Remote Planned Movie',
+            year: 2024
+        },
+        status: 'plantowatch'
+    };
+    const hiddenMovie = {
+        movie: {
+            ids: { simkl: 9003, tmdb: 9004 },
+            title: 'Locally Hidden Movie',
+            original_title: 'Locally Hidden Movie',
+            year: 2023
+        },
+        status: 'plantowatch'
+    };
+    let deltaItems = { shows: [], movies: [movie, hiddenMovie], anime: [] };
+    values.set('bylampa_simkl_watchlist_cache_v1', {
+        remote_activity_snapshot: previousActivities,
+        activity_tv_shows: previousActivities.tv_shows,
+        activity_movies: previousActivities.movies,
+        activity_anime: previousActivities.anime,
+        shows: [], movies: [], anime: []
+    });
+    if (!legacyUpgrade) {
+        values.set('bylampa_simkl_remote_watchlist_sync_v1', {
+            account_id: '42',
+            remote_activity_snapshot: previousActivities,
+            shows: [], movies: [], anime: []
+        });
+    }
+
+    let now = Date.parse('2026-12-23T20:00:00Z');
+    class FakeDate extends Date {
+        constructor(...args) { super(...(args.length ? args : [now])); }
+        static now() { return now; }
+    }
+
+    const apiCalls = [];
+    const tmdbCalls = [];
+    const laterCards = [];
+    const favoriteListener = bus();
+    const appListener = bus();
+    const playerListener = bus();
+    const scheduled = [];
+    let playerData = null;
+    let favoriteAddCount = 0;
+    let favoriteRemoveCount = 0;
+
+    function testSetTimeout(callback, delay) {
+        if (delay === 1200000 || delay === 1800 || delay === 5000) {
+            const timer = { callback, delay, unref() {} };
+            scheduled.push(timer);
+            return timer;
+        }
+        return realSetTimeout(callback, delay);
+    }
+
+    const Favorite = {
+        listener: favoriteListener,
+        get(params) {
+            return params && params.type === 'wath' ? laterCards.slice() : [];
+        },
+        add(type, card) {
+            assert.equal(type, 'wath');
+            if (!laterCards.some(item => String(item.id) === String(card.id))) {
+                laterCards.push(card);
+                favoriteAddCount++;
+            }
+            favoriteListener.send('add', { where: type, card });
+        },
+        remove(type, card) {
+            assert.equal(type, 'wath');
+            const index = laterCards.findIndex(item => String(item.id) === String(card.id));
+            if (index >= 0) {
+                laterCards.splice(index, 1);
+                favoriteRemoveCount++;
+            }
+            favoriteListener.send('remove', { where: type, method: 'id', card });
+        }
+    };
+
+    const Lampa = {
+        Storage: {
+            get(key, fallback) { return values.has(key) ? values.get(key) : fallback; },
+            set(key, value) { values.set(key, value); }
+        },
+        SettingsApi: {
+            removeComponent() {},
+            addComponent() {},
+            addParam() {},
+            getParam() { return []; }
+        },
+        Manifest: { plugins: [] },
+        Listener: appListener,
+        Favorite,
+        Player: {
+            listener: playerListener,
+            playdata() { return playerData; }
+        },
+        Activity: { active() { return null; } },
+        Api: {
+            sources: {
+                tmdb: {
+                    get(method, params, oncomplete, onerror) {
+                        tmdbCalls.push(method);
+                        if (method === 'movie/9002') {
+                            oncomplete({
+                                id: 9002,
+                                source: 'tmdb',
+                                media_type: 'movie',
+                                title: 'Remote Planned Movie',
+                                original_title: 'Remote Planned Movie',
+                                release_date: '2024-06-01'
+                            });
+                        }
+                        else onerror(new Error('Unexpected TMDB request: ' + method));
+                    }
+                }
+            }
+        },
+        Noty: { show() {} },
+        Select: { show() {} },
+        Controller: { enabled() { return { name: 'content' }; }, toggle() {} },
+        Modal: { open() {}, close() {} }
+    };
+
+    const mainPlugin = {
+        api: {
+            version: 2,
+            isConnected() { return true; },
+            search() { return Promise.resolve([]); },
+            request(method, apiPath) {
+                apiCalls.push({ method, path: apiPath });
+                if (method === 'GET' && apiPath === '/sync/activities') {
+                    return Promise.resolve(JSON.parse(JSON.stringify(activities)));
+                }
+                if (method === 'GET' && /^\/sync\/all-items\/(shows|movies|anime)$/.test(apiPath)) {
+                    const type = apiPath.split('/').pop();
+                    return Promise.resolve({ [type]: JSON.parse(JSON.stringify(deltaItems[type])) });
+                }
+                if (method === 'GET' && apiPath.indexOf('/sync/all-items?date_from=') === 0) {
+                    return Promise.resolve(JSON.parse(JSON.stringify(deltaItems)));
+                }
+                if (method === 'GET' && apiPath === '/sync/all-items?extended=simkl_ids_only') {
+                    const ids = {};
+                    Object.keys(deltaItems).forEach(type => {
+                        ids[type] = deltaItems[type].map(entry => {
+                            const media = entry.movie || entry.show || entry.anime;
+                            return { [entry.movie ? 'movie' : entry.show ? 'show' : 'anime']: { ids: { simkl: media.ids.simkl } } };
+                        });
+                    });
+                    return Promise.resolve(ids);
+                }
+                return Promise.reject(new Error('Unexpected Simkl request: ' + method + ' ' + apiPath));
+            }
+        }
+    };
+
+    const quietConsole = { log() {}, warn() {}, error() {} };
+    const window = {
+        Lampa,
+        __bylampaSimkl: mainPlugin,
+        appready: true,
+        console: quietConsole,
+        addEventListener() {}
+    };
+    const context = {
+        window,
+        Lampa,
+        $: function () { return { text() { return this; } }; },
+        console: quietConsole,
+        Date: FakeDate,
+        setTimeout: testSetTimeout,
+        clearTimeout() {}
+    };
+
+    vm.runInNewContext(source, context, { timeout: 3000 });
+    await new Promise(resolve => realSetTimeout(resolve, 950));
+    assert.equal(window.__bylampa_simkl_watchlist_plugin.state, 'initialized');
+
+    const pollTimer = scheduled.find(timer => timer.delay === 1200000);
+    assert.ok(pollTimer, '20-minute remote activity poll was not scheduled');
+    playerData = { title: 'Currently Playing' };
+    playerListener.send('start', {});
+    pollTimer.callback();
+    await flush();
+
+    assert.deepEqual(
+        apiCalls.map(call => call.path),
+        ['/sync/activities'],
+        'During playback the plugin must issue only the light activity request'
+    );
+    assert.equal(tmdbCalls.length, 0, 'TMDB resolution must not run during playback');
+    assert.equal(laterCards.length, 0, 'Lampa Later must not be modified during playback');
+
+    playerData = null;
+    playerListener.send('destroy', {});
+    const resumeTimer = scheduled.filter(timer => timer.delay === 1800).pop();
+    assert.ok(resumeTimer, 'Player close must schedule deferred reconciliation');
+    resumeTimer.callback();
+    await flush();
+
+    if (legacyUpgrade) {
+        assert.deepEqual(apiCalls.filter(call => /^\/sync\/all-items\/(shows|movies|anime)$/.test(call.path))
+            .map(call => call.path),
+            ['/sync/all-items/shows', '/sync/all-items/movies', '/sync/all-items/anime'],
+            'An account upgraded from v0.4.4 must create one full baseline after playback');
+        assert.equal(apiCalls.some(call => call.path.indexOf('/sync/all-items?date_from=') === 0), false,
+            'The upgrade baseline must not also request a delta');
+    }
+    else {
+        assert.ok(apiCalls.some(call => call.path === '/sync/all-items?date_from=2026-12-23T10%3A00%3A00Z'),
+            'After playback the plugin must request the global multi-type delta from the saved timestamp');
+        assert.equal(apiCalls.some(call => /^\/sync\/all-items\/(shows|movies|anime)$/.test(call.path)), false,
+            'Delta sync must not download three separate full collection lists');
+    }
+    assert.deepEqual(tmdbCalls, ['movie/9002']);
+    assert.equal(favoriteAddCount, 1, 'New Simkl Plan to Watch item was not added exactly once');
+    assert.equal(laterCards.length, 1);
+    assert.equal(laterCards[0].id, 9002);
+    assert.equal(tmdbCalls.includes('movie/9004'), false,
+        'A locally suppressed Simkl item must not be resolved or re-imported');
+
+    const syncState = values.get('bylampa_simkl_favorites_sync_v1');
+    const remoteCache = values.get('bylampa_simkl_remote_watchlist_sync_v1');
+    assert.equal(remoteCache.movies.length, 2, 'The independent remote cache must contain the merged movie list');
+    assert.equal(remoteCache.remote_activity_snapshot.all, activities.all,
+        'The global activity snapshot must advance only after the delta is committed');
+    assert.equal(syncState.links['movies:9001'].lampa_id, 9002);
+    assert.equal(syncState.links['movies:9001'].imported, true);
+    assert.equal(apiCalls.some(call => call.method === 'POST'), false,
+        'Reverse synchronization must not echo imported items back to Simkl');
+
+    // A local card-status operation may invalidate the legacy per-card cache.
+    // The independent reverse-sync baseline must survive and prevent another full pull.
+    values.set('bylampa_simkl_watchlist_cache_v1', { account_id: '42' });
+    now += 16 * 60 * 1000;
+    const unchangedPoll = scheduled.filter(timer => timer.delay === 1200000).pop();
+    const callsBeforeUnchangedPoll = apiCalls.length;
+    unchangedPoll.callback();
+    await flush();
+    const unchangedCalls = apiCalls.slice(callsBeforeUnchangedPoll);
+    assert.deepEqual(unchangedCalls.map(call => call.path), ['/sync/activities'],
+        'Unchanged Simkl state must not trigger a list pull, even when the legacy per-card cache is invalidated');
+
+    activities = JSON.parse(JSON.stringify(activities));
+    activities.all = '2026-12-23T12:00:00Z';
+    activities.movies.plantowatch = '2026-12-23T12:00:00Z';
+    activities.movies.completed = '2026-12-23T12:00:00Z';
+    deltaItems = {
+        shows: [],
+        movies: [{
+            movie: {
+                ids: { simkl: 9001, tmdb: 9002 },
+                title: 'Remote Planned Movie',
+                original_title: 'Remote Planned Movie',
+                year: 2024
+            },
+            status: 'completed'
+        }, hiddenMovie],
+        anime: []
+    };
+    now += 16 * 60 * 1000;
+    const nextPoll = scheduled.filter(timer => timer.delay === 1200000).pop();
+    assert.ok(nextPoll, 'Next periodic poll was not scheduled');
+    nextPoll.callback();
+    await flush();
+
+    assert.equal(favoriteRemoveCount, 1, 'Leaving Plan to Watch on Simkl must remove the linked Lampa Later card');
+    assert.equal(laterCards.length, 0);
+    assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['movies:9001'], undefined,
+        'The obsolete local link must be removed after Simkl status change');
+
+    activities = JSON.parse(JSON.stringify(activities));
+    activities.all = '2026-12-23T13:00:00Z';
+    activities.movies.plantowatch = '2026-12-23T13:00:00Z';
+    deltaItems = { shows: [], movies: [movie, hiddenMovie], anime: [] };
+    now += 16 * 60 * 1000;
+    const replanPoll = scheduled.filter(timer => timer.delay === 1200000).pop();
+    assert.ok(replanPoll);
+    replanPoll.callback();
+    await flush();
+    assert.equal(favoriteAddCount, 2, 'Re-adding Plan to Watch remotely must import the item again');
+    assert.equal(laterCards.length, 1);
+
+    activities = JSON.parse(JSON.stringify(activities));
+    activities.all = '2026-12-23T14:00:00Z';
+    activities.movies.removed_from_list = '2026-12-23T14:00:00Z';
+    deltaItems = { shows: [], movies: [], anime: [] };
+    now += 16 * 60 * 1000;
+    const deletePoll = scheduled.filter(timer => timer.delay === 1200000).pop();
+    assert.ok(deletePoll);
+    deletePoll.callback();
+    await flush();
+    assert.ok(apiCalls.some(call => call.path === '/sync/all-items?extended=simkl_ids_only'),
+        'A changed removed_from_list marker must trigger an ID-only reconciliation request');
+    assert.equal(favoriteRemoveCount, 2, 'Removing the item from the Simkl library must remove its linked Later card');
+    assert.equal(laterCards.length, 0);
+    assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['movies:9001'], undefined);
+    assert.equal(apiCalls.some(call => call.method === 'POST'), false);
+
+    return {
+        locale,
+        version: versionRuntime[1],
+        activitiesOnlyDuringPlayback: true,
+        deltaAppliedAfterPlayerClose: !legacyUpgrade,
+        oneTimeUpgradeBootstrap: Boolean(legacyUpgrade),
+        laterCardImported: true,
+        remoteStatusChangeRemovesLater: true,
+        remoteLibraryDeletionRemovesLater: true,
+        localSuppressionPreserved: true,
+        noEchoToSimkl: true
+    };
+}
+
+(async function main() {
+    const results = await Promise.all([
+        runScenario('en-US'),
+        runScenario('ru_RU'),
+        runScenario('en-US', true)
+    ]);
+    process.stdout.write('Watchlist remote sync smoke tests passed: ' +
+        results.map(result => result.locale + ' v' + result.version + (result.oneTimeUpgradeBootstrap ? ' (upgrade bootstrap)' : '')).join(', ') +
+        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
+})().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});
