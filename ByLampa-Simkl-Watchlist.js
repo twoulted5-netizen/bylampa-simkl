@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.3.7
+ * @version 0.3.8
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.3.7';
+    var VERSION = '0.3.8';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -25,7 +25,7 @@
     var SIMKL_FAVORITES_SYNC_KEY = 'bylampa_simkl_favorites_sync_v1';
     var INITIAL_SYNC_PARAM = 'bylampa_simkl_watchlist_initial_sync';
     var RESET_INITIAL_SYNC_PARAM = 'bylampa_simkl_watchlist_reset_initial_sync';
-    var INITIAL_SYNC_REVISION = 2;
+    var INITIAL_SYNC_REVISION = 3;
     var SIMKL_ACCOUNT_STATUS_KEY = 'bylampa_simkl_account_status';
     var FAVORITES_SYNC_TTL_MS = 20000;
     var favoritesSyncState = { accountId: '', syncedAt: 0, promise: null };
@@ -636,8 +636,6 @@ function simklWatchlistTarget(card) {
         if (!isObject(card)) throw new Error(tr('card_missing'));
 
         var ids = cardIds(card);
-        if (!Object.keys(ids).length) throw new Error(tr('external_id_missing'));
-
         var mediaType = String(card.media_type || card.type || '').toLowerCase();
         var isAnime = mediaType.indexOf('anime') >= 0 || mediaType.indexOf('аниме') >= 0 ||
             !!(ids.anidb || ids.mal || ids.anilist || ids.kitsu || ids.animeplanet || ids.anisearch);
@@ -645,16 +643,27 @@ function simklWatchlistTarget(card) {
         var isMovie = mediaType.indexOf('movie') >= 0 || mediaType === 'film' ||
             (!hasTvFields && !isAnime && mediaType !== 'tv' && mediaType !== 'series');
 
-        var item = { ids: ids };
-        var title = card.title || card.name || card.original_title || card.original_name;
-        if (title) item.title = title;
+        var alternateTitles = [];
+        [card.original_title, card.original_name, card.title, card.name].forEach(function (value) {
+            var title = cleanString(value || '', 180);
+            if (title && alternateTitles.indexOf(title) < 0) alternateTitles.push(title);
+        });
+
         var year = mediaYear(card);
+        if (!Object.keys(ids).length && (!alternateTitles.length || !year)) {
+            throw new Error(tr('external_id_missing'));
+        }
+
+        var item = { ids: ids };
+        if (alternateTitles.length) item.title = alternateTitles[0];
         if (year) item.year = year;
 
         return {
             collection: isAnime ? 'anime' : (isMovie ? 'movies' : 'shows'),
             isMovie: isMovie,
-            item: item
+            item: item,
+            card: card,
+            alternateTitles: alternateTitles
         };
     }
 
@@ -694,9 +703,33 @@ function simklIdsMatch(left, right) {
     }
 
 
-function simklWatchlistEntryMatches(entry, target) {
+function normalizeSimklMatchTitle(value) {
+        return String(value || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-z0-9а-я]+/g, '');
+    }
+
+
+    function simklTitleYearMatches(media, target) {
+        if (!isObject(media) || !isObject(target)) return false;
+        var targetYear = parseInteger(target.item && target.item.year);
+        var mediaYearValue = parseInteger(media.year);
+        if (!targetYear || !mediaYearValue || targetYear !== mediaYearValue) return false;
+
+        var targetTitles = Array.isArray(target.alternateTitles) ? target.alternateTitles.slice() : [];
+        if (target.item && target.item.title) targetTitles.push(target.item.title);
+        var normalizedTargets = targetTitles.map(normalizeSimklMatchTitle).filter(Boolean);
+        var mediaTitles = [media.title, media.name, media.original_title, media.original_name];
+        return mediaTitles.some(function (value) {
+            var normalized = normalizeSimklMatchTitle(value);
+            return normalized && normalizedTargets.indexOf(normalized) >= 0;
+        });
+    }
+
+
+    function simklWatchlistEntryMatches(entry, target) {
         var media = entry && (entry.movie || entry.show || entry.anime);
-        return !!(media && simklIdsMatch(media.ids || {}, target.item.ids || {}));
+        if (!media) return false;
+        if (simklIdsMatch(media.ids || {}, target.item && target.item.ids || {})) return true;
+        return simklTitleYearMatches(media, target);
     }
 
 
@@ -1251,6 +1284,15 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             if (!isObject(card)) continue;
             if (!simklFavoriteCardTypeMatches(card, collection, media)) continue;
             if (simklIdsMatch(media && media.ids || {}, cardIds(card))) return card;
+
+            var cardYear = mediaYear(card);
+            var mediaYearValue = parseInteger(media && media.year);
+            if (!cardYear || !mediaYearValue || cardYear !== mediaYearValue) continue;
+            var cardTitles = [card.original_title, card.original_name, card.title, card.name]
+                .map(normalizeSimklMatchTitle).filter(Boolean);
+            var simklTitles = [media && media.title, media && media.name, media && media.original_title, media && media.original_name]
+                .map(normalizeSimklMatchTitle).filter(Boolean);
+            if (simklTitles.some(function (title) { return cardTitles.indexOf(title) >= 0; })) return card;
         }
         return null;
     }
@@ -1524,6 +1566,184 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
+    function simklSearchType(collection) {
+        return collection === 'shows' ? 'tv' : (collection === 'anime' ? 'anime' : 'movie');
+    }
+
+
+    function simklSearchResultMatchesTarget(result, target) {
+        if (!isObject(result)) return false;
+        var targetYear = parseInteger(target.item && target.item.year);
+        var resultYear = parseInteger(result.year);
+        if (!targetYear || !resultYear || targetYear !== resultYear) return false;
+
+        var resultTitles = [result.title];
+        if (Array.isArray(result.all_titles)) resultTitles = resultTitles.concat(result.all_titles);
+        var normalizedResults = resultTitles.map(normalizeSimklMatchTitle).filter(Boolean);
+        var targetTitles = Array.isArray(target.alternateTitles) ? target.alternateTitles.slice() : [];
+        if (target.item && target.item.title) targetTitles.push(target.item.title);
+        return targetTitles.some(function (title) {
+            var normalized = normalizeSimklMatchTitle(title);
+            return normalized && normalizedResults.indexOf(normalized) >= 0;
+        });
+    }
+
+
+    function resolveInitialSyncTargetBySimklSearch(target) {
+        if (!target || !target.item || !target.item.year ||
+            !Array.isArray(target.alternateTitles) || !target.alternateTitles.length) {
+            return Promise.resolve(null);
+        }
+
+        var queryTitles = target.alternateTitles.slice(0, 4);
+        var searchType = simklSearchType(target.collection);
+        var index = 0;
+        var ambiguous = false;
+
+        function searchNext() {
+            if (index >= queryTitles.length) {
+                target.catalog_ambiguous = ambiguous;
+                return Promise.resolve(null);
+            }
+            var queryTitle = queryTitles[index++];
+            var query = queryTitle + ' ' + String(target.item.year);
+            var path = '/search/' + searchType + '?q=' + encodeURIComponent(query) +
+                '&limit=50&extended=full';
+
+            return simklApi.request('GET', path).then(function (results) {
+                if (!Array.isArray(results)) return searchNext();
+                var matches = results.filter(function (result) {
+                    return simklSearchResultMatchesTarget(result, target);
+                });
+                var unique = [];
+                var seen = {};
+                matches.forEach(function (result) {
+                    var ids = result && result.ids || {};
+                    var id = ids.simkl_id || ids.simkl;
+                    if (id === null || typeof id === 'undefined' || id === '') return;
+                    var key = String(id);
+                    if (!seen[key]) {
+                        seen[key] = true;
+                        unique.push(result);
+                    }
+                });
+
+                if (unique.length > 1) {
+                    ambiguous = true;
+                    logEvent('WARN', 'favorites.initial_sync_title_search_ambiguous', {
+                        collection: target.collection,
+                        title: queryTitle,
+                        year: target.item.year,
+                        matches: unique.map(function (result) {
+                            return {
+                                title: cleanString(result.title || '', 180),
+                                year: result.year,
+                                simkl_id: result.ids && (result.ids.simkl_id || result.ids.simkl)
+                            };
+                        })
+                    });
+                    return searchNext();
+                }
+
+                if (unique.length === 1) {
+                    var result = unique[0];
+                    var simklId = result.ids.simkl_id || result.ids.simkl;
+                    target.item.ids = target.item.ids || {};
+                    target.item.ids.simkl = simklId;
+                    target.catalog_ambiguous = false;
+                    target.simkl_search_match = {
+                        simkl_id: simklId,
+                        title: cleanString(result.title || '', 180),
+                        year: parseInteger(result.year) || undefined
+                    };
+                    logEvent('INFO', 'favorites.initial_sync_title_search_resolved', {
+                        collection: target.collection,
+                        local_card: target.diagnostic || favoriteCardDiagnostic(target.card),
+                        simkl_match: target.simkl_search_match,
+                        matched_alias: queryTitle
+                    });
+                    return target.simkl_search_match;
+                }
+
+                return searchNext();
+            }).catch(function (error) {
+                logEvent('WARN', 'favorites.initial_sync_title_search_failed', {
+                    collection: target.collection,
+                    title: queryTitle,
+                    year: target.item.year,
+                    error: errorDetails(error)
+                });
+                return searchNext();
+            });
+        }
+
+        return searchNext();
+    }
+
+
+    function resolveInitialSyncTargetsByCatalog(targets, allEntries) {
+        return mapSimklFavorites(targets, 3, function (target) {
+            var existing = allEntries.some(function (entry) {
+                return simklWatchlistEntryMatches(entry, target);
+            });
+            if (existing) return Promise.resolve();
+            return resolveInitialSyncTargetBySimklSearch(target).then(function () {});
+        });
+    }
+
+
+    function currentControllerName() {
+        try {
+            var controller = Lampa.Controller;
+            if (!controller || typeof controller.enabled !== 'function') return '';
+            var active = controller.enabled();
+            return active && active.name ? String(active.name) : '';
+        }
+        catch (error) { return ''; }
+    }
+
+
+    function closeModalAndRestoreController(controllerName) {
+        try {
+            if (Lampa.Modal && typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+        }
+        catch (error) {
+            logEvent('WARN', 'favorites.initial_sync_modal_close_failed', errorDetails(error));
+        }
+        if (!controllerName) return;
+        try {
+            if (Lampa.Controller && typeof Lampa.Controller.toggle === 'function') {
+                Lampa.Controller.toggle(controllerName, true);
+            }
+        }
+        catch (error) {
+            logEvent('WARN', 'favorites.initial_sync_controller_restore_failed', {
+                controller: controllerName, error: errorDetails(error)
+            });
+        }
+    }
+
+
+    function closeSettingsBeforeInitialSync() {
+        var controller = Lampa.Controller;
+        if (!controller || typeof controller.enabled !== 'function' ||
+            typeof controller.toggle !== 'function') return false;
+        var active = currentControllerName();
+        if (active !== 'settings' && active !== 'settings_component') return false;
+        try {
+            controller.toggle('content', true);
+            logEvent('INFO', 'favorites.initial_sync_settings_closed', {
+                previous_controller: active, restored_controller: currentControllerName()
+            });
+            return true;
+        }
+        catch (error) {
+            logEvent('WARN', 'favorites.initial_sync_settings_close_failed', errorDetails(error));
+            return false;
+        }
+    }
+
+
     function showInitialSyncResult(summary, issues) {
         var titleKey = summary.failed > 0
             ? 'sync_result_title_failed'
@@ -1531,6 +1751,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 ? 'sync_result_title_partial'
                 : 'sync_result_title_success');
         var title = tr(titleKey);
+        var returnController = currentControllerName() || 'content';
         var rows = [
             [tr('sync_result_lampa_total'), summary.local_total || 0],
             [tr('sync_result_supported'), summary.local_supported || 0],
@@ -1593,13 +1814,11 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     }, {
                         name: tr('sync_result_close'),
                         onSelect: function () {
-                            if (Lampa.Modal && typeof Lampa.Modal.close === 'function') {
-                                Lampa.Modal.close();
-                            }
+                            closeModalAndRestoreController(returnController);
                         }
                     }],
                     onBack: function () {
-                        if (Lampa.Modal && typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+                        closeModalAndRestoreController(returnController);
                     }
                 });
                 return true;
@@ -1638,6 +1857,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         targets.forEach(function (target) {
             var item = {};
             Object.keys(target.item).forEach(function (key) { item[key] = target.item[key]; });
+            if (item.ids && !Object.keys(item.ids).length) delete item.ids;
             item.to = 'plantowatch';
             if (!Array.isArray(payload[target.collection])) payload[target.collection] = [];
             payload[target.collection].push(item);
@@ -1658,10 +1878,13 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 var notFound = Array.isArray(result.not_found[collection]) ? result.not_found[collection] : [];
                 notFound.forEach(function (entry) {
                     var ids = responseItemIds(entry);
+                    var responseMedia = entry && (entry.movie || entry.show || entry.anime || entry);
                     var target = targets.find(function (candidate) {
                         return candidate.collection === collection && simklIdsMatch(candidate.item.ids, ids);
                     }) || targets.find(function (candidate) {
                         return simklIdsMatch(candidate.item.ids, ids);
+                    }) || targets.find(function (candidate) {
+                        return candidate.collection === collection && simklTitleYearMatches(responseMedia, candidate);
                     });
                     var diagnostic = target && target.diagnostic || {};
                     var title = entry && (entry.title || entry.name) || diagnostic.title || '';
@@ -1808,12 +2031,13 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         return new Promise(function (resolve, reject) {
             var choices = {};
             var settled = false;
+            var returnController = currentControllerName() || 'content';
             var content = $(buildInitialSyncConflictHtml(conflicts));
 
             function closeWith(result) {
                 if (settled) return;
                 settled = true;
-                if (Lampa.Modal && typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+                closeModalAndRestoreController(returnController);
                 resolve(result);
             }
 
@@ -1931,6 +2155,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             return;
         }
 
+        var returnController = currentControllerName() || 'settings_component';
         var warning = $('<div style="line-height:1.6;padding:0.5em 0.2em;"></div>')
             .text(tr('reset_initial_sync_warning'));
 
@@ -1944,13 +2169,13 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     {
                         name: tr('reset_initial_sync_cancel_action'),
                         onSelect: function () {
-                            if (typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+                            closeModalAndRestoreController(returnController);
                         }
                     },
                     {
                         name: tr('reset_initial_sync_confirm_action'),
                         onSelect: function () {
-                            if (typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+                            closeModalAndRestoreController(returnController);
                             if (currentSimklAccountId() !== accountId) {
                                 notify(tr('reset_initial_sync_account_changed'));
                                 return;
@@ -1997,7 +2222,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     }
                 ],
                 onBack: function () {
-                    if (Lampa.Modal && typeof Lampa.Modal.close === 'function') Lampa.Modal.close();
+                    closeModalAndRestoreController(returnController);
                 }
             });
         }
@@ -2053,6 +2278,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             favoritesSyncState.promise = null;
         }
         if (favoritesSyncState.promise) return;
+        closeSettingsBeforeInitialSync();
         ensureSimklWatchlistCacheAccount();
 
         var collections = ['shows', 'movies', 'anime'];
@@ -2135,6 +2361,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 });
             });
 
+            return resolveInitialSyncTargetsByCatalog(localTargets, allEntries).then(function () {
             var uploads = [];
             var conflicts = [];
             localTargets.forEach(function (target) {
@@ -2147,6 +2374,15 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 }
                 if (!match) uploads.push(target);
                 else if (match.entry.status === 'plantowatch') {
+                    var matchedKey = simklFavoriteKey(match.collection, match.entry);
+                    if (matchedKey && target.card && target.card.id !== null && typeof target.card.id !== 'undefined') {
+                        state.links[matchedKey] = {
+                            collection: match.collection,
+                            ids: copySimklIds(match.media.ids),
+                            lampa_id: target.card.id,
+                            imported: false
+                        };
+                    }
                     summary.matched++;
                     logEvent('INFO', 'favorites.initial_sync_local_matched', {
                         collection: target.collection,
@@ -2161,6 +2397,15 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     });
                 }
                 else {
+                    var conflictKey = simklFavoriteKey(match.collection, match.entry);
+                    if (conflictKey && target.card && target.card.id !== null && typeof target.card.id !== 'undefined') {
+                        state.links[conflictKey] = {
+                            collection: match.collection,
+                            ids: copySimklIds(match.media.ids),
+                            lampa_id: target.card.id,
+                            imported: false
+                        };
+                    }
                     conflicts.push({ target: target, collection: match.collection, entry: match.entry, media: match.media });
                     summary.conflicts_total++;
                     logEvent('WARN', 'favorites.initial_sync_conflict_detected', {
@@ -2262,7 +2507,8 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 });
 
                 return mapSimklFavorites(planItems, 3, function (item) {
-                    var existing = findSimklFavoriteCard(item.media, item.collection, favoriteCards());
+                    var existing = findSimklFavoriteCardByLink(state.links[item.key], favoriteCards()) ||
+                        findSimklFavoriteCard(item.media, item.collection, favoriteCards());
                     if (existing) {
                         state.links[item.key] = {
                             collection: item.collection,
@@ -2344,6 +2590,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     });
                 });
                 });
+            });
             });
         }).then(function () {
             if (cancelled) {
@@ -2434,6 +2681,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         var collection = cached ? cached.collection : target.collection;
         var item = {};
         Object.keys(target.item).forEach(function (key) { item[key] = target.item[key]; });
+        if (item.ids && !Object.keys(item.ids).length) delete item.ids;
         item.to = 'plantowatch';
 
         var payload = {};

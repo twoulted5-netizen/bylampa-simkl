@@ -97,9 +97,17 @@ async function runScenario(locale) {
         movie: { ids: { simkl: 603, tmdb: 1603 }, title: 'Conflict Movie', year: 2009 },
         status: 'completed'
     };
+    const triangleMovieEntry = {
+        movie: { ids: { simkl: 604, tmdb: 898231 }, title: 'Triangle of Sadness', year: 2022 },
+        status: 'plantowatch'
+    };
+    const snowQueenEntry = {
+        movie: { ids: { simkl: 605, tmdb: 898230 }, title: 'The Snow Queen and the Princess', year: 2023 },
+        status: 'plantowatch'
+    };
     const lists = {
         shows: [showEntry, ministryEntry, conflictShowEntry],
-        movies: [existingMovieEntry, hiddenMovieEntry, conflictMovieEntry],
+        movies: [existingMovieEntry, hiddenMovieEntry, conflictMovieEntry, triangleMovieEntry, snowQueenEntry],
         anime: []
     };
 
@@ -112,6 +120,8 @@ async function runScenario(locale) {
     let copiedSyncReport = '';
     const pluginRegistry = [];
     const settingsParams = [];
+    let activeController = 'settings_component';
+    const controllerToggles = [];
     const favoriteCards = [{
         id: 1601,
         source: 'tmdb',
@@ -163,9 +173,21 @@ async function runScenario(locale) {
         source: 'local',
         media_type: 'movie',
         title: 'Local Card Without External IDs',
-        original_title: 'Local Card Without External IDs',
-        release_date: '2024-08-09',
-        year: 2024
+        original_title: 'Local Card Without External IDs'
+    }, {
+        id: 1889,
+        source: 'pub',
+        media_type: 'movie',
+        title: 'Треугольник печали',
+        year: 2022
+    }, {
+        id: 1890,
+        source: 'tmdb',
+        media_type: 'movie',
+        title: 'Снежная Королева: Разморозка',
+        original_title: 'The Snow Queen and the Princess',
+        year: 2023,
+        ids: { tmdb: 999999 }
     }];
 
     function bus() {
@@ -247,6 +269,11 @@ async function runScenario(locale) {
                 return { component: 'favorite', type: 'wath' };
             }
         },
+        Controller: {
+            enabled() { return { name: activeController }; },
+            toggle(name) { activeController = name; controllerToggles.push(name); },
+            back() { activeController = 'settings'; }
+        },
         Api: {
             sources: {
                 tmdb: {
@@ -304,6 +331,18 @@ async function runScenario(locale) {
             isConnected() { return true; },
             request(method, apiPath, body) {
                 apiCalls.push({ method, path: apiPath, body });
+                if (method === 'GET' && apiPath.indexOf('/search/movie?') === 0) {
+                    const encoded = apiPath.split('q=')[1].split('&')[0];
+                    const query = decodeURIComponent(encoded.replace(/\\+/g, ' ')).toLowerCase();
+                    if (query.includes('треугольник')) {
+                        return Promise.resolve([{
+                            title: 'Triangle of Sadness', year: 2022, endpoint_type: 'movies',
+                            ids: { simkl_id: 604, slug: 'triangle-of-sadness', tmdb: '898231' },
+                            all_titles: ['Треугольник печали']
+                        }]);
+                    }
+                    return Promise.resolve([]);
+                }
                 if (method === 'GET' && apiPath === '/sync/activities') {
                     return Promise.resolve(JSON.parse(JSON.stringify(activitySnapshot)));
                 }
@@ -437,7 +476,7 @@ async function runScenario(locale) {
         'Local Card Without External IDs',
         'Skipped local card title was not recorded'
     );
-    assert.equal(skippedCardEvent.details.card.year, 2024, 'Skipped local card year was not recorded');
+    assert.equal(skippedCardEvent.details.card.year, undefined, 'A card without a release year must remain unsupported');
     assert.equal(
         skippedCardEvent.details.card.has_supported_external_ids,
         false,
@@ -462,11 +501,11 @@ async function runScenario(locale) {
     assert.ok(exportedNoIdCard, 'Watch Later snapshot omitted the card without external IDs');
     assert.equal(exportedNoIdCard.title, 'Local Card Without External IDs');
     assert.equal(exportedNoIdCard.media_type, 'movie');
-    assert.equal(exportedNoIdCard.year, 2024);
+    assert.equal(exportedNoIdCard.year, undefined);
     assert.deepEqual(JSON.parse(JSON.stringify(exportedNoIdCard.ids)), {});
     assert.equal(
         exportedDiagnostics.watch_later_snapshot.without_supported_external_ids,
-        1,
+        2,
         'Snapshot summary must count cards without supported external IDs'
     );
 
@@ -512,8 +551,14 @@ async function runScenario(locale) {
         item.details.local_card && item.details.local_card.lampa_id === 62099);
     assert.ok(ministryMatch, 'The CUB Watch Later card was not matched to the existing Simkl show');
     assert.equal(ministryMatch.details.collection, 'shows');
+    const titleSearchCalls = apiCalls.filter(call => call.method === 'GET' && call.path.indexOf('/search/movie?') === 0);
+    assert.equal(titleSearchCalls.length, 3, 'Only unmatched library candidates should use Simkl title search');
+    assert.equal(favoriteCards.filter(card => card.id === 1889).length, 1,
+        'The PUB card must remain as a single Lampa Watch Later entry');
+    assert.equal(favoriteCards.filter(card => card.id === 1890).length, 1,
+        'The Snow Queen card must remain as a single Lampa Watch Later entry');
     modal.buttons[0].onSelect();
-    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.7/);
+    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.8/);
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
     assert.match(copiedSyncReport, locale === 'ru_RU'
@@ -523,6 +568,8 @@ async function runScenario(locale) {
     if (locale === 'ru_RU') modal.onBack();
     else modal.buttons[1].onSelect();
     assert.equal(modalCloseCount, 2, 'Back or the explicit result close must close the result modal');
+    assert.equal(activeController, 'content', 'Closing the sync result must restore the content controller');
+    assert.ok(controllerToggles.includes('content'), 'Starting initial sync must close the Settings screen');
 
     const syncStateKey = 'bylampa_simkl_favorites_sync_v1';
     const simklCache = store.get('bylampa_simkl_watchlist_cache_v1');
@@ -539,12 +586,20 @@ async function runScenario(locale) {
     assert.equal(linkState.links['movies:602'].imported, true, 'Imported movie ownership was not recorded');
     assert.ok(linkState.initial_sync_completed_at, 'Successful initial sync was not persisted');
     assert.equal(linkState.initial_sync_account_id, '42');
-    assert.equal(linkState.initial_sync_revision, 2, 'Corrective initial sync revision was not persisted');
+    assert.equal(linkState.initial_sync_revision, 3, 'Corrective initial sync revision was not persisted');
     assert.ok(store.get(diagnosticsKey, []).some(item =>
         item.event === 'favorites.initial_sync_revision_reset'),
         'The previous completion marker was not invalidated for the corrective sync');
     assert.equal(linkState.links['shows:502'].imported, false,
         'The existing CUB bookmark must be linked as pre-existing, not recorded as a new import');
+    assert.equal(linkState.links['movies:604'].lampa_id, 1889,
+        'The PUB card must be linked to its Simkl record through the localized title alias');
+    assert.equal(linkState.links['movies:604'].imported, false,
+        'The PUB card must not be re-imported as a duplicate');
+    assert.equal(linkState.links['movies:605'].lampa_id, 1890,
+        'The Snow Queen card must match by its canonical original title');
+    assert.equal(linkState.links['movies:605'].imported, false,
+        'The Snow Queen card must not be re-imported as a duplicate');
 
     const manualCard = {
         id: 1777,
@@ -630,6 +685,7 @@ async function runScenario(locale) {
     const linksBeforeReset = JSON.parse(JSON.stringify(stateBeforeReset.links));
     const suppressedBeforeReset = JSON.parse(JSON.stringify(stateBeforeReset.suppressed));
 
+    activeController = 'settings_component';
     resetAction.onChange(true);
     assert.equal(modalCalls.length, 3, 'Reset action must open a confirmation dialog after the conflict and result dialogs');
     const cancelResetModal = modalCalls[2];
@@ -645,6 +701,7 @@ async function runScenario(locale) {
     if (locale === 'ru_RU') cancelResetModal.onBack();
     else cancelResetModal.buttons[0].onSelect();
     assert.equal(modalCloseCount, 3, 'Back or Cancel must close reset confirmation');
+    assert.equal(activeController, 'settings_component', 'Closing reset confirmation must return to Settings');
     assert.equal(store.get(syncStateKey).initial_sync_completed_at, stateBeforeReset.initial_sync_completed_at,
         'Cancelling reset must leave the completion marker intact');
 
@@ -656,7 +713,7 @@ async function runScenario(locale) {
     const clearedState = store.get(syncStateKey);
     assert.equal(clearedState.initial_sync_completed_at, '', 'Reset did not clear the completion marker');
     assert.equal(clearedState.initial_sync_account_id, '', 'Reset did not clear the completed account marker');
-    assert.equal(clearedState.initial_sync_revision, 2, 'Reset must retain the sync revision');
+    assert.equal(clearedState.initial_sync_revision, 3, 'Reset must retain the sync revision');
     assert.deepEqual(JSON.parse(JSON.stringify(clearedState.links)), linksBeforeReset,
         'Reset must preserve existing Lampa-Simkl links');
     assert.deepEqual(JSON.parse(JSON.stringify(clearedState.suppressed)), suppressedBeforeReset,

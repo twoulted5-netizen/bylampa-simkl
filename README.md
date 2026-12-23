@@ -13,7 +13,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 | Component | Version | Purpose |
 |---|---:|---|
 | **ByLampa ↔ Simkl** | `0.2.21` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
-| **ByLampa Simkl Watchlist** | `0.3.7` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
+| **ByLampa Simkl Watchlist** | `0.3.8` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
@@ -110,7 +110,7 @@ The first comparison is started manually from **ByLampa Simkl Watchlist → Init
 - Items already present in Simkl Plan to Watch are matched unchanged. Existing Lampa cards are preserved and not duplicated.
 - Movies, shows, and anime are handled separately. Matching uses supported external IDs; IMDb/TVDB IDs are resolved through TMDB only when the result is unambiguous.
 - The initial action is account-scoped and is marked complete only when all API/TMDB operations succeed. If an operation fails, the action can be retried; already completed operations are detected on the next run.
-- Items without usable identifiers or with ambiguous TMDB matches are skipped and recorded in diagnostics.
+- Cards without a supported external ID are resolved through Simkl's localized title aliases with an exact year match. Unmatched cards with supported IDs still use the normal ID-first write path; ambiguous cards and cards without a usable ID or title/year pair are skipped and recorded in diagnostics.
 
 After that, synchronization is incremental: adding a card to Lampa Watch Later sends that item to Simkl as `plantowatch`. The plugin does not periodically rescan either list and does not automatically mirror removals. Removing a card from Lampa only changes the local list; it does not delete a Simkl library entry, rating, memo, or history. Changes made directly in Simkl are not automatically reflected in Lampa after the initial import.
 
