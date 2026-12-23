@@ -13,7 +13,7 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 | Component | Version | Purpose |
 |---|---:|---|
 | **ByLampa ↔ Simkl** | `0.2.23` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
-| **ByLampa Simkl Watchlist** | `0.4.3` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
+| **ByLampa Simkl Watchlist** | `0.4.4` | Manage Simkl statuses and sync Plan to Watch with Lampa Watch Later. Requires the main plugin. |
 | **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
@@ -106,7 +106,7 @@ The first comparison is started manually from **ByLampa Simkl Watchlist → Init
 
 - Lampa-only items are added to Simkl as `plantowatch`.
 - Simkl Plan to Watch-only items are resolved to full TMDB cards and added to Lampa Watch Later.
-- Setting a card's Simkl status to `plantowatch` directly from Lampa also adds that card to Lampa Watch Later immediately after Simkl confirms the status update. Existing matching cards are reused rather than duplicated; these user-initiated cards remain user-owned and are not treated as automatic imports.
+- Setting a card's Simkl status to `plantowatch` directly from Lampa adds that card to Lampa Watch Later immediately after Simkl confirms the status update. Changing the status to any other Simkl status removes the card from Lampa Watch Later; changing it back to `plantowatch` adds it again. Existing matching cards are reused rather than duplicated; these user-initiated cards remain user-owned and are not treated as automatic imports.
 - Items present in both lists with different statuses open a compact card-based conflict resolver before changes are applied. Each card shows both statuses and two clearly separated choices; a bulk choice can be applied to all cards and overridden individually. The resolver uses Lampa's native footer actions, and the result/confirmation dialogs can also be closed with Back. Choosing Lampa changes Simkl to `plantowatch`; choosing Simkl removes only the card from Lampa Watch Later and leaves the Simkl library entry untouched.
 - Items already present in Simkl Plan to Watch are matched unchanged. Existing Lampa cards are preserved and not duplicated.
 - Movies, shows, and anime are handled separately. Matching uses supported external IDs; IMDb/TVDB IDs are resolved through TMDB only when the result is unambiguous.
@@ -115,7 +115,7 @@ The first comparison is started manually from **ByLampa Simkl Watchlist → Init
 
 After that, synchronization is incremental: adding a card to Lampa Watch Later sends that item to Simkl as `plantowatch`. The plugin does not periodically rescan either list and does not automatically mirror removals. Removing a card from Lampa only changes the local list; it does not delete a Simkl library entry, rating, memo, or history. Changes made directly in Simkl are not automatically reflected in Lampa after the initial import.
 
-The menu also offers **Remove from Simkl** for items already in the library. After confirmation, this removes the title from the library and watch history; Simkl also deletes its rating and memo. The matching Lampa Watch Later card and local link are removed only after Simkl confirms the deletion. Cancelling or a failed Simkl request leaves the Lampa card untouched. This is a destructive removal, not another status.
+Status changes made through the Lampa Watchlist menu keep Watch Later aligned with `plantowatch`: every other status removes the linked card, and switching back to `plantowatch` restores it. This does not remove the title from the Simkl library. The menu also offers **Remove from Simkl** for items already in the library. After confirmation, this removes the title from the library and watch history; Simkl also deletes its rating and memo. The matching Lampa Watch Later card and local link are removed only after Simkl confirms the deletion. Cancelling or a failed Simkl request leaves the Lampa card untouched. This is a destructive removal, not another status.
 
 ### Watchlist diagnostics
 
