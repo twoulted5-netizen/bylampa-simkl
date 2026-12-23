@@ -1,12 +1,12 @@
 /*
  * @name ByLampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.4.3
+ * @version 0.4.4
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.3';
+    var VERSION = '0.4.4';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
@@ -66,6 +66,7 @@
             status_changed: 'Статус Simkl изменён: ',
             status_planned_lampa_added: 'Карточка добавлена в Lampa Watch Later.',
             status_planned_lampa_exists: 'Карточка уже есть в Lampa Watch Later.',
+            status_planned_lampa_removed: 'Карточка удалена из Lampa Watch Later.',
             status_planned_lampa_add_failed: 'Не удалось добавить карточку в Lampa Watch Later: ',
             status_update_failed: 'Не удалось изменить статус в Simkl: ',
             status_read_failed: 'Не удалось получить статус Simkl: ',
@@ -183,6 +184,7 @@
             status_changed: 'Simkl status changed: ',
             status_planned_lampa_added: 'The card was added to Lampa Watch Later.',
             status_planned_lampa_exists: 'The card is already in Lampa Watch Later.',
+            status_planned_lampa_removed: 'The card was removed from Lampa Watch Later.',
             status_planned_lampa_add_failed: 'Could not add the card to Lampa Watch Later: ',
             status_update_failed: 'Could not update the Simkl status: ',
             status_read_failed: 'Could not read the Simkl status: ',
@@ -961,7 +963,7 @@ function clearSimklWatchlistCache(target) {
     }
 
 
-function removeSimklFavoriteFromLampa(target) {
+function removeSimklPlanToWatchFromLampa(target) {
         var cached = findCachedSimklEntry(target);
         var cachedMedia = cached && simklFavoriteMedia(cached.entry);
         var matchIds = copySimklIds(target.item && target.item.ids || {});
@@ -992,7 +994,7 @@ function removeSimklFavoriteFromLampa(target) {
                 favoriteMutation('remove', localCard);
             }
             catch (error) {
-                logEvent('WARN', 'favorites.simkl_delete_lampa_remove_failed', {
+                logEvent('WARN', 'favorites.plan_to_watch_lampa_remove_failed', {
                     collection: target.collection,
                     ids: matchIds,
                     lampa_id: localCard.id,
@@ -1021,14 +1023,14 @@ function removeSimklFavoriteFromLampa(target) {
             saveSimklFavoritesState(state);
         }
         catch (error) {
-            logEvent('WARN', 'favorites.simkl_delete_link_cleanup_failed', {
+            logEvent('WARN', 'favorites.plan_to_watch_link_cleanup_failed', {
                 collection: target.collection,
                 ids: matchIds,
                 message: cleanString(error && error.message || error, 180)
             });
         }
 
-        logEvent('INFO', 'favorites.simkl_delete_removed_from_lampa', {
+        logEvent('INFO', 'favorites.plan_to_watch_removed_from_lampa', {
             collection: target.collection,
             ids: matchIds,
             lampa_id: localCard ? localCard.id : null,
@@ -1054,7 +1056,7 @@ function removeSimklFavoriteFromLampa(target) {
                 result: pick(result, ['deleted', 'removed', 'not_found'])
             });
 
-            var localRemoval = removeSimklFavoriteFromLampa(target);
+            var localRemoval = removeSimklPlanToWatchFromLampa(target);
             clearSimklWatchlistCache(target);
             if (typeof onStatusChanged === 'function') onStatusChanged(null);
 
@@ -1162,8 +1164,22 @@ function setSimklWatchlistStatus(card, status, onUpdated) {
                 result: pick(result, ['added', 'not_found', 'already_in_list'])
             });
             var plannedLaterResult = null;
+            var removedFromLater = false;
             if (status === 'plantowatch') {
                 plannedLaterResult = addSimklPlanToWatchToLampa(target, result);
+            }
+            else {
+                // Watch Later mirrors Plan to Watch only. Any other Simkl status
+                // must remove the linked card from Lampa without deleting Simkl data.
+                var localRemoval = removeSimklPlanToWatchFromLampa(target);
+                removedFromLater = localRemoval.removed;
+                if (localRemoval.error) {
+                    logEvent('WARN', 'favorites.status_change_lampa_remove_failed', {
+                        collection: target.collection,
+                        ids: target.item.ids,
+                        message: cleanString(localRemoval.error && localRemoval.error.message || localRemoval.error, 180)
+                    });
+                }
             }
             var labels = { watching: tr('status_watching'), plantowatch: tr('status_planned'), completed: tr('status_completed'), hold: tr('status_on_hold'), dropped: tr('status_dropped') };
             var cache = simklWatchlistCache();
@@ -1184,6 +1200,9 @@ function setSimklWatchlistStatus(card, status, onUpdated) {
                         ? 'status_planned_lampa_added'
                         : 'status_planned_lampa_exists');
                 }
+            }
+            else if (removedFromLater) {
+                notification += ' ' + tr('status_planned_lampa_removed');
             }
             notify(notification);
         }).catch(function (error) {
