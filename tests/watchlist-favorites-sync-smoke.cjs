@@ -450,7 +450,9 @@ async function runScenario(locale) {
     assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.3\.4/);
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
-    assert.match(copiedSyncReport, /Simkl could not resolve this title/);
+    assert.match(copiedSyncReport, locale === 'ru_RU'
+        ? /Simkl не нашёл соответствие\./
+        : /Simkl could not resolve this title/);
     assert.equal(modalCloseCount, 0, 'Copying the report must leave the result modal open');
     modal.buttons[1].onSelect();
     assert.equal(modalCloseCount, 1, 'The explicit modal close button must close the result window');
