@@ -373,7 +373,7 @@
 
         api.addParam({
             component: SETTINGS_COMPONENT,
-            param: { name: INITIAL_SYNC_PARAM, type: 'trigger', default: false },
+            param: { name: INITIAL_SYNC_PARAM, type: 'button', default: false },
             field: {
                 name: tr('initial_sync_name'),
                 description: tr('initial_sync_description')
@@ -386,7 +386,7 @@
 
         api.addParam({
             component: SETTINGS_COMPONENT,
-            param: { name: DIAGNOSTICS_EXPORT_PARAM, type: 'trigger', default: false },
+            param: { name: DIAGNOSTICS_EXPORT_PARAM, type: 'button', default: false },
             field: {
                 name: tr('diagnostics_export_name'),
                 description: tr('diagnostics_export_description')
@@ -399,7 +399,7 @@
 
         api.addParam({
             component: SETTINGS_COMPONENT,
-            param: { name: DIAGNOSTICS_CLEAR_PARAM, type: 'trigger', default: false },
+            param: { name: DIAGNOSTICS_CLEAR_PARAM, type: 'button', default: false },
             field: {
                 name: tr('diagnostics_clear_name'),
                 description: tr('diagnostics_clear_description')
