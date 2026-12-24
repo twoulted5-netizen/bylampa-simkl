@@ -31,14 +31,32 @@ function extractFunction(name) {
 }
 
 const names = [
-    'simklEntryCollection', 'simklCardCollection', 'simklIdsMatch',
-    'normalizeSimklMatchTitle', 'simklTitleYearMatches', 'simklWatchlistEntryMatches'
+    'simklEntryCollection', 'simklCardCollection', 'lampaFavoriteCollection', 'simklIdsMatch',
+    'normalizeSimklMatchTitle', 'simklTitleYearMatches', 'simklWatchlistEntryMatches',
+    'favoriteTitleAliases', 'favoriteTitleKeysForLink', 'favoriteTitlesMatchKeys', 'simklFavoriteLinkForCard',
+    'simklWatchlistTarget', 'simklStatusFromItems', 'mediaYear', 'cardIds'
 ];
 const context = {
     isObject: value => Boolean(value && typeof value === 'object' && !Array.isArray(value)),
+    cleanString: (value, maxLength) => String(value == null ? '' : value).slice(0, maxLength || 1000),
     parseInteger: value => {
         const number = parseInt(value, 10);
         return Number.isFinite(number) ? number : null;
+    },
+    simklFavoritesState: () => ({ links: {} }),
+    cardIds: card => {
+        const ids = Object.assign({}, card && card.ids || {});
+        const source = String(card && card.source || '').toLowerCase();
+        if ((source === 'tmdb' || source === 'cub') && card.id != null && !ids.tmdb) ids.tmdb = card.id;
+        return ids;
+    },
+    mediaYear: card => {
+        if (!card || typeof card !== 'object') return undefined;
+        const year = parseInt(card.year, 10);
+        if (Number.isFinite(year)) return year;
+        const date = String(card.first_air_date || card.release_date || '');
+        const match = date.match(/^(\d{4})/);
+        return match ? parseInt(match[1], 10) : undefined;
     }
 };
 vm.runInNewContext(names.map(extractFunction).join('\n'), context);
@@ -77,4 +95,59 @@ assert.equal(context.simklWatchlistEntryMatches(ghostEntry, ghostMovieTarget), t
 assert.equal(context.simklCardCollection({ id: 14092, title: 'The Alan Titchmarsh Show', first_air_date: '2007-09-03' }), 'shows');
 assert.equal(context.simklCardCollection({ id: 14092, title: 'Ghost in the Shell 2.0', release_date: '2008-07-12' }), 'movies');
 
-console.log('Watchlist identity tests passed: TMDB Movie/TV namespaces, unknown namespace rejection, collection isolation, and Ghost/Alan collision.');
+
+const normalizedAnimeMovie = {
+    id: 14092,
+    source: 'tmdb',
+    title: 'Ghost in the Shell 2.0',
+    original_title: 'Ghost in the Shell 2.0',
+    release_date: '2008-07-12'
+};
+const combinedTitleKeys = context.favoriteTitleKeysForLink(
+    { title: 'Ghost in the Shell' },
+    { title: 'Ghost in the Shell 2.0' }
+);
+assert.ok(combinedTitleKeys.includes('ghostintheshell') && combinedTitleKeys.includes('ghostintheshell20'),
+    'A saved link must retain both Simkl and TMDB card title aliases');
+
+const savedAnimeLink = {
+    collection: 'anime',
+    ids: { simkl: 39956, tmdb: 14092, imdb: 'tt1260502' },
+    title_keys: ['ghostintheshell', 'ghostintheshell20'],
+    year: 2008,
+    lampa_collection: 'movies',
+    lampa_id: 14092,
+    imported: true
+};
+assert.equal(context.simklFavoriteLinkForCard(normalizedAnimeMovie, { 'anime:39956': savedAnimeLink }), savedAnimeLink,
+    'A CUB-normalized Movie card should recover its saved Simkl Anime link by Lampa ID plus title/year');
+context.simklFavoritesState = () => ({ links: { 'anime:39956': savedAnimeLink } });
+const normalizedAnimeTarget = context.simklWatchlistTarget(normalizedAnimeMovie);
+assert.equal(normalizedAnimeTarget.collection, 'anime',
+    'A CUB-normalized Anime movie must still query the Simkl Anime collection');
+assert.equal(normalizedAnimeTarget.item.ids.simkl, 39956,
+    'The saved Simkl ID must restore identity when CUB stripped the card IDs');
+assert.equal(normalizedAnimeTarget.item.ids.imdb, 'tt1260502',
+    'The saved external identifiers must survive CUB normalization');
+assert.equal(normalizedAnimeTarget.isMovie, false,
+    'An Anime collection item must retain Simkl Anime status options after CUB normalization');
+const animeStatusEntry = {
+    anime: {
+        ids: { simkl: 39956, tmdb: 14092, imdb: 'tt1260502' },
+        title: 'Ghost in the Shell',
+        year: 2008
+    },
+    status: 'plantowatch'
+};
+assert.equal(context.simklStatusFromItems([animeStatusEntry], normalizedAnimeTarget), 'plantowatch',
+    'A CUB-normalized card must read its Plan to Watch status from Simkl Anime');
+
+const wrongTitleCard = Object.assign({}, normalizedAnimeMovie, {
+    title: 'The Alan Titchmarsh Show',
+    original_title: 'The Alan Titchmarsh Show',
+    release_date: '2007-09-03'
+});
+assert.equal(context.simklFavoriteLinkForCard(wrongTitleCard, { 'anime:39956': savedAnimeLink }), null,
+    'A reused Lampa numeric ID must not attach an unrelated card to the saved Simkl Anime link');
+
+console.log('Watchlist identity tests passed: TMDB Movie/TV namespaces, CUB Anime link recovery, and card identity collisions.');
