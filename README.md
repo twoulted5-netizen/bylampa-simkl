@@ -2,7 +2,7 @@
 
 A single Lampa plugin integrating Simkl AUTH V2, playback scrobbling and bidirectional Watchlist synchronization with Lampa Watch Later.
 
-**Status:** 0.1.0-alpha.4 — private single-user alpha. The plugin is published on GitHub Pages; real-device Lampa validation is not yet complete.
+**Status:** 0.1.0-alpha.5 — private single-user alpha. The plugin is published on GitHub Pages; real-device Lampa validation is not yet complete.
 
 ## Scope
 

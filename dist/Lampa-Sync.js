@@ -1,7 +1,7 @@
 /*
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
- * @version 0.1.0-alpha.4
+ * @version 0.1.0-alpha.5
  */
 (() => {
   // src/runtime/logger.js
@@ -256,7 +256,7 @@
   // package.json
   var package_default = {
     name: "lampa-sync",
-    version: "0.1.0-alpha.4",
+    version: "0.1.0-alpha.5",
     private: true,
     description: "Modular Lampa client with provider adapters and synchronization modules",
     type: "module",
@@ -3984,12 +3984,12 @@
     en: {
       notConnected: "Connect Simkl to read the API quota.",
       waiting: "Waiting for Simkl rate-limit headers. They may be absent on the first request after authorization or on cached responses.",
-      value: "Latest Simkl response: {remaining} of {limit} requests left \xB7 updated {time} \xB7 shared across apps \xB7 resets in {reset} (New York)"
+      value: "Used: {used} of {limit} requests \xB7 updated {time} \xB7 shared across apps \xB7 resets in {reset} (New York)"
     },
     ru: {
       notConnected: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u0435 Simkl, \u0447\u0442\u043E\u0431\u044B \u043F\u043E\u043B\u0443\u0447\u0438\u0442\u044C \u0434\u0430\u043D\u043D\u044B\u0435 \u043E \u043A\u0432\u043E\u0442\u0435 API.",
       waiting: "\u041E\u0436\u0438\u0434\u0430\u044E \u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043A\u0438 \u043B\u0438\u043C\u0438\u0442\u0430 Simkl. \u0418\u0445 \u043C\u043E\u0436\u0435\u0442 \u043D\u0435 \u0431\u044B\u0442\u044C \u0432 \u043F\u0435\u0440\u0432\u043E\u043C \u0437\u0430\u043F\u0440\u043E\u0441\u0435 \u043F\u043E\u0441\u043B\u0435 \u0430\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u0438 \u0438 \u0432 \u043E\u0442\u0432\u0435\u0442\u0430\u0445 \u0438\u0437 \u043A\u044D\u0448\u0430.",
-      value: "\u041F\u043E \u043F\u043E\u0441\u043B\u0435\u0434\u043D\u0435\u043C\u0443 \u043E\u0442\u0432\u0435\u0442\u0443 Simkl: \u043E\u0441\u0442\u0430\u043B\u043E\u0441\u044C {remaining} \u0438\u0437 {limit} \u0437\u0430\u043F\u0440\u043E\u0441\u043E\u0432 \xB7 \u043E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u043E {time} \xB7 \u043A\u0432\u043E\u0442\u0430 \u043E\u0431\u0449\u0430\u044F \u0434\u043B\u044F \u043F\u0440\u0438\u043B\u043E\u0436\u0435\u043D\u0438\u0439 \xB7 \u0441\u0431\u0440\u043E\u0441 \u0447\u0435\u0440\u0435\u0437 {reset} (\u041D\u044C\u044E-\u0419\u043E\u0440\u043A)"
+      value: "\u041F\u043E\u0442\u0440\u0430\u0447\u0435\u043D\u043E: {used} \u0438\u0437 {limit} \u0437\u0430\u043F\u0440\u043E\u0441\u043E\u0432 \xB7 \u043E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u043E {time} \xB7 \u043A\u0432\u043E\u0442\u0430 \u043E\u0431\u0449\u0430\u044F \u0434\u043B\u044F \u043F\u0440\u0438\u043B\u043E\u0436\u0435\u043D\u0438\u0439 \xB7 \u0441\u0431\u0440\u043E\u0441 \u0447\u0435\u0440\u0435\u0437 {reset} (\u041D\u044C\u044E-\u0419\u043E\u0440\u043A)"
     }
   };
   function rateLimitDescription({
@@ -4018,10 +4018,11 @@
       reset = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
     }
     const locale = language === "ru" ? "ru-RU" : "en-US";
+    const used = limit - remaining;
     const formattedLimit = new Intl.NumberFormat(locale).format(limit);
-    const formattedRemaining = new Intl.NumberFormat(locale).format(remaining);
+    const formattedUsed = new Intl.NumberFormat(locale).format(used);
     const updatedAt = String(formatTime(observedAt) || "");
-    return text.value.replace("{remaining}", formattedRemaining).replace("{limit}", formattedLimit).replace("{time}", updatedAt).replace("{reset}", reset);
+    return text.value.replace("{used}", formattedUsed).replace("{limit}", formattedLimit).replace("{time}", updatedAt).replace("{reset}", reset);
   }
 
   // src/ui/settings-ui.js

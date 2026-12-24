@@ -2575,10 +2575,10 @@ test('Simkl daily quota reset is calculated at midnight in New York across DST',
   assert.equal(nextSimklQuotaResetAt(dstNow), Date.parse('2026-03-09T04:00:00.000Z'));
 });
 
-test('API quota setting shows latest server value and reset countdown without estimating usage', () => {
+test('API quota setting shows consumed requests out of the account limit and reset countdown', () => {
   const status = {
-    limit: 1000,
-    remaining: 842,
+    limit: 500,
+    remaining: 400,
     observedAt: Date.parse('2026-12-25T01:50:00.000Z'),
     resetAt: Date.parse('2026-12-25T05:00:00.000Z')
   };
@@ -2589,7 +2589,7 @@ test('API quota setting shows latest server value and reset countdown without es
     language: 'en',
     formatTime: () => '20:50'
   });
-  assert.match(en, /842 of 1,000 requests left/);
+  assert.match(en, /Used: 100 of 500 requests/);
   assert.match(en, /updated 20:50/);
   assert.match(en, /shared across apps/);
   assert.match(en, /resets in 3h 0m/);
@@ -2601,7 +2601,7 @@ test('API quota setting shows latest server value and reset countdown without es
     language: 'ru',
     formatTime: () => '20:50'
   });
-  assert.match(ru, /осталось 842 из 1 000 запросов/);
+  assert.match(ru, /Потрачено: 100 из 500 запросов/);
   assert.match(ru, /квота общая для приложений/);
   assert.match(ru, /сброс через 3 ч 0 мин/);
 });
