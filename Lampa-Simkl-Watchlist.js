@@ -1,12 +1,12 @@
 /*
  * @name Lampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек Lampa.
- * @version 0.4.12
+ * @version 0.4.13
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.12';
+    var VERSION = '0.4.13';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -815,6 +815,21 @@ function simklEntryCollection(entry) {
     }
 
 
+    // Lampa/CUB stores TMDB Movie and TV cards, not Simkl's separate Anime
+    // collection. CUB's Utils.clearCard() also strips media_type/type, so infer
+    // the Lampa namespace from the retained title/date fields after readback.
+    function lampaFavoriteCollection(card, fallback) {
+        if (!isObject(card)) return fallback && fallback !== 'anime' ? fallback : '';
+        var mediaType = String(card.media_type || card.type || '').toLowerCase();
+        if (mediaType.indexOf('anime') >= 0 || mediaType.indexOf('аниме') >= 0) {
+            if (card.original_name || card.name || card.first_air_date || card.number_of_seasons) return 'shows';
+            if (card.original_title || card.title || card.release_date) return 'movies';
+            return fallback && fallback !== 'anime' ? fallback : '';
+        }
+        return simklCardCollection(card, fallback === 'anime' ? '' : fallback);
+    }
+
+
     function simklIdsMatch(left, right, leftCollection, rightCollection) {
         if (!isObject(left) || !isObject(right)) return false;
         leftCollection = String(leftCollection || '');
@@ -1526,8 +1541,12 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             card.original_title || card.title || card.release_date
         )) && !hasTvFields;
 
-        var expectedMovie = collection === 'movies' ||
-            (collection === 'anime' && media && media.anime_type === 'movie');
+        // Simkl's Anime collection includes both movies and TV series. Lampa/CUB
+        // represents them in its Movie/TV namespaces, so don't reject either
+        // representation before checking external IDs or exact title/year.
+        if (collection === 'anime') return true;
+
+        var expectedMovie = collection === 'movies';
 
         if (expectedMovie && hasTvFields) return false;
         if (!expectedMovie && hasMovieFields) return false;
@@ -1931,10 +1950,10 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
     function favoriteMutationIsApplied(pending) {
         var cards = favoriteCards();
-        var expectedCollection = simklCardCollection(pending.card);
+        var expectedCollection = lampaFavoriteCollection(pending.card);
         var exists = cards.some(function (item) {
             return item && String(item.id) === pending.cardId &&
-                simklCardCollection(item, expectedCollection) === expectedCollection &&
+                lampaFavoriteCollection(item, expectedCollection) === expectedCollection &&
                 favoriteTitleAndYearMatch(pending.card, item);
         });
         if (pending.method !== 'add') return !exists;
@@ -1945,11 +1964,11 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     function findFavoriteCardIdCollision(expectedCard, cards) {
         if (!expectedCard || expectedCard.id === null || typeof expectedCard.id === 'undefined') return null;
         var source = Array.isArray(cards) ? cards : favoriteCards();
-        var expectedCollection = simklCardCollection(expectedCard);
+        var expectedCollection = lampaFavoriteCollection(expectedCard);
         for (var i = 0; i < source.length; i++) {
             var candidate = source[i];
             if (!candidate || String(candidate.id) !== String(expectedCard.id)) continue;
-            if (simklCardCollection(candidate, expectedCollection) !== expectedCollection ||
+            if (lampaFavoriteCollection(candidate, expectedCollection) !== expectedCollection ||
                 !favoriteTitleAndYearMatch(expectedCard, candidate)) return candidate;
         }
         return null;

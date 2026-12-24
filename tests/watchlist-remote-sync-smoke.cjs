@@ -12,6 +12,25 @@ async function flush() {
     for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
 }
 
+// Mirror the fields retained by Lampa's Utils.clearCard() before CUB writes
+// and after CUB reads. In particular, media_type, type and ids are not kept.
+function cubClearCard(card) {
+    const fields = [
+        'poster_path', 'overview', 'release_date', 'genre_ids', 'id',
+        'original_title', 'original_language', 'title', 'backdrop_path',
+        'popularity', 'vote_count', 'vote_average', 'imdb_id', 'kinopoisk_id',
+        'original_name', 'name', 'first_air_date', 'origin_country', 'status',
+        'runtime', 'pg', 'release_quality', 'imdb_rating', 'kp_rating',
+        'number_of_seasons', 'number_of_episodes', 'next_episode_to_air',
+        'img', 'poster', 'background_image', 'source'
+    ];
+    const result = {};
+    for (const key of fields) {
+        if (typeof card[key] !== 'undefined') result[key] = card[key];
+    }
+    return result;
+}
+
 function bus() {
     const handlers = Object.create(null);
     return {
@@ -26,7 +45,7 @@ function bus() {
     };
 }
 
-async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision, identityMismatch, cubStaleUpdate, replaceFailure) {
+async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision, identityMismatch, cubStaleUpdate, replaceFailure, animeExistingMatch) {
     const versionHeader = source.match(/@version\s+([^\s*]+)/);
     const versionRuntime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(versionHeader && versionRuntime, 'Version metadata is missing');
@@ -140,6 +159,28 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
             }]
         };
     }
+    if (animeExistingMatch) {
+        laterCards.push({
+            id: 12429,
+            source: 'tmdb',
+            title: 'Ponyo',
+            original_title: '崖の上のポニョ',
+            release_date: '2008-07-19'
+        });
+        deltaItems = {
+            shows: [],
+            movies: [],
+            anime: [{
+                anime: {
+                    ids: { simkl: 37317, tmdb: 12429, imdb: 'tt0876563' },
+                    title: 'Ponyo',
+                    original_title: '崖の上のポニョ',
+                    year: 2008
+                },
+                status: 'plantowatch'
+            }]
+        };
+    }
     const favoriteListener = bus();
     const appListener = bus();
     const playerListener = bus();
@@ -210,9 +251,10 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         // Favorite.listener event, sends bookmarks/add, then refreshes local cache.
         favoriteListener.follow('add,added', event => {
             if (!event || event.where !== 'wath') return;
+            const storedCard = cubClearCard(event.card);
             const post = {
                 type: event.where,
-                data: JSON.stringify(event.card),
+                data: JSON.stringify(storedCard),
                 card_id: event.card.id,
                 id: 0
             };
@@ -224,19 +266,19 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
                             // Lampa's changelog handler ignores action=update when the
                             // bookmark is absent from its local cache.
                             appListener.send('state:changed', {
-                                target: 'favorite', reason: 'update', method: 'add', type: event.where, card: event.card
+                                target: 'favorite', reason: 'update', method: 'add', type: event.where, card: storedCard
                             });
                         });
                         return;
                     }
-                    const current = laterCards.find(item => String(item.id) === String(event.card.id));
+                    const current = laterCards.find(item => String(item.id) === String(storedCard.id));
                     if (!current) {
-                        laterCards.push(event.card);
+                        laterCards.push(storedCard);
                         favoriteAddCount++;
                     }
-                    else Object.assign(current, event.card);
+                    else Object.assign(current, storedCard);
                     appListener.send('state:changed', {
-                        target: 'favorite', reason: 'update', method: 'add', type: event.where, card: event.card
+                        target: 'favorite', reason: 'update', method: 'add', type: event.where, card: storedCard
                     });
                 });
             }).catch(() => {});
@@ -526,7 +568,7 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         'During playback the plugin must issue only the light activity request'
     );
     assert.equal(tmdbCalls.length, 0, 'TMDB resolution must not run during playback');
-    assert.equal(laterCards.length, idCollision || identityMismatch ? 1 : 0, 'Lampa Later must not be modified during playback');
+    assert.equal(laterCards.length, idCollision || identityMismatch || animeExistingMatch ? 1 : 0, 'Lampa Later must not be modified during playback');
 
     playerData = null;
     playerListener.send('destroy', {});
@@ -534,6 +576,21 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     assert.ok(resumeTimer, 'Player close must schedule deferred reconciliation');
     resumeTimer.callback();
     await flush();
+
+    if (animeExistingMatch) {
+        assert.deepEqual(tmdbCalls, [],
+            'An Anime item already present as the same Lampa Movie card must match without TMDB resolution');
+        assert.equal(favoriteAddCount, 0, 'An already-present Anime Movie must not be duplicated');
+        assert.equal(favoriteRemoveCount, 0, 'Matching an existing Anime Movie must not replace the local card');
+        assert.equal(laterCards.length, 1);
+        assert.equal(laterCards[0].title, 'Ponyo');
+        const events = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
+        assert.equal(events.some(item => item.event === 'favorites.remote_plan_to_watch_id_collision'), false,
+            'A matching Anime Movie must not be reported as an ID collision');
+        assert.equal(events.some(item => item.event === 'favorites.remote_plan_to_watch_imported'), false,
+            'A matching Anime Movie must not be re-imported');
+        return { locale, version: versionRuntime[1], existingAnimeMovieMatchedByTitleAndYear: true };
+    }
 
     if (retryCache) {
         assert.deepEqual(apiCalls.map(call => call.path), ['/sync/activities'],
@@ -581,7 +638,17 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         assert.equal(favoriteRemoveCount, 1, 'Choosing replacement must remove only the conflicting Lampa card first');
         assert.equal(laterCards.length, 1, 'Watch Later must contain exactly one card for the colliding numeric ID');
         assert.equal(laterCards[0].title, 'Ghost in the Shell 2.0');
-        assert.equal(cubApiCalls.length, 0, 'The local replacement test must not make CUB requests');
+        if (cubSync) {
+            assert.ok(cubApiCalls.some(call => call.path === 'bookmarks/add'),
+                'The CUB replacement test must pass through the bookmarks API');
+            assert.equal(Object.prototype.hasOwnProperty.call(laterCards[0], 'media_type'), false,
+                'CUB readback must strip media_type as Lampa Utils.clearCard does');
+            assert.equal(Object.prototype.hasOwnProperty.call(laterCards[0], 'ids'), false,
+                'CUB readback must strip plugin-only external IDs');
+        }
+        else {
+            assert.equal(cubApiCalls.length, 0, 'The local replacement test must not make CUB requests');
+        }
         const mismatchEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
         const mismatchText = JSON.stringify(mismatchEvents);
         assert.ok(mismatchText.includes('favorites.remote_plan_to_watch_id_collision'),
@@ -591,7 +658,12 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         assert.ok(mismatchText.includes('Ghost in the Shell 2.0'));
         assert.ok(mismatchText.includes('The Alan Titchmarsh Show'));
         assert.ok(mismatchText.includes('tt1260502'), 'The movie endpoint must be selected by the matching IMDb ID');
-        return { locale, version: versionRuntime[1], animeMovieTvIdCollisionResolvedByExplicitReplacement: true };
+        return {
+            locale,
+            version: versionRuntime[1],
+            animeMovieTvIdCollisionResolvedByExplicitReplacement: true,
+            cubRoundTripStripsAnimeMetadata: Boolean(cubSync)
+        };
     }
 
     if (idCollision) {
@@ -780,7 +852,9 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         runScenario('en-US', false, false, false, false, false, false, true),
         runScenario('ru_RU', false, false, false, false, false, false, true),
         runScenario('en-US', false, false, false, false, false, false, true, false, true),
-        runScenario('en-US', false, true, false, false, false, false, false, true)
+        runScenario('en-US', false, true, false, false, false, false, false, true),
+        runScenario('en-US', false, true, false, false, false, false, true),
+        runScenario('en-US', false, false, false, false, false, false, false, false, false, true)
     ]);
     process.stdout.write('Watchlist remote sync smoke tests passed: ' +
         results.map(result => result.locale + ' v' + result.version + (result.oneTimeUpgradeBootstrap ? ' (upgrade bootstrap)' : '')).join(', ') +

@@ -663,7 +663,7 @@ async function runScenario(locale, namespaceCollision = false) {
     assert.equal(favoriteCards.filter(card => card.id === 1067207).length, 1,
         'The Snow Queen card must remain as a single Lampa Watch Later entry');
     modal.buttons[0].onSelect();
-    assert.match(copiedSyncReport, /Lampa Simkl Watchlist v0\.4\.12/);
+    assert.match(copiedSyncReport, /Lampa Simkl Watchlist v0\.4\.13/);
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
     assert.match(copiedSyncReport, locale === 'ru_RU'
