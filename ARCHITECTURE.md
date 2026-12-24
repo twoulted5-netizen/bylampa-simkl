@@ -127,5 +127,3 @@ The Pages workflow publishes only the built Lampa-Sync.js file and verifies its 
 - Simkl is the only provider adapter.
 - History and rating sync are not yet implemented as operational feature modules.
 - The Lampa integration is covered by mocked API contract tests; real-device verification of settings registration, AUTH V2 restoration, playback/scrobbling and Watch Later synchronization is still required before calling the product stable.
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

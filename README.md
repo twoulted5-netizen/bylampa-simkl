@@ -45,5 +45,3 @@ See ARCHITECTURE.md and docs/legacy-identifier-map.md for implementation and mig
 ## Versioning and releases
 
 package.json is the single source of truth for the plugin version. Before opening a PR that changes plugin code, build scripts, or the Pages deployment workflow, run npm run release:alpha once and commit both package.json and package-lock.json. This advances the alpha prerelease (for example, 0.1.0-alpha.2 to 0.1.0-alpha.3). Runtime display, Simkl app-version, and the generated plugin header all read this value. PR CI rejects deployable changes unless the version is greater than the base branch; Pages verifies the downloaded bundle against the version in package.json. Do not edit version strings in source files or workflows.
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

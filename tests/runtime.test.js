@@ -2545,5 +2545,3 @@ test('Settings component registration uses the current runtime version and compo
   assert.equal(components[0].icon, SETTINGS_COMPONENT_ICON);
   assert.ok(params.some((entry) => entry.param.name === 'lampa_sync_account_status'));
 });
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
