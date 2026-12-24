@@ -1,4 +1,4 @@
-/*!
+/*
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
  * @version 0.1.0-alpha.1
@@ -57,7 +57,7 @@
   };
 
   // src/runtime/storage.js
-  var MISSING = /* @__PURE__ */ Symbol("lampa-sync-storage-missing");
+  var MISSING = Object.freeze({ __lampaSyncMissing: true });
   var isMissing = (value) => value === MISSING || value === null || typeof value === "undefined";
   function stableSerialize(value) {
     if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -71,26 +71,62 @@
       return false;
     }
   }
-  function createStorageAdapter(nativeStorage) {
+  function parseStoredValue(raw) {
+    if (raw === null || typeof raw === "undefined") return MISSING;
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+    if (raw === "null") return null;
+    if (/^-?\d+$/.test(raw)) return Number.parseInt(raw, 10);
+    if (raw[0] === "{" || raw[0] === "[") {
+      try {
+        return JSON.parse(raw);
+      } catch {
+      }
+    }
+    return raw;
+  }
+  function createStorageAdapter(nativeStorage, browserStorage = null) {
     if (!nativeStorage || typeof nativeStorage.get !== "function" || typeof nativeStorage.set !== "function") {
       throw new TypeError("Lampa.Storage.get and Lampa.Storage.set are required");
     }
+    function get(key, fallback = null) {
+      if (browserStorage && typeof browserStorage.getItem === "function") {
+        try {
+          const raw = browserStorage.getItem(key);
+          if (raw !== null) {
+            const value2 = parseStoredValue(raw);
+            return value2 === MISSING ? fallback : value2;
+          }
+        } catch {
+        }
+      }
+      const value = nativeStorage.get(key, MISSING);
+      return isMissing(value) ? fallback : value;
+    }
     return {
-      get(key, fallback = null) {
-        const value = nativeStorage.get(key, fallback);
-        return typeof value === "undefined" ? fallback : value;
-      },
+      get,
       has(key) {
-        return !isMissing(nativeStorage.get(key, MISSING));
+        return !isMissing(get(key, MISSING));
       },
       set(key, value) {
         nativeStorage.set(key, value);
         return value;
       },
       remove(key) {
-        if (typeof nativeStorage.remove !== "function") return false;
-        nativeStorage.remove(key);
-        return isMissing(nativeStorage.get(key, MISSING));
+        if (browserStorage && typeof browserStorage.removeItem === "function") {
+          try {
+            nativeStorage.set(key, null);
+            browserStorage.removeItem(key);
+            return browserStorage.getItem(key) === null;
+          } catch {
+            return false;
+          }
+        }
+        if (typeof nativeStorage.removeKey === "function") {
+          nativeStorage.removeKey(key);
+          return true;
+        }
+        return false;
       }
     };
   }
@@ -4244,7 +4280,6 @@
   var LAMPA_SYNC_VERSION = "0.1.0-alpha.1";
   var CRITICAL_MIGRATIONS = /* @__PURE__ */ new Set([
     "simkl-client-id",
-    "simkl-auth-v2",
     "remember-auth",
     "simkl-refresh-token",
     "watchlist-cache",
@@ -4264,7 +4299,7 @@
   } = {}) {
     if (!(Lampa == null ? void 0 : Lampa.Storage)) throw new TypeError("Lampa.Storage is required");
     const runtimeLogger = logger || createLogger();
-    const storage = createStorageAdapter(Lampa.Storage);
+    const storage = createStorageAdapter(Lampa.Storage, (root == null ? void 0 : root.localStorage) || null);
     const governor = requestGovernor || createRequestGovernor();
     const http = createHttpTransport({
       baseUrl: "https://api.simkl.com",
@@ -4515,6 +4550,50 @@
     });
   }
 
+  // src/lampa/plugin-registration.js
+  var PLUGIN_NAME = "Lampa Sync";
+  var INSTALL_HOST = "twoulted5-netizen.github.io";
+  var INSTALL_PATH = "/lampa-sync/lampa-sync.js";
+  function isCurrentPluginUrl(value) {
+    try {
+      const url = new URL(String(value || ""));
+      return url.hostname.toLowerCase() === INSTALL_HOST && url.pathname.toLowerCase() === INSTALL_PATH;
+    } catch {
+      return false;
+    }
+  }
+  function setInstalledPluginName(Lampa) {
+    var _a, _b, _c, _d;
+    const pluginsApi = Lampa == null ? void 0 : Lampa.Plugins;
+    let installed = null;
+    let usePluginsApi = false;
+    if (typeof (pluginsApi == null ? void 0 : pluginsApi.get) === "function") {
+      installed = pluginsApi.get();
+      usePluginsApi = Array.isArray(installed);
+    }
+    if (!Array.isArray(installed)) {
+      installed = (_b = (_a = Lampa == null ? void 0 : Lampa.Storage) == null ? void 0 : _a.get) == null ? void 0 : _b.call(_a, "plugins", []);
+      usePluginsApi = false;
+    }
+    if (!Array.isArray(installed)) return { matched: false, changed: false };
+    let matched = false;
+    let changed = false;
+    for (const item of installed) {
+      if (!item || typeof item !== "object") continue;
+      if (!isCurrentPluginUrl(item.url || item.link)) continue;
+      matched = true;
+      if (item.name !== PLUGIN_NAME) {
+        item.name = PLUGIN_NAME;
+        changed = true;
+      }
+    }
+    if (changed) {
+      if (usePluginsApi && typeof (pluginsApi == null ? void 0 : pluginsApi.save) === "function") pluginsApi.save();
+      else (_d = (_c = Lampa == null ? void 0 : Lampa.Storage) == null ? void 0 : _c.set) == null ? void 0 : _d.call(_c, "plugins", installed);
+    }
+    return { matched, changed };
+  }
+
   // src/index.js
   (function bootstrapLampaSync(root) {
     var _a;
@@ -4526,6 +4605,7 @@
       if (!(Lampa == null ? void 0 : Lampa.Storage) || root.__lampaSyncInstance === true || root.__lampaSyncInstance === "starting") return;
       root.__lampaSyncInstance = "starting";
       try {
+        setInstalledPluginName(Lampa);
         const runtime = createRuntime({ Lampa, root });
         root.__lampaSync = runtime.api;
         runtime.start().then((state) => {

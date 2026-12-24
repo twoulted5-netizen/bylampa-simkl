@@ -53,6 +53,8 @@ AUTH V2 Device Authorization requires media:read media:write. The access token s
 
 All new persistent keys use the lampa_sync_ namespace. All new runtime globals and UI identifiers use Lampa Sync names.
 
+Lampa manual URL installation stores only the URL and status; it does not extract `@name` from the JavaScript header. The Runtime bootstrap must update the installed entry through `Lampa.Plugins` to keep the Extensions list named `Lampa Sync`. This behavior is covered by a regression test and a bundle check; do not remove it when changing the entry file or build pipeline.
+
 Legacy bylampa_* keys exist only as migration inputs in src/runtime/legacy-migrations.js; new features do not write them. Migration validates shape and account, writes and verifies the new value, records per-key completion, and removes the old key only after verification. Invalid critical state blocks features from starting against an empty account. Conflicting new state is not overwritten. The former intermediate Watchlist cache contributes missing fields only when its account matches the canonical cache.
 
 The migration map is in docs/legacy-identifier-map.md.
