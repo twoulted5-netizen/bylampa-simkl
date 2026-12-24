@@ -1,12 +1,12 @@
 /*
  * @name Lampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек Lampa.
- * @version 0.4.17
+ * @version 0.4.18
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.17';
+    var VERSION = '0.4.18';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -685,7 +685,9 @@
         allowed.forEach(function (key) {
             if (ids[key] !== null && typeof ids[key] !== 'undefined' && ids[key] !== '') result[key] = ids[key];
         });
+        if (!result.simkl && simklCanonicalId(ids)) result.simkl = ids.simkl_id || ids.simkl;
         var direct = isObject(card.direct_ids) ? card.direct_ids : {};
+        if (!result.simkl && simklCanonicalId(direct)) result.simkl = direct.simkl_id || direct.simkl;
         if (direct.tmdb_id && !result.tmdb) result.tmdb = direct.tmdb_id;
         if (direct.imdb_id && !result.imdb) result.imdb = direct.imdb_id;
         if (direct.tvdb_id && !result.tvdb) result.tvdb = direct.tvdb_id;
@@ -916,10 +918,18 @@ function simklWatchlistCache() {
     }
 
 
+function simklCanonicalId(ids) {
+        if (!isObject(ids)) return '';
+        var value = ids.simkl;
+        if (value === null || typeof value === 'undefined' || value === '') value = ids.simkl_id;
+        return value === null || typeof value === 'undefined' || value === '' ? '' : String(value);
+    }
+
+
 function simklItemKey(entry) {
         var media = entry && (entry.movie || entry.show || entry.anime);
         var ids = media && media.ids ? media.ids : (entry && entry.ids ? entry.ids : null);
-        return ids && ids.simkl !== undefined ? String(ids.simkl) : '';
+        return simklCanonicalId(ids);
     }
 
 
@@ -965,9 +975,14 @@ function simklEntryCollection(entry) {
         rightCollection = String(rightCollection || '');
         if (leftCollection && rightCollection && leftCollection !== rightCollection) return false;
 
+        var leftSimklId = simklCanonicalId(left);
+        var rightSimklId = simklCanonicalId(right);
+        if (leftSimklId && rightSimklId && leftSimklId === rightSimklId) return true;
+
         var keys = Object.keys(left);
         for (var i = 0; i < keys.length; i++) {
             var key = keys[i];
+            if (key === 'simkl' || key === 'simkl_id') continue;
             if (right[key] === undefined || right[key] === null ||
                 String(left[key]) !== String(right[key])) continue;
 
@@ -1611,6 +1626,7 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
             var value = ids[key];
             if (value !== null && typeof value !== 'undefined' && value !== '') result[key] = value;
         });
+        if (!result.simkl && simklCanonicalId(ids)) result.simkl = ids.simkl_id || ids.simkl;
         return result;
     }
 
@@ -5472,3 +5488,5 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         if (event.type === 'ready') scheduleInit();
     });
 })();
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
