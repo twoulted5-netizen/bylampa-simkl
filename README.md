@@ -1,6 +1,6 @@
-# ByLampa ↔ Simkl
+# Lampa ↔ Simkl
 
-A plugin integration between **ByLampa/Lampa and Simkl**. The project contains three independent add-ons: playback scrobbling, Simkl library status management, and a read-only Lampa history diagnostic exporter.
+A plugin integration between **Lampa and Simkl**. The project contains three independent add-ons: playback scrobbling, Simkl library status management, and a read-only Lampa history diagnostic exporter.
 
 **Language:** [Русский](README.ru.md) · English
 
@@ -12,9 +12,9 @@ A plugin integration between **ByLampa/Lampa and Simkl**. The project contains t
 
 | Component | Version | Purpose |
 |---|---:|---|
-| **ByLampa ↔ Simkl** | `0.2.23` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
-| **ByLampa Simkl Watchlist** | `0.4.11` | Manage Simkl statuses and mirror Simkl Plan to Watch changes into Lampa Watch Later on schedule or on manual retry. If CUB reports an existing bookmark but the local cache is missing it, Watchlist requests a full Lampa bookmarks refresh. Requires the main plugin. |
-| **ByLampa History Extractor** | `0.2.5` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
+| **Lampa ↔ Simkl** | `0.2.24` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
+| **Lampa Simkl Watchlist** | `0.4.12` | Manage Simkl statuses and mirror Simkl Plan to Watch changes into Lampa Watch Later on schedule or on manual retry. If CUB reports an existing bookmark but the local cache is missing it, Watchlist requests a full Lampa bookmarks refresh. Requires the main plugin. |
+| **Lampa History Extractor** | `0.2.6` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
 
@@ -24,17 +24,17 @@ All three add-ons are installed through **GitHub Pages**.
 
 ### 1. Main plugin — required
 
-`https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Simkl.js`
+`https://twoulted5-netizen.github.io/bylampa-simkl/Lampa-Simkl.js`
 
 ### 2. Simkl Watchlist — status management
 
-`https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Simkl-Watchlist.js`
+`https://twoulted5-netizen.github.io/bylampa-simkl/Lampa-Simkl-Watchlist.js`
 
 Install it after the main plugin. Watchlist uses the main plugin's authorization and its internal API bridge for Simkl requests.
 
 ### 3. History Extractor — Lampa history diagnostics
 
-`https://twoulted5-netizen.github.io/bylampa-simkl/ByLampa-Timeline-Diagnostics.js`
+`https://twoulted5-netizen.github.io/bylampa-simkl/Lampa-History-Extractor.js`
 
 This add-on is optional. Install it when you need a diagnostic snapshot of Lampa history and playback progress.
 
@@ -42,17 +42,23 @@ This add-on is optional. Install it when you need a diagnostic snapshot of Lampa
 
 1. Open Lampa settings, go to the Extensions/Plugins section, and choose its add-plugin action. The exact menu wording depends on the Lampa build and its configured language.
 2. Paste the required GitHub Pages URL and confirm.
-3. Restart Lampa/ByLampa.
-4. For the main plugin, open the **ByLampa ↔ Simkl** settings section.
+3. Restart Lampa.
+4. For the main plugin, open the **Lampa ↔ Simkl** settings section.
 
-Repeat the same steps for Watchlist and History Extractor. Plugin URLs and filenames remain unchanged between releases. After an update, restarting the app is enough; you do not need to add the plugins again.
+Repeat the same steps for Watchlist and History Extractor. The filenames changed when the plugins were renamed from ByLampa to Lampa. Remove the old plugin entries, install these new URLs, and restart the app. Existing plugin storage keys are retained, so authorization and saved synchronization state are not intentionally reset. Future releases will keep these URLs stable.
+
+## Lampa compatibility
+
+The plugins target the standard Lampa plugin interfaces; no ByLampa-only API is required by the current sources. The Watchlist uses Lampa's `Favorite` interface for the local Watch Later list. CUB bookmark synchronization and its cache-refresh recovery are optional integrations used only when `Lampa.Account.Bookmarks` is available. Without CUB, local Lampa list operations and Simkl requests remain the intended path.
+
+The current automated tests use mocked Lampa APIs. Previous real-device checks were performed on a ByLampa build; compatibility with ordinary Lampa has not yet been confirmed by a real installation. Do not interpret the source audit as proof that every Lampa version behaves identically.
 
 ## Simkl setup
 
 1. Open [Simkl Developer Settings](https://simkl.com/settings/developer/) and register an application.
 2. For Device/PIN authorization, choose **TV, devices & command line**.
 3. Copy the application's public **AUTH V2 Client ID**.
-4. In **ByLampa ↔ Simkl** settings, select **Simkl AUTH V2 Client ID** and enter the value.
+4. In **Lampa ↔ Simkl** settings, select **Simkl AUTH V2 Client ID** and enter the value.
 5. Select **Подключить Simkl** (Russian) or **Connect Simkl** (English), then approve the connection on Simkl at `simkl.com/pin`. The code and URL can be copied from the localized authorization dialog.
 6. After connecting, enable **Отправлять прогресс в Simkl** (Russian) or **Send progress to Simkl** (English) to send player events. **Add new shows to Watching** is enabled by default; disable it in the plugin settings if you only want scrobbling.
 
@@ -62,7 +68,7 @@ The settings section displays the Simkl account plan (**FREE / PRO / VIP**). The
 
 ## Main plugin: playback scrobbling
 
-The main plugin sends playback state **from ByLampa to Simkl**.
+The main plugin sends playback state **from Lampa to Simkl**.
 
 - Sends playback start, pause, and stop/completion events.
 - By default, checks the Simkl shows library when a new show starts. If it is not present in any status, adds it to `watching`. Existing Simkl statuses are never overwritten. This behavior can be disabled with **Add new shows to Watching**.
@@ -77,11 +83,11 @@ Configure the threshold with **Порог завершения в Simkl** (Russi
 
 ### Not implemented yet
 
-Full reverse synchronization of all statuses, watch history, and playback position **from Simkl to ByLampa** is not implemented yet. The Watchlist companion supports a bidirectional exception: Simkl Plan to Watch ↔ Lampa Watch Later (`wath`).
+Full reverse synchronization of all statuses, watch history, and playback position **from Simkl to Lampa** is not implemented yet. The Watchlist companion supports a bidirectional exception: Simkl Plan to Watch ↔ Lampa Watch Later (`wath`).
 
 ## Watchlist: manage Simkl statuses
 
-Watchlist lets you read and change the status of a movie, show, or anime from ByLampa without opening the Simkl website.
+Watchlist lets you read and change the status of a movie, show, or anime from Lampa without opening the Simkl website.
 
 1. Open a movie or show full card.
 2. Select the Simkl button in the action row.
@@ -98,11 +104,11 @@ Watchlist lets you read and change the status of a movie, show, or anime from By
 
 Simkl does not support `watching` or `hold` for movies, so these options are hidden for movie cards. Shows and anime have all five statuses available.
 
-Watchlist uses the main plugin API (main plugin v0.2.23 or later). Initial title matching uses Simkl AUTH V2 Search with the connected user's access token; the token remains inside the main plugin and is never exposed to Watchlist. It does not replace native CUB/Lampa buttons and does not require CUB synchronization to be enabled. Lampa's context-menu entry remains available as a fallback way to open the status picker. When you set a card to `plantowatch` from its Simkl status menu, the same card is also added to Lampa Watch Later. Existing entries are detected and not duplicated.
+Watchlist uses the main plugin API (main plugin v0.2.24 or later). Initial title matching uses Simkl AUTH V2 Search with the connected user's access token; the token remains inside the main plugin and is never exposed to Watchlist. It does not replace native CUB/Lampa buttons and does not require CUB synchronization to be enabled. Lampa's context-menu entry remains available as a fallback way to open the status picker. When you set a card to `plantowatch` from its Simkl status menu, the same card is also added to Lampa Watch Later. Existing entries are detected and not duplicated.
 
 ### Simkl Plan to Watch ↔ Lampa Watch Later
 
-The first comparison is started manually from **ByLampa Simkl Watchlist → Initial Watch Later sync** after connecting Simkl. It compares the existing Lampa Watch Later (`wath`) list with Simkl Plan to Watch:
+The first comparison is started manually from **Lampa Simkl Watchlist → Initial Watch Later sync** after connecting Simkl. It compares the existing Lampa Watch Later (`wath`) list with Simkl Plan to Watch:
 
 - Lampa-only items are added to Simkl as `plantowatch`.
 - Simkl Plan to Watch-only items are resolved to full TMDB cards and added to Lampa Watch Later.
@@ -119,13 +125,13 @@ During video playback, the plugin sends only the small `/sync/activities` check.
 
 Accounts whose initial comparison was completed by version 0.4.4 or earlier need a one-time full cache bootstrap after upgrading, because those versions did not retain the complete library snapshot for delta synchronization. It is deferred until the player closes when playback is active; subsequent checks use the incremental delta only. New initial comparisons in 0.4.5 retain their Phase 1 lists and snapshot, so they do not need this second pull.
 
-A Simkl item with `plantowatch` is added to Lampa Later if there is no matching card; existing matching cards are reused. The reverse importer waits for the matching card identity (ID, normalized title and year) to appear in `Favorite.get()` after the local update or CUB bookmark refresh before saving its link and reporting success. A same-ID card with a different title is not treated as a match; because CUB addresses bookmarks by card ID and bookmark type, the plugin reports this collision instead of risking replacement of the existing card. If confirmation does not arrive, the item remains pending for a later retry. At startup and during later activity checks, the plugin also compares its cached Simkl Plan to Watch items with Lampa Later and retries missing imports even when Simkl activity timestamps have not changed. Diagnostic logging now records CUB `bookmarks/add` and changelog request outcomes, including business-limit flags and the local CUB premium-day value, without recording account tokens or full request payloads. A linked card is removed from Later when its Simkl status changes away from `plantowatch` or the item is removed from the Simkl library. Locally hidden items remain suppressed and are not re-imported automatically. Removing a card manually from Lampa only changes the local list; it does not delete a Simkl library entry, rating, memo, or history. Reverse sync mutations are local-only and are not echoed back to Simkl.
+A Simkl item with `plantowatch` is added to Lampa Later if there is no matching card; existing matching cards are reused. The reverse importer waits for the matching card identity (media collection, ID, normalized title and year) to appear in `Favorite.get()` after the local update or CUB bookmark refresh before saving its link and reporting success. TMDB Movie and TV IDs are treated as separate namespaces; a numeric ID without a known media collection is not accepted as a reliable match. A same-ID card with a different title or media type opens an explicit conflict dialog: **Replace current card**, **Keep current card**, or **Later**. Replacement removes the old Lampa card and adds the Simkl card only after the user chooses it; if the add fails, the plugin attempts to restore the previous card. Keeping the existing card suppresses that Simkl import without deleting anything from Simkl. Choosing Later leaves the item pending for another attempt. The same protection and dialog are used during initial sync and incremental reverse sync. At startup and during later activity checks, the plugin also compares its cached Simkl Plan to Watch items with Lampa Later and retries missing imports even when Simkl activity timestamps have not changed. Diagnostic logging now records CUB `bookmarks/add` and changelog request outcomes, including business-limit flags and the local CUB premium-day value, without recording account tokens or full request payloads. A linked card is removed from Later when its Simkl status changes away from `plantowatch` or the item is removed from the Simkl library. Locally hidden items remain suppressed and are not re-imported automatically. Removing a card manually from Lampa only changes the local list; it does not delete a Simkl library entry, rating, memo, or history. Reverse sync mutations are local-only and are not echoed back to Simkl.
 
 Status changes made through the Lampa Watchlist menu keep Watch Later aligned with `plantowatch`: every other status removes the linked card, and switching back to `plantowatch` restores it. This does not remove the title from the Simkl library. The menu also offers **Remove from Simkl** for items already in the library. After confirmation, this removes the title from the library and watch history; Simkl also deletes its rating and memo. The matching Lampa Watch Later card and local link are removed only after Simkl confirms the deletion. Cancelling or a failed Simkl request leaves the Lampa card untouched. This is a destructive removal, not another status.
 
 ### Watchlist diagnostics
 
-The **ByLampa Simkl Watchlist** settings section provides localized actions. **Retry Simkl → Lampa check** forces a fresh Simkl activity request and retries missing imports from the saved snapshot; it does not rerun initial sync or clear its completion marker. In English the other actions are **Copy Watchlist diagnostics**, **Clear Watchlist diagnostics**, and **Reset initial sync flag**; in Russian they are **Скопировать диагностику Watchlist**, **Очистить диагностику Watchlist**, and **Сбросить отметку начальной синхронизации**. The reset action only clears the completion marker for the current account; it preserves saved item links and local hide records. A second confirmation warns that the next manual run may add missing items to the lists and does not undo previous changes.
+The **Lampa Simkl Watchlist** settings section provides localized actions. **Retry Simkl → Lampa check** forces a fresh Simkl activity request and retries missing imports from the saved snapshot; it does not rerun initial sync or clear its completion marker. In English the other actions are **Copy Watchlist diagnostics**, **Clear Watchlist diagnostics**, and **Reset initial sync flag**; in Russian they are **Скопировать диагностику Watchlist**, **Очистить диагностику Watchlist**, and **Сбросить отметку начальной синхронизации**. The reset action only clears the completion marker for the current account; it preserves saved item links and local hide records. A second confirmation warns that the next manual run may add missing items to the lists and does not undo previous changes.
 
 The log keeps up to 120 recent events. Authorization fields and tokens are redacted before storage.
 
@@ -133,7 +139,7 @@ The log keeps up to 120 recent events. Authorization fields and tokens are redac
 
 History Extractor is a separate read-only tool for investigating Lampa's history and progress data. It creates a JSON file and **does not modify viewing history, Timeline, or watch statuses**.
 
-To run it, open **ByLampa — Экспорт истории** (Russian) or **ByLampa History Extractor** (English) settings and select **Экспортировать данные истории Lampa (v0.2.5)** (Russian) or **Export Lampa history data (v0.2.5)** (English).
+To run it, open **Lampa — Экспорт истории** (Russian) or **Lampa History Extractor** (English) settings and select **Экспортировать данные истории Lampa (v0.2.6)** (Russian) or **Export Lampa history data (v0.2.6)** (English).
 
 The export collects data available in the current build:
 
@@ -152,7 +158,7 @@ This tool gathers evidence for reverse-sync research. It does not automatically 
 
 ## Main plugin logging and diagnostics
 
-The **ByLampa ↔ Simkl** settings section provides:
+The **Lampa ↔ Simkl** settings section provides:
 
 | Setting | Purpose |
 |---|---|
@@ -181,7 +187,11 @@ History Extractor does not write to history. However, its JSON contains personal
 
 - On a real ByLampa build and Simkl account, version **0.2.12** was confirmed to restore authorization after a full restart when remember authorization was enabled, and to send start/pause/stop scrobble events. This evidence applies to that version; it does not automatically validate every later change.
 - Watchlist status updates and reading an existing `completed` status have been checked in ByLampa.
-- For current sources, GitHub Actions checks the header/runtime version match, runs `node --check`, deploys GitHub Pages, and compares the published bytes with the source file. These are syntax and deployment checks, not full runtime tests of every scenario inside ByLampa.
+- For current sources, GitHub Actions checks the header/runtime version match, runs `node --check`, deploys GitHub Pages, and compares the published bytes with the source file. These are syntax and deployment checks, not full runtime tests of every scenario inside ordinary Lampa.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for the vulnerability reporting process. Private vulnerability reporting is not confirmed as enabled for this repository; do not publish vulnerability details in an issue. CodeQL JavaScript analysis runs on pushes and pull requests to `main` (and can be started manually). Dependabot update automation is not configured because it requires a recurring schedule. Classic branch-protection status could not be verified through the available GitHub connection.
 
 ## Development and deployment
 
@@ -189,9 +199,9 @@ The repository publishes plugins directly from the `main` branch.
 
 | Path | Purpose |
 |---|---|
-| `ByLampa-Simkl.js` | Main plugin: AUTH V2, scrobbling, and logging. |
-| `ByLampa-Simkl-Watchlist.js` | Card-based Simkl status management and Watchlist diagnostics. |
-| `ByLampa-Timeline-Diagnostics.js` | Read-only Lampa history and Timeline export. |
+| `Lampa-Simkl.js` | Main plugin: AUTH V2, scrobbling, and logging. |
+| `Lampa-Simkl-Watchlist.js` | Card-based Simkl status management and Watchlist diagnostics. |
+| `Lampa-History-Extractor.js` | Read-only Lampa history and Timeline export. |
 | `.github/workflows/deploy-pages.yml` | Source validation and GitHub Pages deployment. |
 
 The workflow checks JavaScript syntax, uploads a Pages artifact, and verifies the published MIME type and byte-for-byte match with the sources. GitHub Pages must be configured once under **Settings → Pages → Build and deployment → Source: GitHub Actions**.

@@ -13,7 +13,7 @@ async function flush() {
     }
 }
 
-async function runScenario(locale) {
+async function runScenario(locale, namespaceCollision = false) {
     const header = source.match(/@version\s+([^\s*]+)/);
     const runtime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(header && runtime, 'Watchlist version metadata is missing');
@@ -120,6 +120,17 @@ async function runScenario(locale) {
         anime: []
     };
 
+    if (namespaceCollision) {
+        lists.shows.push({
+            show: { ids: { simkl: 39957, tmdb: 14092 }, title: 'The Alan Titchmarsh Show', year: 2007 },
+            status: 'plantowatch'
+        });
+        lists.anime.push({
+            anime: { ids: { simkl: 39956, tmdb: 14092, imdb: 'tt1260502' }, title: 'Ghost in the Shell', year: 2008, anime_type: 'movie' },
+            status: 'plantowatch'
+        });
+    }
+
     const apiCalls = [];
     const tmdbCalls = [];
     const notifications = [];
@@ -210,6 +221,18 @@ async function runScenario(locale) {
         ids: { tmdb: 1067207 }
     }];
 
+    if (namespaceCollision) {
+        favoriteCards.push({
+            id: 14092,
+            source: 'tmdb',
+            media_type: 'tv',
+            name: 'The Alan Titchmarsh Show',
+            original_name: 'The Alan Titchmarsh Show',
+            first_air_date: '2007-09-03',
+            ids: { tmdb: 14092 }
+        });
+    }
+
     function bus() {
         const handlers = Object.create(null);
         return {
@@ -271,7 +294,7 @@ async function runScenario(locale) {
         },
         Utils: {
             copyTextToClipboard(value, onSuccess) {
-                if (String(value).indexOf('ByLampa Simkl Watchlist v') === 0) copiedSyncReport = value;
+                if (String(value).indexOf('Lampa Simkl Watchlist v') === 0) copiedSyncReport = value;
                 else copiedDiagnostics = value;
                 if (typeof onSuccess === 'function') onSuccess();
             }
@@ -328,6 +351,29 @@ async function runScenario(locale) {
                                 title: 'Hidden Movie',
                                 original_title: 'Hidden Movie',
                                 release_date: '2021-02-03'
+                            });
+                            return;
+                        }
+                        if (method === 'movie/14092') {
+                            oncomplete({
+                                id: 14092,
+                                source: 'tmdb',
+                                media_type: 'movie',
+                                title: 'Ghost in the Shell 2.0',
+                                original_title: 'Ghost in the Shell 2.0',
+                                release_date: '2008-07-12',
+                                imdb_id: 'tt1260502'
+                            });
+                            return;
+                        }
+                        if (method === 'tv/14092') {
+                            oncomplete({
+                                id: 14092,
+                                source: 'tmdb',
+                                media_type: 'tv',
+                                name: 'The Alan Titchmarsh Show',
+                                original_name: 'The Alan Titchmarsh Show',
+                                first_air_date: '2007-09-03'
                             });
                             return;
                         }
@@ -489,6 +535,23 @@ async function runScenario(locale) {
     conflictModal.buttons[0].onSelect();
     await flush();
 
+    if (namespaceCollision) {
+        assert.equal(modalCalls.length, 2, 'A Movie/TV namespace collision must open a separate explicit resolution dialog');
+        const idCollisionModal = modalCalls[1];
+        assert.equal(idCollisionModal.title, locale === 'ru_RU' ? 'Конфликт ID карточек Lampa' : 'Lampa card ID conflict');
+        assert.match(idCollisionModal.html.markup, /The Alan Titchmarsh Show/);
+        assert.match(idCollisionModal.html.markup, /Ghost in the Shell 2\.0/);
+        idCollisionModal.buttons[0].onSelect();
+        await flush();
+        assert.equal(favoriteCards.filter(card => String(card.id) === '14092').length, 1,
+            'Replacing a Movie/TV collision must leave only one card with the shared numeric ID');
+        assert.equal(favoriteCards.find(card => String(card.id) === '14092').title, 'Ghost in the Shell 2.0',
+            'The explicit replacement must leave the correct Ghost movie in Watch Later');
+        assert.ok(store.get('bylampa_simkl_watchlist_diagnostics_v1', []).some(item =>
+            item.event === 'favorites.initial_sync_id_collision_replaced'),
+            'The initial-sync collision replacement must be recorded');
+    }
+
     const importedShow = favoriteCards.find(card => card.id === 1501);
     const importedMovie = favoriteCards.find(card => card.id === 1602);
     assert.ok(importedShow, 'Simkl Plan to Watch show was not imported into Lampa wath');
@@ -570,8 +633,9 @@ async function runScenario(locale) {
     assert.ok(uploadResult, 'Batched Simkl result was not recorded');
     assert.equal(uploadResult.details.added, 2, 'The batch should add one local-only item and update one conflicting status');
     assert.equal(uploadResult.details.not_found, 1, 'Simkl not_found item was not detected');
-    assert.equal(modalCalls.length, 2, 'Initial sync must show a conflict resolver and then the result modal');
-    const modal = modalCalls[1];
+    const baseModalCount = namespaceCollision ? 3 : 2;
+    assert.equal(modalCalls.length, baseModalCount, 'Initial sync must show the expected conflict resolver(s) and then the result modal');
+    const modal = modalCalls[baseModalCount - 1];
     assert.equal(modal.title, locale === 'ru_RU'
         ? 'Синхронизация завершена с пропусками'
         : 'Sync completed with skipped items');
@@ -599,16 +663,16 @@ async function runScenario(locale) {
     assert.equal(favoriteCards.filter(card => card.id === 1067207).length, 1,
         'The Snow Queen card must remain as a single Lampa Watch Later entry');
     modal.buttons[0].onSelect();
-    assert.match(copiedSyncReport, /ByLampa Simkl Watchlist v0\.4\.11/);
+    assert.match(copiedSyncReport, /Lampa Simkl Watchlist v0\.4\.12/);
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
     assert.match(copiedSyncReport, locale === 'ru_RU'
         ? /Simkl не нашёл соответствие\./
         : /Simkl could not resolve this title/);
-    assert.equal(modalCloseCount, 1, 'Copying the report must leave the result modal open after closing the conflict resolver');
+    assert.equal(modalCloseCount, namespaceCollision ? 2 : 1, 'Copying the report must leave the result modal open after closing the conflict resolver(s)');
     if (locale === 'ru_RU') modal.onBack();
     else modal.buttons[1].onSelect();
-    assert.equal(modalCloseCount, 2, 'Back or the explicit result close must close the result modal');
+    assert.equal(modalCloseCount, namespaceCollision ? 3 : 2, 'Back or the explicit result close must close the result modal');
     assert.equal(activeController, 'content', 'Closing the sync result must restore the content controller');
     assert.ok(controllerToggles.includes('content'), 'Starting initial sync must close the Settings screen');
 
@@ -762,8 +826,8 @@ async function runScenario(locale) {
 
     activeController = 'settings_component';
     resetAction.onChange(true);
-    assert.equal(modalCalls.length, 3, 'Reset action must open a confirmation dialog after the conflict and result dialogs');
-    const cancelResetModal = modalCalls[2];
+    assert.equal(modalCalls.length, baseModalCount + 1, 'Reset action must open a confirmation dialog after the conflict and result dialogs');
+    const cancelResetModal = modalCalls[baseModalCount];
     assert.equal(cancelResetModal.title, locale === 'ru_RU'
         ? '⚠️ ОПАСНО: сброс начальной синхронизации'
         : '⚠️ DANGER: reset initial sync');
@@ -775,16 +839,16 @@ async function runScenario(locale) {
     assert.equal(typeof cancelResetModal.onBack, 'function', 'Reset confirmation must close through Lampa Back');
     if (locale === 'ru_RU') cancelResetModal.onBack();
     else cancelResetModal.buttons[0].onSelect();
-    assert.equal(modalCloseCount, 3, 'Back or Cancel must close reset confirmation');
+    assert.equal(modalCloseCount, namespaceCollision ? 4 : 3, 'Back or Cancel must close reset confirmation');
     assert.equal(activeController, 'settings_component', 'Closing reset confirmation must return to Settings');
     assert.equal(store.get(syncStateKey).initial_sync_completed_at, stateBeforeReset.initial_sync_completed_at,
         'Cancelling reset must leave the completion marker intact');
 
     resetAction.onChange(true);
-    assert.equal(modalCalls.length, 4, 'Reset confirmation should be available again after cancellation');
-    const confirmResetModal = modalCalls[3];
+    assert.equal(modalCalls.length, baseModalCount + 2, 'Reset confirmation should be available again after cancellation');
+    const confirmResetModal = modalCalls[baseModalCount + 1];
     confirmResetModal.buttons[1].onSelect();
-    assert.equal(modalCloseCount, 4, 'Confirming reset must close the warning');
+    assert.equal(modalCloseCount, namespaceCollision ? 5 : 4, 'Confirming reset must close the warning');
     const clearedState = store.get(syncStateKey);
     assert.equal(clearedState.initial_sync_completed_at, '', 'Reset did not clear the completion marker');
     assert.equal(clearedState.initial_sync_account_id, '', 'Reset did not clear the completed account marker');
@@ -835,12 +899,14 @@ async function runScenario(locale) {
 (async function main() {
     const results = await Promise.all([
         runScenario('en-US'),
-        runScenario('ru_RU')
+        runScenario('ru_RU'),
+        runScenario('en-US', true),
+        runScenario('ru_RU', true)
     ]);
     process.stdout.write(
         'Watchlist Favorites sync smoke tests passed: ' +
         results.map(item => item.locale).join(', ') +
-        '. Manual Phase 1 snapshot, sequential full pulls, one-time account guard, incremental Lampa add, and local hide without Simkl deletion verified.\n'
+        '. Manual Phase 1 snapshot, sequential full pulls, one-time account guard, initial-sync Movie/TV collision replacement in RU/EN, incremental Lampa add, and local hide without Simkl deletion verified.\n'
     );
 })().catch(error => {
     console.error(error);
