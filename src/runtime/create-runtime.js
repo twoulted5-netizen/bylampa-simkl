@@ -21,7 +21,7 @@ import { createWatchlistUI } from '../ui/watchlist-ui.js';
 import { createSettingsUI } from '../ui/settings-ui.js';
 import { createSyncEngine } from '../sync/sync-engine.js';
 
-export const LAMPA_SYNC_VERSION = '3.0.0-alpha.1';
+export const LAMPA_SYNC_VERSION = '0.1.0-alpha.1';
 
 const CRITICAL_MIGRATIONS = new Set([
   'simkl-client-id',
