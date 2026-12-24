@@ -3829,8 +3829,9 @@
     threshold: "lampa_sync_scrobble_completion_percent"
   };
   function createSettingsUI({ Lampa, root = typeof window !== "undefined" ? window : null, storage, getRuntime, logger = null } = {}) {
-    if (!(Lampa == null ? void 0 : Lampa.SettingsApi) || !storage || typeof getRuntime !== "function") {
+    if (!storage || typeof getRuntime !== "function") {
       return Object.freeze({ id: "settings-ui", start() {
+        return false;
       }, stop() {
       }, available: false });
     }
@@ -4081,12 +4082,20 @@
       });
     }
     function start() {
-      var _a;
-      if (started) return;
+      var _a, _b, _c;
+      if (started) return true;
+      const settings = Lampa == null ? void 0 : Lampa.SettingsApi;
+      if (!settings || typeof settings.addComponent !== "function" || typeof settings.addParam !== "function") {
+        log("warn", "unavailable", { reason: "Lampa SettingsApi.addComponent/addParam unavailable" });
+        try {
+          (_b = (_a = Lampa == null ? void 0 : Lampa.Noty) == null ? void 0 : _a.show) == null ? void 0 : _b.call(_a, "Lampa Sync: Settings API is unavailable in this Lampa build.");
+        } catch {
+        }
+        return false;
+      }
       started = true;
-      const settings = Lampa.SettingsApi;
       try {
-        (_a = settings.removeComponent) == null ? void 0 : _a.call(settings, COMPONENT);
+        (_c = settings.removeComponent) == null ? void 0 : _c.call(settings, COMPONENT);
         settings.addComponent({ component: COMPONENT, name: t("component"), icon: "" });
         settings.addParam({
           component: COMPONENT,
@@ -4291,12 +4300,7 @@
       logger: runtimeLogger
     });
     let settingsUI = null;
-    const settingsModule = {
-      id: "settings-ui",
-      start: () => settingsUI == null ? void 0 : settingsUI.start(),
-      stop: () => settingsUI == null ? void 0 : settingsUI.stop()
-    };
-    const syncEngine = createSyncEngine({ provider, modules: [scrobbling, watchlist, watchlistSync, watchlistUI, settingsModule], logger: runtimeLogger });
+    const syncEngine = createSyncEngine({ provider, modules: [scrobbling, watchlist, watchlistSync, watchlistUI], logger: runtimeLogger });
     let started = false;
     let startupState = "not-started";
     let migrationReport = null;
@@ -4395,7 +4399,20 @@
       logger: runtimeLogger
     });
     async function start() {
+      var _a2, _b;
       if (started) return api.getState();
+      startupState = "registering-settings";
+      try {
+        settingsUI == null ? void 0 : settingsUI.start();
+      } catch (error) {
+        runtimeLogger.error("settings_registration_failed", {
+          message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180)
+        });
+        try {
+          (_b = (_a2 = Lampa.Noty) == null ? void 0 : _a2.show) == null ? void 0 : _b.call(_a2, "Lampa Sync: settings registration failed.");
+        } catch {
+        }
+      }
       startupState = "migrating";
       const baseReport = migrateLegacyStorage({ storage, logger: runtimeLogger });
       let watchlistCacheDonor;
@@ -4462,6 +4479,7 @@
       let stopError = null;
       try {
         await syncEngine.stop();
+        settingsUI == null ? void 0 : settingsUI.stop();
       } catch (error) {
         stopError = error;
         runtimeLogger.error("runtime_stop_failed", {

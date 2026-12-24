@@ -532,6 +532,39 @@ test('Simkl provider adapter routes requests through the shared governor and ref
   assert.equal(tokenCalls, 2);
 });
 
+test('Settings are registered before a critical migration can block Runtime startup', async () => {
+  const { createRuntime } = await import('../src/runtime/create-runtime.js');
+  const native = fakeStorage({
+    bylampa_simkl_auth_v2: { client_id: 'client-with-incomplete-auth' }
+  });
+  const components = [];
+  const params = [];
+  const Lampa = {
+    Storage: native,
+    SettingsApi: {
+      removeComponent() {},
+      addComponent(value) { components.push(value); },
+      addParam(value) { params.push(value); }
+    },
+    Favorite: { get: () => [], add: () => true, remove: () => true },
+    Listener: { follow() {} },
+    Api: { sources: { tmdb: { get() { throw new Error('network should not be called'); } } } }
+  };
+  const root = {
+    fetch: async () => { throw new Error('network should not be called'); },
+    setTimeout: () => 1, clearTimeout() {},
+    setInterval: () => 2, clearInterval() {},
+    document: { hidden: true, addEventListener() {}, removeEventListener() {} }
+  };
+  const runtime = createRuntime({ Lampa, root });
+  const result = await runtime.start();
+
+  assert.equal(result.state, 'migration-blocked');
+  assert.equal(components.some((entry) => entry.component === 'lampa_sync_settings'), true);
+  assert.ok(params.length >= 10);
+  await runtime.stop();
+});
+
 test('Runtime starts after migrations and exposes only a narrow public API', async () => {
   const { createRuntime } = await import('../src/runtime/create-runtime.js');
   const native = fakeStorage({});
@@ -1964,7 +1997,6 @@ test('When a remote Simkl item disappears, an imported Later card is removed but
     const result = await service.removeMissingLink('movies:88');
     return { result, list, state: service.getLocalState() };
   }
-
   const importedResult = await run(true);
   assert.equal(importedResult.result.state, 'removed');
   assert.equal(importedResult.list.length, 0);
