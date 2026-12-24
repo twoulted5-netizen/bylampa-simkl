@@ -581,6 +581,9 @@ async function runScenario(locale, namespaceCollision = false) {
     const exportAction = settingsParams.find(item =>
         item.param && item.param.name === 'bylampa_simkl_watchlist_export_diagnostics');
     assert.ok(exportAction, 'Diagnostics export action was not registered');
+    const animeDiagnosticAction = settingsParams.find(item =>
+        item.param && item.param.name === 'bylampa_simkl_watchlist_anime_response_diagnostic');
+    assert.ok(animeDiagnosticAction, 'Anime response diagnostic action was not registered');
     exportAction.onChange(true);
     const exportedDiagnostics = JSON.parse(copiedDiagnostics);
     assert.equal(
@@ -663,7 +666,7 @@ async function runScenario(locale, namespaceCollision = false) {
     assert.equal(favoriteCards.filter(card => card.id === 1067207).length, 1,
         'The Snow Queen card must remain as a single Lampa Watch Later entry');
     modal.buttons[0].onSelect();
-    assert.match(copiedSyncReport, /Lampa Simkl Watchlist v0\.4\.18/);
+    assert.match(copiedSyncReport, new RegExp('Lampa Simkl Watchlist v' + runtime[1].replace(/\./g, '\\.') + '\\b'));
     assert.match(copiedSyncReport, /Lampa-only Movie/);
     assert.match(copiedSyncReport, /Local Card Without External IDs/);
     assert.match(copiedSyncReport, locale === 'ru_RU'
