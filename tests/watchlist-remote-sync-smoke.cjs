@@ -52,6 +52,8 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     assert.equal(versionHeader[1], versionRuntime[1]);
 
     const values = new Map();
+    const storageGetCounts = new Map();
+    const storageSetCounts = new Map();
     values.set('language', locale);
     values.set('bylampa_simkl_account_status', { account_id: 42, plan: 'pro' });
     values.set('bylampa_simkl_favorites_sync_v1', {
@@ -86,6 +88,17 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         anime_type: 'movie'
     };
 
+    const ghostAnimeEntry = {
+        status: 'plantowatch',
+        show: {
+            ids: { simkl: 39956, tmdb: 14092, imdb: 'tt1260502' },
+            title: 'Ghost in the Shell',
+            original_title: 'Ghost in the Shell',
+            year: 2008
+        },
+        anime_type: 'movie'
+    };
+
     const movie = {
         movie: {
             ids: { simkl: 9001, tmdb: 9002 },
@@ -112,11 +125,11 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         activity_anime: previousActivities.anime,
         shows: [], movies: [], anime: []
     });
-    if (!legacyUpgrade) {
+    {
         values.set('bylampa_simkl_remote_watchlist_sync_v1', {
-            account_id: '42',
+            account_id: legacyUpgrade ? '99' : '42',
             remote_activity_snapshot: previousActivities,
-            shows: [], movies: [], anime: []
+            shows: [], movies: legacyUpgrade ? [{ movie: { ids: { simkl: 999999 }, status: 'plantowatch' } }] : [], anime: []
         });
     }
     if (retryCache) {
@@ -130,33 +143,32 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     }
     if (animeStaleRetry) {
         const state = values.get('bylampa_simkl_favorites_sync_v1');
-        state.links['anime:37317'] = {
+        state.links['anime:39956'] = {
             collection: 'anime',
-            ids: { simkl: 37317, tmdb: 12429, imdb: 'tt0876563' },
+            ids: { simkl: 39956, tmdb: 14092, imdb: 'tt1260502' },
             lampa_collection: 'movies',
-            lampa_id: 12429,
+            lampa_id: 14092,
             imported: true
         };
-        values.get('bylampa_simkl_remote_watchlist_sync_v1').anime = [{
-            status: 'plantowatch',
-            show: animeTransitionEntry.show,
-            anime_type: 'movie'
-        }];
-        // Deliberately diverge the card-status cache from the independent
-        // reverse-sync cache. The latter must be refreshed from Simkl.
+        const legacyRemoteCache = values.get('bylampa_simkl_remote_watchlist_sync_v1');
+        legacyRemoteCache.anime = [ghostAnimeEntry];
+        // The primary cache is newer for Anime but lacks Movies/activity metadata.
+        // Migration must preserve Completed while filling only the missing fields.
+        legacyRemoteCache.movies = [hiddenMovie];
+        legacyRemoteCache.activity_movies = previousActivities.movies;
+        legacyRemoteCache.activity_anime = previousActivities.anime;
         values.set('bylampa_simkl_watchlist_cache_v1', {
             account_id: '42',
             shows: [],
-            movies: [],
             anime: [{
                 status: 'completed',
-                show: animeTransitionEntry.show,
+                show: ghostAnimeEntry.show,
                 anime_type: 'movie'
             }]
         });
         deltaItems.anime = [{
             status: 'completed',
-            show: animeTransitionEntry.show,
+            show: ghostAnimeEntry.show,
             anime_type: 'movie'
         }];
         deltaItems.shows = [];
@@ -250,11 +262,18 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     }
     if (animeStaleRetry) {
         laterCards.push({
-            id: 12429,
+            id: 14092,
             source: 'tmdb',
-            title: 'Ponyo',
-            original_title: '崖の上のポニョ',
-            release_date: '2008-07-19'
+            title: 'Ghost in the Shell 2.0',
+            original_title: 'Ghost in the Shell 2.0',
+            release_date: '2008-07-12'
+        });
+        laterCards.push({
+            id: 14092,
+            source: 'tmdb',
+            name: 'The Alan Titchmarsh Show',
+            original_name: 'The Alan Titchmarsh Show',
+            first_air_date: '2007-09-03'
         });
         laterCards.push({
             id: 99999,
@@ -495,8 +514,14 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
 
     const Lampa = {
         Storage: {
-            get(key, fallback) { return values.has(key) ? values.get(key) : fallback; },
-            set(key, value) { values.set(key, value); }
+            get(key, fallback) {
+                storageGetCounts.set(key, (storageGetCounts.get(key) || 0) + 1);
+                return values.has(key) ? values.get(key) : fallback;
+            },
+            set(key, value) {
+                storageSetCounts.set(key, (storageSetCounts.get(key) || 0) + 1);
+                values.set(key, value);
+            }
         },
         SettingsApi: {
             removeComponent() {},
@@ -679,6 +704,64 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
 
     const pollTimer = scheduled.find(timer => timer.delay === 1200000);
     assert.ok(pollTimer, '20-minute remote activity poll was not scheduled');
+    if (animeStaleRetry) {
+        const retrySetting = settingsParams.find(item => item.param && item.param.name === 'bylampa_simkl_watchlist_remote_retry');
+        assert.ok(retrySetting && typeof retrySetting.onChange === 'function', 'Manual remote retry setting was not registered');
+        retrySetting.onChange();
+        const migratedCache = values.get('bylampa_simkl_watchlist_cache_v1');
+        assert.equal(migratedCache.anime[0].status, 'completed',
+            'Same-account migration must preserve the newer canonical Anime status');
+        assert.equal(migratedCache.movies[0].movie.ids.simkl, 9003,
+            'Same-account migration must fill a missing canonical collection from legacy data');
+        assert.equal(migratedCache.remote_activity_snapshot.all, previousActivities.all,
+            'Same-account migration must restore the global activity snapshot');
+        assert.deepEqual(migratedCache.activity_movies, previousActivities.movies,
+            'Same-account migration must restore per-collection activity metadata');
+        assert.equal(migratedCache.legacy_remote_watchlist_migrated_account_id, '42',
+            'Migration marker must be scoped to the active account');
+        assert.equal(storageGetCounts.get('bylampa_simkl_remote_watchlist_sync_v1'), 1,
+            'The legacy cache must be read only once for this account');
+        assert.equal(storageSetCounts.get('bylampa_simkl_remote_watchlist_sync_v1') || 0, 0,
+            'The plugin must never write to the legacy cache');
+        await flush();
+        assert.deepEqual(apiCalls.map(call => call.path), [
+            '/sync/activities',
+            '/sync/all-items/shows',
+            '/sync/all-items/movies',
+            '/sync/all-items/anime'
+        ], 'Manual retry must force a complete Simkl pull when activity timestamps are unchanged');
+        assert.equal(values.get('bylampa_simkl_watchlist_cache_v1').anime[0].status, 'completed',
+            'Manual retry must replace the canonical Anime data with the full response');
+        if (cubFailure) {
+            scheduled.filter(timer => timer.delay === 15000).forEach(timer => timer.callback());
+            await flush();
+            assert.equal(favoriteRemoveCount, 0, 'An unconfirmed CUB remove must not count as successful');
+            assert.equal(laterCards.length, 3, 'The linked, wrong-namespace, and unlinked Later cards must remain after remove failure');
+            assert.ok(laterCards.some(card => card.id === 14092 && card.title === 'Ghost in the Shell 2.0'));
+            assert.ok(laterCards.some(card => card.first_air_date), 'A same-ID card in the wrong namespace must remain untouched');
+            assert.ok(laterCards.some(card => card.id === 99999), 'An unlinked Later card must remain untouched');
+            assert.ok(values.get('bylampa_simkl_favorites_sync_v1').links['anime:39956'],
+                'The Ghost in the Shell link must remain after an unconfirmed CUB remove');
+            const failureEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
+            assert.ok(failureEvents.some(item => item.event === 'favorites.remote_lampa_remove_unconfirmed'),
+                'The failed removal must be recorded as retryable');
+            return { locale, version: versionRuntime[1], cubRemoveFailurePreservesLink: true };
+        }
+        assert.equal(favoriteRemoveCount, 1, 'Fresh completed Anime item must remove its linked Later card');
+        assert.equal(laterCards.length, 2, 'Only the linked Anime Movie must be removed from Later');
+        assert.ok(laterCards.some(card => card.id === 99999), 'An unlinked pre-existing Later card must remain untouched');
+        assert.ok(laterCards.some(card => card.first_air_date), 'A same-ID card in the wrong namespace must remain untouched');
+        assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['anime:39956'], undefined,
+            'The Ghost in the Shell Simkl link must be removed after confirmed reconciliation');
+        assert.ok(laterCards.every(card => card.id !== 14092 || card.first_air_date),
+            'The same-ID TV namespace card must remain while the linked Movie card is removed');
+        const legacyReadCount = storageGetCounts.get('bylampa_simkl_remote_watchlist_sync_v1');
+        retrySetting.onChange();
+        assert.equal(storageGetCounts.get('bylampa_simkl_remote_watchlist_sync_v1'), legacyReadCount,
+            'After migration the legacy cache must remain inert and must not be read again');
+        await flush();
+        return { locale, version: versionRuntime[1], cachedAnimeStatusRetryRemovedLinkedCard: true, sameAccountCacheMigration: true };
+    }
     playerData = { title: 'Currently Playing' };
     playerListener.send('start', {});
     pollTimer.callback();
@@ -717,28 +800,6 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         const repairEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
         assert.ok(repairEvents.some(item => item.event === 'favorites.remote_anime_poster_repaired'));
         return { locale, version: versionRuntime[1], cubAnimePosterRepairByRemoveAndInsert: true };
-    }
-
-    if (animeStaleRetry) {
-        const retrySetting = settingsParams.find(item => item.param && item.param.name === 'bylampa_simkl_watchlist_remote_retry');
-        assert.ok(retrySetting && typeof retrySetting.onChange === 'function', 'Manual remote retry setting was not registered');
-        const callsBeforeManualRetry = apiCalls.length;
-        retrySetting.onChange();
-        await flush();
-        assert.deepEqual(apiCalls.slice(callsBeforeManualRetry).map(call => call.path), [
-            '/sync/activities',
-            '/sync/all-items/shows',
-            '/sync/all-items/movies',
-            '/sync/all-items/anime'
-        ], 'Manual retry must force a complete Simkl pull when activity timestamps are unchanged');
-        assert.equal(values.get('bylampa_simkl_remote_watchlist_sync_v1').anime[0].status, 'completed',
-            'Manual retry must replace stale remote Anime data with the full response');
-        assert.equal(favoriteRemoveCount, 1, 'Fresh completed Anime item must remove its linked Later card');
-        assert.equal(laterCards.length, 1, 'The stale linked Anime card must be removed from Later');
-        assert.equal(laterCards[0].id, 99999, 'An unlinked pre-existing Later card must remain untouched');
-        assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['anime:37317'], undefined,
-            'The stale Anime link must be removed after cached reconciliation');
-        return { locale, version: versionRuntime[1], cachedAnimeStatusRetryRemovedLinkedCard: true };
     }
 
     if (animeExistingMatch) {
@@ -914,18 +975,21 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         'A locally suppressed Simkl item must not be resolved or re-imported');
 
     const syncState = values.get('bylampa_simkl_favorites_sync_v1');
-    const remoteCache = values.get('bylampa_simkl_remote_watchlist_sync_v1');
-    assert.equal(remoteCache.movies.length, 2, 'The independent remote cache must contain the merged movie list');
-    assert.equal(remoteCache.remote_activity_snapshot.all, activities.all,
+    const canonicalCache = values.get('bylampa_simkl_watchlist_cache_v1');
+    if (legacyUpgrade) {
+        assert.equal(canonicalCache.movies.some(entry => entry && entry.movie && entry.movie.ids && String(entry.movie.ids.simkl) === '999999'), false,
+            'A legacy cache for another account must not be imported');
+    }
+    assert.equal(canonicalCache.movies.length, 2, 'The canonical cache must contain the merged movie list');
+    assert.equal(canonicalCache.remote_activity_snapshot.all, activities.all,
         'The global activity snapshot must advance only after the delta is committed');
     assert.equal(syncState.links['movies:9001'].lampa_id, 9002);
     assert.equal(syncState.links['movies:9001'].imported, true);
     assert.equal(apiCalls.some(call => call.method === 'POST'), false,
         'Reverse synchronization must not echo imported items back to Simkl');
 
-    // A local card-status operation may invalidate the legacy per-card cache.
-    // The independent reverse-sync baseline must survive and prevent another full pull.
-    values.set('bylampa_simkl_watchlist_cache_v1', { account_id: '42' });
+    // Card-status reads and reverse reconciliation now share this canonical
+    // collection state, so a local read cannot invalidate a second baseline.
     now += 16 * 60 * 1000;
     const unchangedPoll = scheduled.filter(timer => timer.delay === 1200000).pop();
     const callsBeforeUnchangedPoll = apiCalls.length;
@@ -1030,7 +1094,8 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         runScenario('en-US', false, true, false, false, false, false, true),
         runScenario('en-US', false, false, false, false, false, false, false, false, false, true),
         runScenario('en-US', false, true, false, false, false, false, false, false, false, false, true),
-        runScenario('en-US', false, false, false, false, false, false, false, false, false, false, false, true),
+        runScenario('en-US', false, true, false, false, false, false, false, false, false, false, false, true),
+        runScenario('en-US', false, true, true, false, false, false, false, false, false, false, false, true),
         runScenario('en-US', false, false, false, false, false, false, false, false, false, false, false, false, true)
     ]);
     process.stdout.write('Watchlist remote sync smoke tests passed: ' +
