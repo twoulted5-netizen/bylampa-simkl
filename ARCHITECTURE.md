@@ -24,7 +24,7 @@ src/lampa contains adapters for:
 
 src/providers/simkl owns Simkl AUTH V2, endpoint/response semantics, capability declarations, library snapshots and account binding. No V1 OAuth path exists.
 
-src/infrastructure owns HTTP transport and the shared request governor.
+src/infrastructure owns HTTP transport, the shared request governor, and the Simkl AUTH V2 quota-header parser.
 
 src/features contains Scrobbling and Watchlist domain services. src/ui is a separate RU/EN presentation layer. src/sync owns module lifecycle and provider identity resolution.
 
@@ -71,6 +71,8 @@ Every Simkl HTTP request goes through the provider adapter and the same provider
 - Queued work is retained and resumes after cooldown; requests are not independently retried by each module.
 - Read retries are bounded to one retry for transient transport/5xx failures. Non-idempotent writes are not blindly retried.
 - Read caching/de-duplication is account-scoped and mutations invalidate affected cached state.
+- Read `X-RateLimit-Limit` and `X-RateLimit-Remaining` from existing counted AUTH V2 responses. Never maintain a local request counter or poll Simkl for quota data.
+- The daily quota is shared across connected apps for the user. The settings row displays the latest server-reported snapshot and a countdown to midnight America/New_York; cached/first-token responses may have no headers.
 
 Watchlist sync does not use an always-running interval. It is triggered on startup, app foreground/resume after the configured threshold, after player close if work was deferred, or manually. Requests are deferred while playback is active.
 
@@ -98,7 +100,7 @@ Initial Watch Later sync batches Lampa-only records by Simkl collection (at most
 
 ## UI and logging
 
-The settings folder name includes the Runtime's current product version and uses an original sync/list icon. The account subscription row shows the plan and the last checked time, retaining the previous value when refresh fails. Watchlist status icons use Simkl's familiar eye, bookmark, check, pause and thumbs-down metaphors; removal has a separate trash icon. Every visible setting, menu, message and error is localized RU+EN from Lampa's configured language. Settings include Client ID, AUTH V2 connection, remembered authorization, account tier, scrobbling, Watching auto-add, completion threshold, manual Watchlist sync and initial sync/conflict resolution.
+The settings folder name includes the Runtime's current product version and uses an original sync/list icon. The account subscription row shows the plan and the last checked time, retaining the previous value when refresh fails. The API quota row shows the latest Simkl-reported remaining/limit values, update time and daily-reset countdown; it adds no API requests and does not estimate usage locally. Watchlist status icons use Simkl's familiar eye, bookmark, check, pause and thumbs-down metaphors; removal has a separate trash icon. Every visible setting, menu, message and error is localized RU+EN from Lampa's configured language. Settings include Client ID, AUTH V2 connection, remembered authorization, account tier, scrobbling, Watching auto-add, completion threshold, manual Watchlist sync and initial sync/conflict resolution.
 
 Logs must never include access/refresh token values, device codes or secrets. Error output is redacted and bounded.
 
