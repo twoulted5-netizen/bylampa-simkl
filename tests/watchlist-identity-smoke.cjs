@@ -33,7 +33,7 @@ function extractFunction(name) {
 const names = [
     'simklEntryCollection', 'simklCardCollection', 'lampaFavoriteCollection', 'simklIdsMatch',
     'normalizeSimklMatchTitle', 'simklTitleYearMatches', 'simklWatchlistEntryMatches',
-    'favoriteTitleAliases', 'favoriteTitleKeysForLink', 'favoriteTitlesMatchKeys', 'simklFavoriteLinkForCard',
+    'favoriteTitleAliases', 'favoriteTitleKeysForLink', 'favoriteTitlesMatchKeys', 'simklFavoriteLinkMatchesCard', 'simklFavoriteLinkForCard', 'findSimklFavoriteCardByLink',
     'simklWatchlistTarget', 'simklStatusFromItems', 'simklExternalIdMatchesCard', 'mediaYear', 'cardIds'
 ];
 const context = {
@@ -121,6 +121,8 @@ const savedAnimeLink = {
 };
 assert.equal(context.simklFavoriteLinkForCard(normalizedAnimeMovie, { 'anime:39956': savedAnimeLink }), savedAnimeLink,
     'A CUB-normalized Movie card should recover its saved Simkl Anime link by Lampa ID plus title/year');
+assert.equal(context.findSimklFavoriteCardByLink(savedAnimeLink, [normalizedAnimeMovie]), normalizedAnimeMovie,
+    'Reverse sync must recognize a normalized Lampa Movie card through a saved Simkl Anime link');
 const legacyAnimeCard = Object.assign({}, normalizedAnimeMovie, {
     imdb_id: 'tt1260502'
 });
@@ -134,6 +136,8 @@ const legacyAnimeLink = {
 };
 assert.equal(context.simklFavoriteLinkForCard(legacyAnimeCard, { 'anime:39956': legacyAnimeLink }), legacyAnimeLink,
     'A v0.4.13 link with only the Simkl title alias must still match via the retained IMDb ID');
+assert.equal(context.findSimklFavoriteCardByLink(legacyAnimeLink, [legacyAnimeCard]), legacyAnimeCard,
+    'Reverse sync must support v0.4.13 Anime links whose Lampa Movie type differs from Simkl collection');
 context.simklFavoritesState = () => ({ links: { 'anime:39956': savedAnimeLink } });
 const normalizedAnimeTarget = context.simklWatchlistTarget(normalizedAnimeMovie);
 assert.equal(normalizedAnimeTarget.collection, 'anime',
