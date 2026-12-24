@@ -2032,3 +2032,64 @@ test('Explicit Lampa-wins initial-sync decision force-moves an existing Simkl re
   assert.equal(forced.uploaded, 1);
   assert.equal(remoteStatus, 'plantowatch');
 });
+
+
+test('Scrobbling does not duplicate Watching when an Anime series already exists in Simkl Anime', async () => {
+  const { createScrobblingFeature } = await import('../src/features/scrobbling/scrobbling.js');
+  const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
+  const playback = createFakePlayback();
+  const clock = createFakeClock();
+  const storage = createStorageAdapter(fakeStorage({
+    lampa_sync_scrobble_enabled: true,
+    lampa_sync_auto_add_show_watching: true
+  }));
+  const cardContext = createCardContextAdapter();
+  const card = {
+    id: 42, source: 'tmdb', media_type: 'tv', title: 'Anime series', year: 2024,
+    ids: { tmdb: 42, tvdb: 420 }
+  };
+  cardContext.remember(card, { catalog: 'anime', source: 'tmdb' });
+  const libraryCalls = [];
+  const providerCalls = [];
+  const feature = createScrobblingFeature({
+    provider: {
+      isConnected: () => true,
+      request: async (method, path, body, options) => {
+        options?.onDispatch?.();
+        providerCalls.push({ method, path, body });
+        return {};
+      }
+    },
+    library: {
+      async getCollections(collections) {
+        libraryCalls.push(collections);
+        return {
+          shows: [],
+          anime: [{
+            status: 'watching',
+            show: { title: 'Anime series', year: 2024, ids: { simkl: 4200, tmdb: 42, tvdb: 420 } }
+          }]
+        };
+      }
+    },
+    storage,
+    playback,
+    cardContext,
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer
+  });
+  feature.start();
+  playback.emit({
+    type: 'player:start',
+    playdata: { card, fields: { season: 1, episode: 1 } },
+    activity: { movie: card, fields: { type: 'tv' } }
+  });
+  playback.emit({ type: 'video:play', details: { currentTime: 0, videoDuration: 100, readyState: 3 } });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(libraryCalls, [['shows', 'anime']]);
+  assert.equal(providerCalls.some((call) => call.path === '/sync/add-to-list'), false);
+  feature.stop();
+});
