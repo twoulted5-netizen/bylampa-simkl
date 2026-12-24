@@ -398,8 +398,6 @@
     window[READY_FLAG] = { version: VERSION, state: 'loading' };
 
     function isObject(value) {
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         return value !== null && typeof value === 'object' && !Array.isArray(value);
     }
 
@@ -800,8 +798,6 @@
             else if (source === 'imdb' && !result.imdb) result.imdb = String(card.id);
             else if (source === 'tvdb' && !result.tvdb) result.tvdb = card.id;
         }
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         return result;
     }
 
@@ -1202,8 +1198,6 @@ function currentSimklAccountId() {
         var cachedSnapshot = cache[snapshotKey];
         var cachedItems = cache[type];
         var previous = isObject(cachedSnapshot) ? cachedSnapshot : null;
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         var previousItems = Array.isArray(cachedItems) ? cachedItems : [];
         var nowSnapshot;
 
@@ -1604,8 +1598,6 @@ function setSimklWatchlistStatus(card, status, onUpdated, resolvedTarget) {
                     notification += ' ' + tr('status_planned_lampa_add_failed') +
                         cleanString(plannedLaterResult.error && plannedLaterResult.error.message || plannedLaterResult.error, 180);
                 }
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
                 else {
                     notification += ' ' + tr(plannedLaterResult.added
                         ? 'status_planned_lampa_added'
@@ -2006,8 +1998,6 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
 
         var expectedTvdb = cleanString(ids.tvdb || '', 40).toLowerCase();
         var actualTvdb = cleanString(card.tvdb_id ||
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
             card.external_ids && card.external_ids.tvdb_id ||
             card.ids && card.ids.tvdb || '', 40).toLowerCase();
         return Boolean(expectedTvdb && actualTvdb && expectedTvdb === actualTvdb);
@@ -2407,9 +2397,6 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                 reject(error);
                 return;
             }
-
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
             var settled = false;
             function fail(error) {
                 if (settled) return;
@@ -2810,8 +2797,6 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
 
 
     function addSimklPlanToWatchToLampa(target, response) {
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         var existing = findSimklFavoriteCard(target.item, target.collection, favoriteCards());
         var localCard = existing || target.card;
         var added = !existing;
@@ -3212,8 +3197,6 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                 counts: {
                     shows: working.shows.length,
                     movies: working.movies.length,
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
                     anime: working.anime.length
                 }
             });
@@ -3614,8 +3597,6 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
 
         var accountId = currentSimklAccountId();
         remoteWatchlistSyncState.applying = true;
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         logEvent('INFO', 'favorites.remote_sync_started', {
             account_id: accountId,
             reason: reason || 'activity_poll',
@@ -4016,8 +3997,6 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                 typeof navigator.clipboard.writeText === 'function') {
                 navigator.clipboard.writeText(report).then(success).catch(failure);
                 return;
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
             }
         }
         catch (error) {}
@@ -4418,8 +4397,6 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                             reason: tr('sync_issue_unaccounted')
                         });
                     }
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
                 });
                 logEvent('ERROR', 'favorites.initial_sync_upload_response_mismatch', {
                     attempted: targets.length,
@@ -4820,8 +4797,6 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                     });
                 }
             }
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
             catch (error) {
                 summary.skipped++;
                 summary.local_unsupported++;
@@ -5222,8 +5197,6 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
             logEvent('ERROR', 'favorites.initial_sync_failed', errorDetails(error));
             showInitialSyncResult(summary, issues);
             throw error;
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         }).then(function (result) {
             favoritesSyncState.promise = null;
             return result;
@@ -5624,8 +5597,6 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         getDiagnosticLogs();
         setInstalledPluginName();
         installSettings();
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         registerMenu();
         registerSimklWatchLaterSync();
         registerFullButton();
@@ -5660,5 +5631,3 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         if (event.type === 'ready') scheduleInit();
     });
 })();
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
