@@ -1439,6 +1439,7 @@
   function createScrobblingFeature({
     Lampa,
     provider,
+    library = null,
     storage,
     cardContext,
     playback = null,
@@ -1644,14 +1645,23 @@
       scheduleDrain();
     }
     async function ensureShowWatching(session) {
-      var _a, _b;
+      var _a, _b, _c;
       const show = (_a = session == null ? void 0 : session.simklItem) == null ? void 0 : _a.show;
       if (!show || !hasExternalIds(show.ids)) return false;
       try {
-        const data = await provider.getAllItems("shows", { cacheTtlMs: 2e4 });
-        const items = data === null ? [] : data == null ? void 0 : data.shows;
-        if (!Array.isArray(items)) throw new Error("Simkl returned an invalid shows library response");
-        const exists = items.some((entry) => isObject4(entry) && showIdsMatch(show.ids, entry.ids));
+        let items;
+        if (library && typeof library.getCollections === "function") {
+          const collections = await library.getCollections(["shows", "anime"]);
+          items = [...collections.shows || [], ...collections.anime || []];
+        } else {
+          const data = await provider.getAllItems("shows", { cacheTtlMs: 2e4 });
+          items = data === null ? [] : data == null ? void 0 : data.shows;
+        }
+        if (!Array.isArray(items)) throw new Error("Simkl returned an invalid shows/anime library response");
+        const exists = items.some((entry) => {
+          const media = (entry == null ? void 0 : entry.show) || (entry == null ? void 0 : entry.anime) || (entry == null ? void 0 : entry.movie);
+          return isObject4(media) && showIdsMatch(show.ids, media.ids || entry.ids);
+        });
         if (exists) {
           log("info", "auto_add_show_already_in_library", { sessionId: session.id });
           return false;
@@ -1660,7 +1670,8 @@
           to: "watching",
           shows: [{ ids: show.ids }]
         }, { deduplicate: false });
-        log("info", "auto_add_show_added", { sessionId: session.id, added: Boolean((_b = result == null ? void 0 : result.added) == null ? void 0 : _b.shows) });
+        (_b = library == null ? void 0 : library.invalidate) == null ? void 0 : _b.call(library);
+        log("info", "auto_add_show_added", { sessionId: session.id, added: Boolean((_c = result == null ? void 0 : result.added) == null ? void 0 : _c.shows) });
         return true;
       } catch (error) {
         log("warn", "auto_add_show_failed", {
@@ -4271,6 +4282,7 @@
     const scrobbling = createScrobblingFeature({
       Lampa,
       provider,
+      library,
       storage,
       cardContext,
       playback,
