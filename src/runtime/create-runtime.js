@@ -5,6 +5,7 @@ import {
   migrateLegacyWatchlistCacheDonor
 } from './storage.js';
 import { createHttpTransport } from '../infrastructure/http-transport.js';
+import { nextSimklQuotaResetAt } from '../infrastructure/simkl-rate-limit.js';
 import { createRequestGovernor } from '../infrastructure/request-governor.js';
 import { createSimklAuthAdapter } from '../providers/simkl/auth.js';
 import { createSimklProviderAdapter } from '../providers/simkl/adapter.js';
@@ -50,11 +51,28 @@ export function createRuntime({
   const runtimeLogger = logger || createLogger();
   const storage = createStorageAdapter(Lampa.Storage, root?.localStorage || null);
   const governor = requestGovernor || createRequestGovernor();
+  let rateLimitStatus = null;
+  let settingsUI = null;
+  let auth = null;
   const http = createHttpTransport({
     baseUrl: 'https://api.simkl.com',
-    fetchImpl
+    fetchImpl,
+    onRateLimit(snapshot) {
+      if (!auth?.isConnected()) return;
+      const observedAt = Number(snapshot.observedAt) || Date.now();
+      const retryAfterMs = Number(snapshot.retryAfterMs);
+      rateLimitStatus = {
+        limit: snapshot.limit,
+        remaining: snapshot.remaining,
+        observedAt,
+        resetAt: Number.isFinite(retryAfterMs) && retryAfterMs > 0
+          ? observedAt + retryAfterMs
+          : nextSimklQuotaResetAt(observedAt)
+      };
+      settingsUI?.updateRateLimit?.();
+    }
   });
-  const auth = createSimklAuthAdapter({ storage, http });
+  auth = createSimklAuthAdapter({ storage, http });
   const provider = createSimklProviderAdapter({ http, auth, governor });
   const favorites = createFavoritesAdapter(Lampa);
   const cardContext = createCardContextAdapter();
@@ -70,7 +88,6 @@ export function createRuntime({
   const scrobbling = createScrobblingFeature({
     Lampa, provider, library, storage, cardContext, playback, logger: runtimeLogger
   });
-  let settingsUI = null;
   const syncEngine = createSyncEngine({ provider, modules: [scrobbling, watchlist, watchlistSync, watchlistUI], logger: runtimeLogger });
 
   let started = false;
@@ -121,6 +138,7 @@ export function createRuntime({
         connected: auth.isConnected(),
         accountId: auth.getAccountId() || null,
         accountStatus: auth.getAccountStatus(),
+        rateLimitStatus: auth.isConnected() && rateLimitStatus ? { ...rateLimitStatus } : null,
         authRestoreState,
         watchlistSync: watchlistSync.getState(),
         migration: migrationReport ? {
@@ -148,7 +166,13 @@ export function createRuntime({
     },
 
     setClientId(value) {
-      return auth.setClientId(value);
+      const previous = auth.getClientId();
+      const next = auth.setClientId(value);
+      if (previous !== next) {
+        rateLimitStatus = null;
+        settingsUI?.updateRateLimit?.();
+      }
+      return next;
     },
 
     setRememberAuthorization(enabled) {
@@ -168,6 +192,8 @@ export function createRuntime({
     },
 
     async exchangeDeviceCode(deviceCode) {
+      rateLimitStatus = null;
+      settingsUI?.updateRateLimit?.();
       await auth.exchangeDeviceCode(deviceCode);
       await refreshAccountStatus();
       settingsUI?.updateAccount?.();
@@ -186,6 +212,8 @@ export function createRuntime({
 
     disconnect() {
       auth.disconnect();
+      rateLimitStatus = null;
+      settingsUI?.updateRateLimit?.();
       return api.getState();
     }
   });
