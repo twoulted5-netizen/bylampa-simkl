@@ -687,13 +687,13 @@ async function runScenario(locale, namespaceCollision = false) {
         'Initial sync must preserve the full show list for incremental reverse sync');
     assert.equal(simklCache.anime.length, lists.anime.length,
         'Initial sync must preserve the full anime list for incremental reverse sync');
-    const remoteSyncCache = store.get('bylampa_simkl_remote_watchlist_sync_v1');
-    assert.equal(remoteSyncCache.account_id, '42');
-    assert.equal(remoteSyncCache.remote_activity_snapshot.all, activitySnapshot.all,
-        'Initial sync must persist an independent global activity snapshot for the reverse-sync poller');
-    assert.equal(remoteSyncCache.movies.length, 5);
-    assert.equal(remoteSyncCache.shows.length, lists.shows.length);
-    assert.equal(remoteSyncCache.anime.length, lists.anime.length);
+    const canonicalCache = store.get('bylampa_simkl_watchlist_cache_v1');
+    assert.equal(canonicalCache.account_id, '42');
+    assert.equal(canonicalCache.remote_activity_snapshot.all, activitySnapshot.all,
+        'Initial sync must persist the global activity snapshot in the canonical cache');
+    assert.equal(canonicalCache.movies.length, 5);
+    assert.equal(canonicalCache.shows.length, lists.shows.length);
+    assert.equal(canonicalCache.anime.length, lists.anime.length);
     assert.equal(simklCache.activity_movies.plantowatch, activitySnapshot.movies.plantowatch,
         'Initial sync must persist the movie activity snapshot');
     assert.deepEqual(JSON.parse(JSON.stringify(simklCache.activity_anime)),
