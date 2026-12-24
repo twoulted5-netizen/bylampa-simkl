@@ -912,5 +912,3 @@ async function runScenario(locale, namespaceCollision = false) {
     console.error(error);
     process.exitCode = 1;
 });
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
