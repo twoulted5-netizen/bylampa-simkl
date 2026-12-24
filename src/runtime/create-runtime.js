@@ -68,7 +68,7 @@ export function createRuntime({
     library, watchlist, favorites, mediaResolver, playback, storage, logger: runtimeLogger, root
   });
   const scrobbling = createScrobblingFeature({
-    Lampa, provider, storage, cardContext, playback, logger: runtimeLogger
+    Lampa, provider, library, storage, cardContext, playback, logger: runtimeLogger
   });
   let settingsUI = null;
   const settingsModule = {
