@@ -1397,6 +1397,7 @@ test('Request Governor enforces Simkl 10 GET/s and 1 POST/s limits in one sequen
   await clock.advance(1);
   assert.deepEqual(await Promise.all([getOne, getTwo]), [1, 2]);
   assert.equal(calls[1][1] - calls[0][1], 100);
+
   const postOne = governor.execute({
     providerId: 'simkl',
     accountId: '101',
@@ -1996,7 +1997,6 @@ test('When a remote Simkl item disappears, an imported Later card is removed but
     const result = await service.removeMissingLink('movies:88');
     return { result, list, state: service.getLocalState() };
   }
-
   const importedResult = await run(true);
   assert.equal(importedResult.result.state, 'removed');
   assert.equal(importedResult.list.length, 0);
