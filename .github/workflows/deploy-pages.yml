@@ -1,22 +1,20 @@
-name: Deploy plugins to GitHub Pages
+name: Build and deploy Lampa Sync
 
 on:
   push:
     branches:
       - main
     paths:
-      - "Lampa-Simkl.js"
-      - "Lampa-History-Extractor.js"
-      - "Lampa-Simkl-Watchlist.js"
+      - "src/**"
+      - "tests/**"
+      - "scripts/**"
+      - "package.json"
+      - "package-lock.json"
       - ".github/workflows/deploy-pages.yml"
       - "README.md"
       - "README.ru.md"
-      - "SECURITY.md"
-      - "tests/main-plugin-smoke.cjs"
-      - "tests/watchlist-remove-smoke.cjs"
-      - "tests/watchlist-favorites-sync-smoke.cjs"
-      - "tests/watchlist-remote-sync-smoke.cjs"
-      - "tests/watchlist-identity-smoke.cjs"
+      - "ARCHITECTURE.md"
+      - "docs/**"
   workflow_dispatch:
 
 permissions:
@@ -29,259 +27,94 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build-and-deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Configure Git SHA-256 object format
+        run: git config --global init.defaultObjectFormat sha256
+
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Show build toolchain
+        run: |
+          node --version
+          npm --version
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests, build and bundle metadata checks
+        run: npm run check
+
+      - name: Prepare the single Pages artifact
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site
+          test -s dist/Lampa-Sync.js
+          cp dist/Lampa-Sync.js _site/Lampa-Sync.js
+          touch _site/.nojekyll
+          node --check _site/Lampa-Sync.js
+          sha256sum _site/Lampa-Sync.js
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
-      - name: Download and validate plugin sources from GitHub Contents API
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPOSITORY: ${{ github.repository }}
-          GH_SHA: ${{ github.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p _site
-
-          for plugin_file in Lampa-Simkl.js Lampa-History-Extractor.js Lampa-Simkl-Watchlist.js; do
-            api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/${plugin_file}?ref=${GH_SHA}"
-
-            curl --fail --silent --show-error \
-              --retry 3 --retry-all-errors \
-              --header "Accept: application/vnd.github+json" \
-              --header "Authorization: Bearer ${GH_TOKEN}" \
-              --header "X-GitHub-Api-Version: 2022-11-28" \
-              "${api_url}" \
-              --output /tmp/plugin.json
-
-            PLUGIN_FILE="${plugin_file}" python3 - <<'PY'
-          import base64
-          import json
-          import os
-          import pathlib
-          import re
-
-          name = os.environ["PLUGIN_FILE"]
-          payload = json.loads(pathlib.Path("/tmp/plugin.json").read_text())
-          if payload.get("encoding") != "base64" or not payload.get("content"):
-              raise SystemExit(f"GitHub Contents API did not return base64 content for {name}")
-
-          source = base64.b64decode("".join(payload["content"].split()), validate=True)
-          text = source.decode("utf-8")
-
-          header = re.search(r"""@version\s+([^\s*]+)""", text)
-          runtime = re.search(r"""var VERSION = ['"]([^'"]+)['"]""", text)
-          if not header or not runtime or header.group(1) != runtime.group(1):
-              raise SystemExit(f"Plugin version header/runtime mismatch in {name}")
-
-          destination = pathlib.Path("_site") / name
-          destination.write_bytes(source)
-          print(f"Prepared {name} version {header.group(1)} ({len(source)} bytes)")
-          PY
-
-            node --check "_site/${plugin_file}"
-          done
-
-          test_api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/tests/main-plugin-smoke.cjs?ref=${GH_SHA}"
-
-          curl --fail --silent --show-error \
-            --retry 3 --retry-all-errors \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer ${GH_TOKEN}" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            "${test_api_url}" \
-            --output /tmp/plugin-smoke.json
-
-          python3 - <<'PY'
-          import base64
-          import json
-          import pathlib
-
-          payload = json.loads(pathlib.Path("/tmp/plugin-smoke.json").read_text())
-          if payload.get("encoding") != "base64" or not payload.get("content"):
-              raise SystemExit("GitHub Contents API did not return the runtime smoke test")
-          source = base64.b64decode("".join(payload["content"].split()), validate=True)
-          pathlib.Path("/tmp/main-plugin-smoke.cjs").write_bytes(source)
-          PY
-
-          node /tmp/main-plugin-smoke.cjs _site/Lampa-Simkl.js
-
-          watchlist_test_api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/tests/watchlist-remove-smoke.cjs?ref=${GH_SHA}"
-
-          curl --fail --silent --show-error \
-            --retry 3 --retry-all-errors \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer ${GH_TOKEN}" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            "${watchlist_test_api_url}" \
-            --output /tmp/watchlist-smoke.json
-
-          python3 - <<'PY'
-          import base64
-          import json
-          import pathlib
-
-          payload = json.loads(pathlib.Path("/tmp/watchlist-smoke.json").read_text())
-          if payload.get("encoding") != "base64" or not payload.get("content"):
-              raise SystemExit("GitHub Contents API did not return the Watchlist runtime smoke test")
-          source = base64.b64decode("".join(payload["content"].split()), validate=True)
-          pathlib.Path("/tmp/watchlist-remove-smoke.cjs").write_bytes(source)
-          PY
-
-          node /tmp/watchlist-remove-smoke.cjs _site/Lampa-Simkl-Watchlist.js
-
-          watchlist_favorites_test_api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/tests/watchlist-favorites-sync-smoke.cjs?ref=${GH_SHA}"
-
-          curl --fail --silent --show-error \
-            --retry 3 --retry-all-errors \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer ${GH_TOKEN}" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            "${watchlist_favorites_test_api_url}" \
-            --output /tmp/watchlist-favorites-smoke.json
-
-          python3 - <<'PY'
-          import base64
-          import json
-          import pathlib
-
-          payload = json.loads(pathlib.Path("/tmp/watchlist-favorites-smoke.json").read_text())
-          if payload.get("encoding") != "base64" or not payload.get("content"):
-              raise SystemExit("GitHub Contents API did not return the Watchlist Favorites sync smoke test")
-          source = base64.b64decode("".join(payload["content"].split()), validate=True)
-          pathlib.Path("/tmp/watchlist-favorites-sync-smoke.cjs").write_bytes(source)
-          PY
-
-          node /tmp/watchlist-favorites-sync-smoke.cjs _site/Lampa-Simkl-Watchlist.js
-
-          watchlist_remote_test_api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/tests/watchlist-remote-sync-smoke.cjs?ref=${GH_SHA}"
-
-          curl --fail --silent --show-error \
-            --retry 3 --retry-all-errors \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer ${GH_TOKEN}" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            "${watchlist_remote_test_api_url}" \
-            --output /tmp/watchlist-remote-smoke.json
-
-          python3 - <<'PY'
-          import base64
-          import json
-          import pathlib
-
-          payload = json.loads(pathlib.Path("/tmp/watchlist-remote-smoke.json").read_text())
-          if payload.get("encoding") != "base64" or not payload.get("content"):
-              raise SystemExit("GitHub Contents API did not return the Watchlist Remote sync smoke test")
-          source = base64.b64decode("".join(payload["content"].split()), validate=True)
-          pathlib.Path("/tmp/watchlist-remote-sync-smoke.cjs").write_bytes(source)
-          PY
-
-          node /tmp/watchlist-remote-sync-smoke.cjs _site/Lampa-Simkl-Watchlist.js
-
-          identity_test_api_url="https://api.github.com/repos/${GH_REPOSITORY}/contents/tests/watchlist-identity-smoke.cjs?ref=${GH_SHA}"
-
-          curl --fail --silent --show-error \
-            --retry 3 --retry-all-errors \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer ${GH_TOKEN}" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            "${identity_test_api_url}" \
-            --output /tmp/watchlist-identity-smoke.json
-
-          python3 - <<'PY'
-          import base64
-          import json
-          import pathlib
-
-          payload = json.loads(pathlib.Path("/tmp/watchlist-identity-smoke.json").read_text())
-          if payload.get("encoding") != "base64" or not payload.get("content"):
-              raise SystemExit("GitHub Contents API did not return the Watchlist identity smoke test")
-          source = base64.b64decode("".join(payload["content"].split()), validate=True)
-          pathlib.Path("/tmp/watchlist-identity-smoke.cjs").write_bytes(source)
-          PY
-
-          node /tmp/watchlist-identity-smoke.cjs _site/Lampa-Simkl-Watchlist.js
-          touch _site/.nojekyll
-
-      - name: Upload GitHub Pages artifact
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           name: github-pages-${{ github.run_attempt }}
           path: _site
 
-      # The Pages artifact can take time to appear in the internal Actions
-      # artifact listing used by deploy-pages. See actions/deploy-pages#451.
-      - name: Wait for Pages artifact metadata propagation
-        shell: bash
+      # The deployment action can begin before the artifact metadata is visible
+      # to its internal API. Keep the repository's known propagation buffer.
+      - name: Wait for Pages artifact metadata
         run: sleep 60
 
-      - name: Deploy to GitHub Pages
+      - name: Deploy the single Lampa Sync bundle
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
 
-      - name: Verify published JavaScript, MIME types and source bytes
+      - name: Verify published bundle, MIME type and bytes
         env:
           PAGES_URL: ${{ steps.deployment.outputs.page_url }}
-        shell: bash
         run: |
           set -euo pipefail
+          published_url="${PAGES_URL%/}/Lampa-Sync.js"
 
-          for plugin_file in Lampa-Simkl.js Lampa-History-Extractor.js Lampa-Simkl-Watchlist.js; do
-            published_url="${PAGES_URL%/}/${plugin_file}"
+          curl --fail --silent --show-error --location \
+            --retry 10 --retry-all-errors --retry-delay 3 \
+            --dump-header /tmp/pages-headers.txt \
+            --output /tmp/published-Lampa-Sync.js \
+            "${published_url}"
 
-            curl --fail --silent --show-error --location \
-              --retry 10 --retry-all-errors --retry-delay 3 \
-              --dump-header /tmp/pages-headers.txt \
-              --output /tmp/published-plugin.js \
-              "${published_url}"
-
-            content_type="$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); value=$0 } END { print tolower(value) }' /tmp/pages-headers.txt)"
-            case "${content_type}" in
-              *javascript*) ;;
-              *)
-                echo "Unexpected Content-Type for ${plugin_file}: ${content_type}" >&2
-                exit 1
-                ;;
-            esac
-
-            cmp --silent "_site/${plugin_file}" /tmp/published-plugin.js || {
-              echo "Published file differs from the source artifact: ${plugin_file}" >&2
+          content_type="$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); value=$0 } END { print tolower(value) }' /tmp/pages-headers.txt)"
+          case "${content_type}" in
+            *javascript*) ;;
+            *)
+              echo "Unexpected Content-Type: ${content_type}" >&2
               exit 1
-            }
+              ;;
+          esac
 
-            version="$(PLUGIN_FILE="${plugin_file}" python3 - <<'PY'
-          import os
-          import pathlib
-          import re
+          cmp --silent _site/Lampa-Sync.js /tmp/published-Lampa-Sync.js || {
+            echo "Published JavaScript differs from the verified build artifact" >&2
+            exit 1
+          }
 
-          name = os.environ["PLUGIN_FILE"]
-          source = (pathlib.Path("_site") / name).read_text()
-          match = re.search(r"var VERSION = '([^']+)';", source)
-          if not match:
-              raise SystemExit(f"Cannot extract plugin runtime version from {name}")
-          print(match.group(1))
-          PY
-            )"
+          node --check /tmp/published-Lampa-Sync.js
+          grep -Fq '@name Lampa Sync' /tmp/published-Lampa-Sync.js
+          grep -Fq '@version 3.0.0-alpha.1' /tmp/published-Lampa-Sync.js
 
-            grep -Fq "@version ${version}" "/tmp/published-plugin.js" || {
-              echo "Published version header mismatch for ${plugin_file}" >&2
-              exit 1
-            }
-            grep -Fq "var VERSION = '${version}';" "/tmp/published-plugin.js" || {
-              echo "Published runtime version mismatch for ${plugin_file}" >&2
-              exit 1
-            }
-
-            echo "Verified: ${published_url}"
-            echo "Content-Type: ${content_type}"
-            echo "Published bytes match the source artifact; version ${version}."
-          done
+          echo "Verified: ${published_url}"
+          echo "Content-Type: ${content_type}"
+          sha256sum _site/Lampa-Sync.js /tmp/published-Lampa-Sync.js

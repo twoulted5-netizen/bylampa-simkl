@@ -1,0 +1,817 @@
+import { normalizeLampaCard } from '../../lampa/card-context.js';
+import { resolveProviderIdentity } from '../../sync/identity-resolver.js';
+
+const COLLECTION_BY_CATALOG = Object.freeze({ anime: 'anime', movies: 'movies', shows: 'shows' });
+const COLLECTIONS = ['movies', 'shows', 'anime'];
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function canonicalSimklId(ids) {
+  const value = ids?.simkl ?? ids?.simkl_id ?? null;
+  return value === null || typeof value === 'undefined' || value === '' ? '' : String(value);
+}
+
+function mediaFromEntry(entry) {
+  return entry?.movie || entry?.show || entry?.anime || null;
+}
+
+function externalKey(ids) {
+  return Object.keys(ids || {}).sort()
+    .filter((key) => ids[key] !== null && typeof ids[key] !== 'undefined' && ids[key] !== '')
+    .map((key) => key + ':' + String(ids[key])).join('|');
+}
+
+function normalizedTitle(value) {
+  return String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+function titleAndYearMatch(left, right) {
+  const leftTitles = [left?.title, left?.name, left?.original_title, left?.original_name].map(normalizedTitle).filter(Boolean);
+  const rightTitles = [right?.title, right?.name, right?.original_title, right?.original_name].map(normalizedTitle).filter(Boolean);
+  if (!leftTitles.some((title) => rightTitles.includes(title))) return false;
+  const leftYear = Number.parseInt(left?.year || left?.release_date?.slice?.(0, 4) || left?.first_air_date?.slice?.(0, 4), 10) || null;
+  const rightYear = Number.parseInt(right?.year || right?.release_date?.slice?.(0, 4) || right?.first_air_date?.slice?.(0, 4), 10) || null;
+  return !(leftYear && rightYear && leftYear !== rightYear);
+}
+
+function externalIdsMatch(left, right) {
+  const a = left || {};
+  const b = right || {};
+  return Object.entries(a).some(([namespace, value]) =>
+    namespace !== 'simkl' && namespace !== 'simkl_id' && value !== null && typeof value !== 'undefined' && value !== '' &&
+    b[namespace] !== null && typeof b[namespace] !== 'undefined' && b[namespace] !== '' &&
+    String(value).toLowerCase() === String(b[namespace]).toLowerCase()
+  );
+}
+
+function lampaFavoriteCollection(card) {
+  const format = String(card.mediaFormat || '').toLowerCase();
+  if (format === 'movie' || format === 'film') return 'movies';
+  if (format === 'tv' || format === 'show' || format === 'series') return 'shows';
+  return 'unknown';
+}
+
+function candidateIdentity(entry, collection) {
+  const media = mediaFromEntry(entry);
+  if (!media) return null;
+  return {
+    provider: { id: canonicalSimklId(media.ids || {}) || null, collection },
+    externalIds: Object.fromEntries(Object.entries(media.ids || {})
+      .filter(([key, value]) => key !== 'simkl' && key !== 'simkl_id' &&
+        value !== null && typeof value !== 'undefined' && value !== '')
+      .map(([key, value]) => [key.toLowerCase(), String(value)])),
+    title: media.title || media.name || '',
+    year: Number.parseInt(media.year, 10) || null,
+    status: entry.status || null
+  };
+}
+
+function normalizedTarget(normalized, collection) {
+  return {
+    provider: { id: canonicalSimklId(normalized.ids) || null, collection },
+    externalIds: Object.fromEntries(Object.entries(normalized.ids || {})
+      .filter(([key, value]) => key !== 'simkl' && key !== 'simkl_id' &&
+        value !== null && typeof value !== 'undefined' && value !== '')
+      .map(([key, value]) => [key.toLowerCase(), String(value)])),
+    title: normalized.title,
+    year: normalized.year || null
+  };
+}
+
+export function createWatchlistService({
+  provider, library, storage, favorites, cardContext, statusService, logger = null
+} = {}) {
+  if (!provider || typeof provider.request !== 'function') throw new TypeError('Provider adapter is required');
+  if (!library || typeof library.getCollections !== 'function') throw new TypeError('Simkl library repository is required');
+  if (!storage || typeof storage.get !== 'function' || typeof storage.set !== 'function') throw new TypeError('Storage adapter is required');
+  if (!favorites || typeof favorites.get !== 'function') throw new TypeError('Lampa Favorites adapter is required');
+  if (!cardContext || typeof cardContext.resolve !== 'function') throw new TypeError('Card context adapter is required');
+  if (!statusService) throw new TypeError('Status service is required');
+
+  const stateKey = 'lampa_sync_watchlater_sync_v1';
+  let mutationDepth = 0;
+  const expectedLocalMutations = new Map();
+  let unsubscribeAdd = null;
+  let unsubscribeRemove = null;
+
+  function localMutationKey(method, card) {
+    return method + ':' + String(card?.id ?? '') + ':' + String(lampaFavoriteCollection({ mediaFormat: card?.media_type || card?.type }));
+  }
+
+  function markLocalMutation(method, card) {
+    const now = Date.now();
+    for (const [key, expiresAt] of expectedLocalMutations) if (expiresAt <= now) expectedLocalMutations.delete(key);
+    expectedLocalMutations.set(localMutationKey(method, card), now + 2500);
+  }
+
+  function consumeLocalMutation(method, card) {
+    const key = localMutationKey(method, card);
+    const expiresAt = expectedLocalMutations.get(key) || 0;
+    expectedLocalMutations.delete(key);
+    return expiresAt > Date.now();
+  }
+
+  function log(level, event, details = {}) {
+    logger?.[level]?.('watchlist.' + event, details);
+  }
+
+  function getState() {
+    const accountId = library.getAccountId();
+    const value = storage.get(stateKey, null);
+    if (isObject(value) && String(value.account_id || '') === accountId) {
+      if (!isObject(value.links)) value.links = {};
+      if (!Array.isArray(value.suppressed)) value.suppressed = [];
+      if (typeof value.initial_sync_completed_at !== 'string') value.initial_sync_completed_at = '';
+      return value;
+    }
+    return { account_id: accountId, links: {}, suppressed: [], initial_sync_completed_at: '' };
+  }
+
+  function saveState(state) {
+    state.account_id = library.getAccountId();
+    storage.set(stateKey, state);
+    const verify = storage.get(stateKey, null);
+    if (!isObject(verify) || String(verify.account_id || '') !== state.account_id) {
+      throw new Error('Watch Later state verification failed');
+    }
+    return state;
+  }
+
+  function normalizeCard(card) {
+    if (!isObject(card)) throw new TypeError('Lampa card is missing');
+    const context = cardContext.resolve(card);
+    let normalized = normalizeLampaCard(card, context.state === 'resolved' ? context : {});
+    const localCollection = lampaFavoriteCollection(normalized);
+    let linked = null;
+    try {
+      if (provider.getAccountId() && card.id !== null && typeof card.id !== 'undefined') {
+        const matchingLinks = Object.values(getState().links).filter((link) => link &&
+          String(link.lampa_id) === String(card.id) &&
+          (!link.lampa_collection || localCollection === 'unknown' || link.lampa_collection === localCollection));
+        linked = matchingLinks.length === 1 ? matchingLinks[0] : null;
+      }
+    } catch {}
+
+    let catalog = context.state === 'resolved' ? context.catalog : normalized.catalog;
+    let collection = COLLECTION_BY_CATALOG[catalog] || null;
+    if (linked) {
+      catalog = linked.catalog || catalog;
+      collection = linked.collection || collection;
+      normalized = {
+        ...normalized,
+        catalog,
+        ids: { ...(normalized.ids || {}), ...(linked.ids || {}) },
+        year: normalized.year || linked.year || null,
+        title: normalized.title || linked.title || ''
+      };
+    } else if (!collection) {
+      const ids = normalized.ids || {};
+      if (ids.mal || ids.anidb || ids.anilist || ids.kitsu || ids.animeplanet || ids.anisearch) {
+        collection = 'anime';
+        normalized.catalog = 'anime';
+      }
+    }
+    return { normalized, context, collection, linked };
+  }
+
+  function resolveCandidate(target, collection, rows) {
+    const candidates = [];
+    for (const entry of Array.isArray(rows) ? rows : []) {
+      const identity = candidateIdentity(entry, collection);
+      if (identity) candidates.push({ identity, entry });
+    }
+    const result = resolveProviderIdentity(target, candidates.map((item) => item.identity));
+    if (result.state === 'resolved') {
+      const found = candidates.find((item) => item.identity === result.candidate);
+      return { state: 'resolved', collection, identity: found.identity, entry: found.entry };
+    }
+    return result;
+  }
+
+  async function resolveCard(card, { load = true } = {}) {
+    const { normalized, context, collection: hint } = normalizeCard(card);
+    const collections = hint ? [hint] : COLLECTIONS;
+    const itemsByCollection = load
+      ? await library.getCollections(collections)
+      : library.getCachedCollections();
+
+    const matches = [];
+    const ambiguous = [];
+    for (const collection of collections) {
+      const target = normalizedTarget(normalized, collection);
+      const result = resolveCandidate(target, collection, itemsByCollection[collection]);
+      if (result.state === 'resolved') matches.push(result);
+      else if (result.state === 'ambiguous') ambiguous.push({ collection, candidates: result.candidates || [] });
+    }
+
+    if (matches.length === 1 && ambiguous.length === 0) {
+      const match = matches[0];
+      const media = mediaFromEntry(match.entry);
+      const resolvedTarget = {
+        state: 'resolved',
+        collection: match.collection,
+        status: match.entry.status || null,
+        entry: match.entry,
+        identity: match.identity,
+        item: {
+          ids: media.ids || {},
+          title: media.title || media.name || normalized.title,
+          year: Number.parseInt(media.year, 10) || normalized.year || undefined
+        },
+        card,
+        normalized: { ...normalized, catalog: match.collection },
+        context: { ...context, state: 'resolved', catalog: match.collection }
+      };
+      if (card && typeof card === 'object') {
+        cardContext.remember(card, {
+          catalog: match.collection,
+          source: normalized.source || card.source || 'lampa',
+          mediaFormat: normalized.mediaFormat || card.media_type || card.type || 'unknown'
+        });
+      }
+      return resolvedTarget;
+    }
+
+    if (matches.length > 1 || ambiguous.length > 0) {
+      return { state: 'ambiguous', reason: 'multiple_provider_records', candidates: matches.concat(ambiguous), normalized, context };
+    }
+
+    if (!hint) {
+      return { state: 'unresolved', reason: 'lampa_catalog_context_missing', normalized, context };
+    }
+
+    return {
+      state: 'not-found',
+      collection: hint,
+      status: null,
+      identity: normalizedTarget(normalized, hint),
+      item: { ids: normalized.ids, title: normalized.title, year: normalized.year || undefined },
+      card, normalized, context
+    };
+  }
+
+  function linkKey(target) {
+    const ids = target.item?.ids || target.identity?.externalIds || {};
+    const key = canonicalSimklId(ids) || externalKey(ids);
+    return key ? target.collection + ':' + key : '';
+  }
+
+  function findLaterCard(target) {
+    const cards = favorites.get('wath');
+    const wantedId = target.card?.id;
+    const expectedCollection = lampaFavoriteCollection(target.normalized || {});
+    const sameCollection = (item) => {
+      const actual = lampaFavoriteCollection(normalizeLampaCard(item, cardContext.resolve(item)));
+      return !expectedCollection || expectedCollection === 'unknown' || !actual || actual === 'unknown' || actual === expectedCollection;
+    };
+    if (wantedId !== null && typeof wantedId !== 'undefined') {
+      const exact = cards.filter((item) => String(item.id) === String(wantedId) &&
+        sameCollection(item) && (!target.item?.title || titleAndYearMatch({ title: target.item.title, year: target.item.year }, item)));
+      if (exact.length === 1) return exact[0];
+      if (exact.length > 1) return null;
+    }
+
+    const wantedIds = target.item?.ids || {};
+    const wantedYear = Number.parseInt(target.item?.year, 10) || null;
+    const wantedTitles = [target.item?.title, target.card?.title, target.card?.name]
+      .map((value) => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim())
+      .filter(Boolean);
+
+    const matches = cards.filter((item) => {
+      if (!sameCollection(item)) return false;
+      const ids = item?.ids || {};
+      const idMatch = externalIdsMatch(wantedIds, ids);
+      const titleMatch = titleAndYearMatch({ title: target.item?.title || target.card?.title, year: wantedYear }, item);
+      if (idMatch) return !target.item?.title || titleMatch;
+      return titleMatch;
+    });
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function saveLink(target, imported = false) {
+    const key = linkKey(target);
+    if (!key || target.card?.id === null || typeof target.card?.id === 'undefined') return false;
+    const state = getState();
+    const ids = { ...(target.item?.ids || {}) };
+    const existingLink = state.links[key];
+    state.links[key] = {
+      collection: target.collection,
+      ids,
+      title: target.item?.title || target.normalized?.title || '',
+      year: target.item?.year || target.normalized?.year || null,
+      lampa_collection: lampaFavoriteCollection(target.normalized || {}),
+      catalog: target.normalized?.catalog || 'unknown',
+      lampa_id: target.card.id,
+      imported: Boolean(imported || existingLink?.imported)
+    };
+    state.suppressed = state.suppressed.filter((entry) => {
+      if (!entry || entry.collection !== target.collection) return true;
+      if (canonicalSimklId(entry.ids) && canonicalSimklId(ids)) return canonicalSimklId(entry.ids) !== canonicalSimklId(ids);
+      return !externalIdsMatch(entry.ids, ids) || !titleAndYearMatch({ title: target.item?.title, year: target.item?.year }, entry);
+    });
+    saveState(state);
+    return true;
+  }
+
+  function removeLink(target, card = null) {
+    const state = getState();
+    const key = linkKey(target);
+    if (key) delete state.links[key];
+    Object.keys(state.links).forEach((entryKey) => {
+      const link = state.links[entryKey];
+      if (!link || link.collection !== target.collection) return;
+      const sameCard = card && String(link.lampa_id) === String(card.id);
+      const sameSimklId = canonicalSimklId(link.ids) &&
+        canonicalSimklId(link.ids) === canonicalSimklId(target.item?.ids || {});
+      if (sameCard || sameSimklId) delete state.links[entryKey];
+    });
+    saveState(state);
+  }
+
+  async function updateLater(target, status) {
+    if (!target.card) return { changed: false, reason: 'no-local-card' };
+    const existing = findLaterCard(target);
+
+    if (status === 'plantowatch') {
+      if (!existing) {
+        markLocalMutation('add', target.card);
+        mutationDepth += 1;
+        try { favorites.add(target.card, 'wath'); }
+        catch (error) { consumeLocalMutation('add', target.card); throw error; }
+        finally { mutationDepth -= 1; }
+      }
+      const confirmed = findLaterCard(target);
+      if (!confirmed) throw new Error('Lampa did not confirm Watch Later insertion');
+      saveLink(target, false);
+      return { changed: !existing, card: confirmed };
+    }
+
+    if (existing) {
+      markLocalMutation('remove', existing);
+      mutationDepth += 1;
+      try { favorites.remove(existing, 'wath'); }
+      catch (error) { consumeLocalMutation('remove', existing); throw error; }
+      finally { mutationDepth -= 1; }
+      const remains = findLaterCard(target);
+      if (remains) throw new Error('Lampa did not confirm Watch Later removal');
+    }
+    removeLink(target, existing);
+    return { changed: Boolean(existing) };
+  }
+
+  function targetFromProviderEntry(entry, collection, card = null) {
+    const media = mediaFromEntry(entry);
+    if (!media) throw new Error('Simkl entry media is missing');
+    const animeType = String(entry?.anime_type || media?.anime_type || '').toLowerCase();
+    const mediaFormat = collection === 'movies' || (collection === 'anime' && animeType === 'movie') ? 'movie' : 'tv';
+    const catalog = collection === 'anime' ? 'anime' : collection;
+    const normalized = card
+      ? normalizeLampaCard(card, cardContext.resolve(card))
+      : { title: media.title || media.name || '', year: Number.parseInt(media.year, 10) || null, ids: media.ids || {}, mediaFormat, catalog, source: 'simkl' };
+    normalized.catalog = catalog;
+    normalized.mediaFormat = normalized.mediaFormat || mediaFormat;
+    return {
+      collection,
+      item: { ids: media.ids || {}, title: media.title || media.name || '', year: Number.parseInt(media.year, 10) || undefined },
+      identity: candidateIdentity(entry, collection),
+      normalized,
+      card,
+      entry
+    };
+  }
+
+  function findLinkForProviderEntry(entry, collection) {
+    const media = mediaFromEntry(entry);
+    if (!media) return null;
+    const targetSimklId = canonicalSimklId(media.ids || {});
+    const state = getState();
+    const matches = Object.entries(state.links).filter(([key, link]) => {
+      if (!link || link.collection !== collection) return false;
+      const linkSimklId = canonicalSimklId(link.ids || {});
+      if (targetSimklId && linkSimklId) return targetSimklId === linkSimklId;
+      return externalIdsMatch(link.ids || {}, media.ids || {}) &&
+        titleAndYearMatch({ title: link.title, year: link.year }, media);
+    });
+    return matches.length === 1 ? { key: matches[0][0], link: matches[0][1] } : null;
+  }
+
+  function isSuppressed(collection, entry) {
+    const media = mediaFromEntry(entry);
+    if (!media) return false;
+    const targetSimklId = canonicalSimklId(media.ids || {});
+    return getState().suppressed.some((suppression) => {
+      if (!suppression || suppression.collection !== collection) return false;
+      const suppressedSimklId = canonicalSimklId(suppression.ids || {});
+      if (targetSimklId && suppressedSimklId) return targetSimklId === suppressedSimklId;
+      return externalIdsMatch(suppression.ids || {}, media.ids || {}) &&
+        (!suppression.title || titleAndYearMatch(suppression, media));
+    });
+  }
+
+  function cardIdCollision(card) {
+    if (!card || card.id === null || typeof card.id === 'undefined') return null;
+    const expectedCollection = lampaFavoriteCollection(normalizeLampaCard(card, cardContext.resolve(card)));
+    return favorites.get('wath').find((existing) => {
+      if (!existing || String(existing.id) !== String(card.id)) return false;
+      const existingCollection = lampaFavoriteCollection(normalizeLampaCard(existing, cardContext.resolve(existing)));
+      if (expectedCollection !== 'unknown' && existingCollection !== 'unknown' && expectedCollection !== existingCollection) return true;
+      return !titleAndYearMatch(card, existing);
+    }) || null;
+  }
+
+  async function waitForLaterCard(target, shouldExist, timeoutMs = 5000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() <= deadline) {
+      const card = findLaterCard(target);
+      if (shouldExist && card) return card;
+      if (!shouldExist && !card) return null;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(shouldExist ? 'Lampa did not confirm Watch Later insertion' : 'Lampa did not confirm Watch Later removal');
+  }
+
+  async function importFromProvider(entry, collection, cardOrResolver, { imported = true } = {}) {
+    if (isSuppressed(collection, entry)) return { state: 'suppressed' };
+    const linked = findLinkForProviderEntry(entry, collection);
+    const target = targetFromProviderEntry(entry, collection);
+
+    if (linked) {
+      const linkedTarget = {
+        ...target,
+        card: { id: linked.link.lampa_id, media_type: linked.link.lampa_collection === 'shows' ? 'tv' : 'movie' },
+        normalized: { ...target.normalized, mediaFormat: linked.link.lampa_collection === 'shows' ? 'tv' : 'movie', catalog: linked.link.catalog || target.normalized.catalog }
+      };
+      const linkedCard = findLaterCard(linkedTarget);
+      if (linkedCard) return { state: 'already-linked', card: linkedCard, link: linked.link };
+    }
+
+    const existing = findLaterCard(target);
+    if (existing) {
+      saveLink({ ...target, card: existing }, linked?.link?.imported === true);
+      return { state: 'already-present', card: existing };
+    }
+
+    const card = typeof cardOrResolver === 'function' ? await cardOrResolver() : cardOrResolver;
+    if (!card || !isObject(card)) return { state: 'unresolved' };
+    const resolvedTarget = targetFromProviderEntry(entry, collection, card);
+    const collision = cardIdCollision(card);
+    if (collision) return { state: 'collision', existing: collision, incoming: card };
+
+    markLocalMutation('add', card);
+    mutationDepth += 1;
+    try { favorites.add(card, 'wath'); }
+    catch (error) { consumeLocalMutation('add', card); throw error; }
+    finally { mutationDepth -= 1; }
+
+    const confirmed = await waitForLaterCard(resolvedTarget, true);
+    saveLink({ ...resolvedTarget, card: confirmed }, imported);
+    return { state: 'imported', card: confirmed };
+  }
+
+  async function removeFromLater(card) {
+    const { normalized, collection } = normalizeCard(card);
+    const target = {
+      collection,
+      item: { ids: normalized.ids || {}, title: normalized.title, year: normalized.year },
+      normalized,
+      card
+    };
+    const existing = findLaterCard(target);
+    if (!existing) return { state: 'already-absent' };
+    markLocalMutation('remove', existing);
+    mutationDepth += 1;
+    try { favorites.remove(existing, 'wath'); }
+    catch (error) { consumeLocalMutation('remove', existing); throw error; }
+    finally { mutationDepth -= 1; }
+    await waitForLaterCard(target, false);
+    const state = getState();
+    const suppressedIds = normalized.ids || {};
+    state.suppressed.push({
+      collection: collection || 'unknown',
+      ids: suppressedIds,
+      title: normalized.title || '',
+      year: normalized.year || null
+    });
+    Object.keys(state.links).forEach((key) => {
+      if (String(state.links[key]?.lampa_id) === String(card.id)) delete state.links[key];
+    });
+    saveState(state);
+    return { state: 'removed', card: existing };
+  }
+
+  async function removeFromProvider(entry, collection, { onlyImported = false } = {}) {
+    const linked = findLinkForProviderEntry(entry, collection);
+    if (!linked) return { state: 'unlinked' };
+    if (onlyImported && linked.link.imported !== true) return { state: 'user-owned' };
+    const target = targetFromProviderEntry(entry, collection);
+    target.item = { ids: linked.link.ids || target.item.ids, title: linked.link.title || target.item.title, year: linked.link.year || target.item.year };
+    target.card = { id: linked.link.lampa_id, media_type: linked.link.lampa_collection === 'shows' ? 'tv' : 'movie' };
+    target.normalized.mediaFormat = linked.link.lampa_collection === 'shows' ? 'tv' : 'movie';
+    target.normalized.catalog = linked.link.catalog || (collection === 'anime' ? 'anime' : collection);
+    const card = findLaterCard(target);
+    if (!card) {
+      const collision = favorites.get('wath').some((item) => item && String(item.id) === String(linked.link.lampa_id));
+      if (collision) return { state: 'collision' };
+      const state = getState();
+      delete state.links[linked.key];
+      saveState(state);
+      return { state: 'already-absent' };
+    }
+
+    markLocalMutation('remove', card);
+    mutationDepth += 1;
+    try { favorites.remove(card, 'wath'); }
+    catch (error) { consumeLocalMutation('remove', card); throw error; }
+    finally { mutationDepth -= 1; }
+    await waitForLaterCard(target, false);
+    const state = getState();
+    delete state.links[linked.key];
+    saveState(state);
+    return { state: 'removed', card };
+  }
+
+  async function removeMissingLink(linkKeyValue) {
+    const state = getState();
+    const link = state.links[linkKeyValue];
+    if (!link) return { state: 'already-unlinked' };
+    if (link.imported !== true) {
+      delete state.links[linkKeyValue];
+      saveState(state);
+      return { state: 'user-owned' };
+    }
+    const target = {
+      collection: link.collection,
+      item: { ids: link.ids || {}, title: link.title || '', year: link.year || null },
+      normalized: {
+        ids: link.ids || {}, title: link.title || '', year: link.year || null,
+        mediaFormat: link.lampa_collection === 'shows' ? 'tv' : 'movie',
+        catalog: link.catalog || (link.collection === 'anime' ? 'anime' : link.collection)
+      },
+      card: { id: link.lampa_id, media_type: link.lampa_collection === 'shows' ? 'tv' : 'movie' }
+    };
+    const card = findLaterCard(target);
+    if (!card) {
+      const collision = favorites.get('wath').some((item) => item && String(item.id) === String(link.lampa_id));
+      if (collision) return { state: 'collision' };
+      delete state.links[linkKeyValue];
+      saveState(state);
+      return { state: 'already-absent' };
+    }
+    markLocalMutation('remove', card);
+    mutationDepth += 1;
+    try { favorites.remove(card, 'wath'); }
+    catch (error) { consumeLocalMutation('remove', card); throw error; }
+    finally { mutationDepth -= 1; }
+    await waitForLaterCard(target, false);
+    const updated = getState();
+    delete updated.links[linkKeyValue];
+    saveState(updated);
+    return { state: 'removed', card };
+  }
+
+  async function getStatus(card) {
+    const target = await resolveCard(card);
+    if (target.state === 'ambiguous' || target.state === 'unresolved') return target;
+    if (target.state === 'resolved' && target.card) saveLink(target, false);
+    return target;
+  }
+
+  async function setStatus(card, status) {
+    const target = await resolveCard(card);
+    if (target.state === 'ambiguous') {
+      const error = new Error('The Lampa card matches multiple Simkl records; status change was not applied');
+      error.code = 'AMBIGUOUS_IDENTITY';
+      throw error;
+    }
+    if (target.state === 'unresolved') {
+      const error = new Error('The Lampa catalog is unknown; select Anime, Movies, or TV context first');
+      error.code = 'UNKNOWN_COLLECTION';
+      throw error;
+    }
+
+    statusService.assertAllowed({ provider: { collection: target.collection } }, status);
+    const response = await provider.request('POST', '/sync/add-to-list', {
+      to: status,
+      [target.collection]: [{ ...target.item }]
+    }, { deduplicate: false });
+    library.invalidate(target.collection);
+    await library.getCollections([target.collection], { forceFull: true });
+    const refreshed = await resolveCard(card);
+    if (refreshed.state !== 'resolved' || refreshed.status !== status) {
+      const error = new Error('Simkl did not confirm the requested status after the write');
+      error.code = 'PROVIDER_STATUS_NOT_CONFIRMED';
+      throw error;
+    }
+    const local = await updateLater(refreshed, status);
+    log('info', 'status_changed', {
+      collection: target.collection,
+      status,
+      simklId: canonicalSimklId(refreshed.item.ids) || null,
+      laterChanged: local.changed
+    });
+    return { ...refreshed, response, local };
+  }
+
+  async function setStatuses(cards, status = 'plantowatch', { force = false } = {}) {
+    if (!Array.isArray(cards)) throw new TypeError('cards must be an array');
+    const report = { uploaded: 0, unchanged: 0, conflicts: [], unresolved: [], failed: [] };
+    const groups = { movies: [], shows: [], anime: [] };
+
+    for (const card of cards) {
+      try {
+        const target = await resolveCard(card);
+        if (target.state === 'ambiguous' || target.state === 'unresolved') {
+          report.unresolved.push({ card, state: target.state, reason: target.reason || 'identity-unresolved' });
+          continue;
+        }
+        if (target.state === 'resolved') {
+          if (target.status === status) {
+            report.unchanged += 1;
+            continue;
+          }
+          if (!force) {
+            report.conflicts.push({ card, target });
+            continue;
+          }
+        }
+        if (!groups[target.collection]) {
+          report.unresolved.push({ card, state: 'unresolved', reason: 'unsupported-collection' });
+          continue;
+        }
+        statusService.assertAllowed({ provider: { collection: target.collection } }, status);
+        if (!Object.keys(target.item?.ids || {}).some((key) => target.item.ids[key] !== null && typeof target.item.ids[key] !== 'undefined' && target.item.ids[key] !== '')) {
+          report.unresolved.push({ card, state: 'unresolved', reason: 'provider-identifiers-missing' });
+          continue;
+        }
+        groups[target.collection].push(target);
+      } catch (error) {
+        report.failed.push({ card, message: String(error?.message || 'unknown').slice(0, 180) });
+      }
+    }
+
+    const submitted = [];
+    for (const collection of COLLECTIONS) {
+      const targets = groups[collection];
+      if (!targets.length) continue;
+      try {
+        const payload = { to: status, [collection]: targets.map((target) => ({ ...target.item })) };
+        const response = await provider.request('POST', '/sync/add-to-list', payload, { deduplicate: false });
+        library.invalidate(collection);
+        submitted.push({ collection, targets, response });
+        log('info', 'status_batch_submitted', {
+          collection,
+          status,
+          count: targets.length,
+          added: response?.added?.[collection] ?? null,
+          notFound: Array.isArray(response?.not_found?.[collection]) ? response.not_found[collection].length : 0
+        });
+      } catch (error) {
+        for (const target of targets) {
+          report.failed.push({ card: target.card, collection, message: String(error?.message || 'unknown').slice(0, 180) });
+        }
+      }
+    }
+
+    if (submitted.length) {
+      try {
+        await library.getCollections(submitted.map((group) => group.collection), { forceFull: true });
+      } catch (error) {
+        for (const group of submitted) {
+          for (const target of group.targets) {
+            report.failed.push({ card: target.card, collection: group.collection, message: String(error?.message || 'library verification failed').slice(0, 180) });
+          }
+        }
+        return report;
+      }
+
+      for (const group of submitted) {
+        for (const target of group.targets) {
+          try {
+            const refreshed = await resolveCard(target.card);
+            if (refreshed.state !== 'resolved' || refreshed.status !== status) {
+              report.unresolved.push({
+                card: target.card,
+                state: refreshed.state,
+                reason: refreshed.state === 'resolved' ? 'provider-status-mismatch' : 'provider-did-not-confirm-write'
+              });
+              continue;
+            }
+            const local = await updateLater(refreshed, status);
+            report.uploaded += 1;
+            log('info', 'status_changed_batch', {
+              collection: group.collection,
+              status,
+              simklId: canonicalSimklId(refreshed.item.ids) || null,
+              laterChanged: local.changed
+            });
+          } catch (error) {
+            report.failed.push({ card: target.card, message: String(error?.message || 'unknown').slice(0, 180) });
+          }
+        }
+      }
+    }
+
+    return report;
+  }
+
+  async function removeFromSimkl(card) {
+    const target = await resolveCard(card);
+    if (target.state !== 'resolved') {
+      const error = new Error(target.state === 'ambiguous'
+        ? 'The Lampa card matches multiple Simkl records'
+        : 'No Simkl library entry was resolved');
+      error.code = target.state === 'ambiguous' ? 'AMBIGUOUS_IDENTITY' : 'NOT_IN_LIBRARY';
+      throw error;
+    }
+    const response = await provider.request('POST', '/sync/history/remove', {
+      [target.collection]: [target.item]
+    }, { deduplicate: false });
+    library.invalidate(target.collection);
+    await library.getCollections([target.collection], { forceFull: true });
+    const refreshed = await resolveCard(card);
+    if (refreshed.state === 'resolved') {
+      const error = new Error('Simkl still returns the item after the remove request');
+      error.code = 'PROVIDER_REMOVE_NOT_CONFIRMED';
+      throw error;
+    }
+    const local = await updateLater(target, null);
+    return { state: 'not-found', status: null, response, local };
+  }
+
+  async function onFavoriteAdded(event) {
+    if (!event || event.where !== 'wath') return;
+    const card = event.card || event.data || null;
+    const ownMutation = consumeLocalMutation('add', card);
+    if (ownMutation || mutationDepth) return;
+    if (!card || !provider.getAccountId()) return;
+    try { await setStatus(card, 'plantowatch'); }
+    catch (error) {
+      log('warn', 'favorite_added_to_simkl_failed', {
+        code: error.code || '',
+        message: String(error.message || 'unknown').slice(0, 180)
+      });
+    }
+  }
+
+  function onFavoriteRemoved(event) {
+    if (!event || event.where !== 'wath') return;
+    const card = event.card || event.data || null;
+    const ownMutation = consumeLocalMutation('remove', card);
+    if (ownMutation || mutationDepth || event.method !== 'id') return;
+    if (!card || !provider.getAccountId()) return;
+    try {
+      const { normalized, collection, linked } = normalizeCard(card);
+      const state = getState();
+      const ids = linked?.ids || normalized.ids || {};
+      const resolvedCollection = linked?.collection || collection || 'unknown';
+      const removedLinks = [];
+      Object.keys(state.links).forEach((key) => {
+        const link = state.links[key];
+        if (!link || String(link.lampa_id) !== String(card.id)) return;
+        state.suppressed.push({ collection: link.collection, ids: link.ids || {}, title: link.title || '', year: link.year || null });
+        removedLinks.push(key);
+      });
+      removedLinks.forEach((key) => { delete state.links[key]; });
+      state.suppressed.push({ collection: resolvedCollection, ids, title: normalized.title || '', year: normalized.year || null });
+      saveState(state);
+    } catch (error) {
+      log('warn', 'favorite_remove_suppression_failed', {
+        message: String(error.message || 'unknown').slice(0, 160)
+      });
+    }
+  }
+
+  function start() {
+    unsubscribeAdd = favorites.on('add', onFavoriteAdded);
+    unsubscribeRemove = favorites.on('remove', onFavoriteRemoved);
+  }
+
+  function stop() {
+    unsubscribeAdd?.();
+    unsubscribeRemove?.();
+    unsubscribeAdd = null;
+    unsubscribeRemove = null;
+  }
+
+  return Object.freeze({
+    id: 'watchlist-sync',
+    start,
+    stop,
+    resolveCard,
+    getStatus,
+    setStatus,
+    setStatuses,
+    removeFromSimkl,
+    getLocalState: getState,
+    saveLocalState: saveState,
+    isSuppressed,
+    findLinkForProviderEntry,
+    findLaterCard,
+    importFromProvider,
+    removeFromProvider,
+    removeMissingLink,
+    removeFromLater
+  });
+}

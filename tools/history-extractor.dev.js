@@ -1,16 +1,16 @@
 /*
- * @name Lampa History Extractor v0.2.6
+ * @name Lampa Sync History Diagnostics (Developer Only)
  * @description Read-only export of Lampa Timeline, local/CUB history and profile data.
- * @version 0.2.6
+ * @version 3.0.0-dev.1
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.6';
-    var READY_FLAG = '__bylampa_history_extractor_instance';
-    var APP_COMPONENT = 'bylampa_history_extractor_v024';
-    var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
-    var PLUGIN_FILE_MARKER = 'lampa-history-extractor.js';
+    var VERSION = '3.0.0-dev.1';
+    var READY_FLAG = '__lampaSyncHistoryDiagnosticsInstance';
+    var APP_COMPONENT = 'lampa_sync_history_diagnostics';
+    var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/lampa-sync';
+    var PLUGIN_FILE_MARKER = 'history-extractor.dev.js';
     var MAX_HISTORY_PAGES = 500;
     var LOCAL_HISTORY_KEYS = ['favorite', 'online_view', 'torrents_view', 'online_watched_last', 'online_last_balanser'];
     var HISTORY_GROUPS = ['history', 'viewed'];
@@ -37,7 +37,7 @@
             export_started: 'Собираю нативные данные Lampa. История не изменяется.',
             export_complete: 'Экспорт готов: Timeline — {timeline} записей; профилей — {profiles}; локальных хранилищ — {stores}; карточек с совпадениями — {cards}; JSON — {size} КБ.',
             export_failed: 'Не удалось собрать историю Lampa: {error}',
-            init_failed: 'Ошибка Lampa History Extractor: {error}',
+            init_failed: 'Ошибка Lampa Sync History Diagnostics: {error}',
             settings_api_unavailable: 'SettingsApi недоступен в этой сборке Lampa.',
             plugin_name: 'Lampa — Экспорт истории v{version}'
         },
@@ -62,9 +62,9 @@
             export_started: 'Collecting native Lampa data. Viewing history will not be modified.',
             export_complete: 'Export complete: Timeline entries — {timeline}; profiles — {profiles}; local stores — {stores}; matched cards — {cards}; JSON — {size} KB.',
             export_failed: 'Could not collect Lampa history: {error}',
-            init_failed: 'Lampa History Extractor error: {error}',
+            init_failed: 'Lampa Sync History Diagnostics error: {error}',
             settings_api_unavailable: 'SettingsApi is unavailable in this Lampa build.',
-            plugin_name: 'Lampa History Extractor v{version}'
+            plugin_name: 'Lampa Sync History Diagnostics v{version}'
         }
     };
 
@@ -1099,13 +1099,13 @@
 
         Lampa.SettingsApi.addParam({
             component: APP_COMPONENT,
-            param: { name: 'bylampa_history_export_v024', type: 'trigger', default: false },
+            param: { name: 'lampa_sync_history_export_once', type: 'trigger', default: false },
             field: {
                 name: tr('export_action', { version: VERSION }),
                 description: tr('export_description')
             },
             onChange: function (value) {
-                Lampa.Storage.set('bylampa_history_export_v024', false);
+                Lampa.Storage.set('lampa_sync_history_export_once', false);
                 if (value === true || value === 'true') exportData();
             }
         });
@@ -1141,7 +1141,7 @@
     function init() {
         installSettings();
 
-        window.__bylampaHistoryExtractor = {
+        window.__lampaSyncHistoryDiagnostics = {
             version: VERSION,
             exportData: exportData,
             collectData: collectData
