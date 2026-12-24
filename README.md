@@ -214,5 +214,3 @@ The workflow checks JavaScript syntax, uploads a Pages artifact, and verifies th
 - Watchlist uses a narrow internal API bridge exposed by the main plugin. It provides connection status, Sync API requests, and authenticated title Search; it does not expose tokens.
 - History Extractor works independently of Simkl and only reads Lampa data.
 - There is no server-side token broker in this project. It is not part of the current architecture or an installation dependency.
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
