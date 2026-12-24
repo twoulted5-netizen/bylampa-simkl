@@ -25,7 +25,6 @@ export const LAMPA_SYNC_VERSION = '0.1.0-alpha.1';
 
 const CRITICAL_MIGRATIONS = new Set([
   'simkl-client-id',
-  'simkl-auth-v2',
   'remember-auth',
   'simkl-refresh-token',
   'watchlist-cache',
@@ -48,7 +47,7 @@ export function createRuntime({
   if (!Lampa?.Storage) throw new TypeError('Lampa.Storage is required');
 
   const runtimeLogger = logger || createLogger();
-  const storage = createStorageAdapter(Lampa.Storage);
+  const storage = createStorageAdapter(Lampa.Storage, root?.localStorage || null);
   const governor = requestGovernor || createRequestGovernor();
   const http = createHttpTransport({
     baseUrl: 'https://api.simkl.com',

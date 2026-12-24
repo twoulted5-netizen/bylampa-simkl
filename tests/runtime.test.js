@@ -6,6 +6,7 @@ import { normalizeLampaCard } from '../src/lampa/card-context.js';
 import { simklCollectionFromLampa } from '../src/providers/simkl/identity.js';
 import { SIMKL_CAPABILITIES } from '../src/providers/simkl/capabilities.js';
 import { resolveProviderIdentity } from '../src/sync/identity-resolver.js';
+import { setInstalledPluginName } from '../src/lampa/plugin-registration.js';
 
 function fakeStorage(initial = {}, options = {}) {
   const data = new Map(Object.entries(initial));
@@ -17,9 +18,10 @@ function fakeStorage(initial = {}, options = {}) {
       data.set(key, structuredClone(value));
     },
     remove(key) {
+      // This represents Lampa.Storage.remove(fieldName, value), not key deletion.
       if (options.failRemoveKey === key) throw new Error('remove failed');
-      data.delete(key);
-    }
+    },
+    removeKey(key) { data.delete(key); }
   };
 }
 
@@ -535,7 +537,7 @@ test('Simkl provider adapter routes requests through the shared governor and ref
 test('Settings are registered before a critical migration can block Runtime startup', async () => {
   const { createRuntime } = await import('../src/runtime/create-runtime.js');
   const native = fakeStorage({
-    bylampa_simkl_auth_v2: { client_id: 'client-with-incomplete-auth' }
+    bylampa_simkl_client_id: 42
   });
   const components = [];
   const params = [];
@@ -2194,4 +2196,130 @@ test('Removing one Simkl cut does not erase a sibling link that shares the same 
   const links = service.getLocalState().links;
   assert.equal(links['anime:37585'], undefined);
   assert.ok(links['anime:39956']);
+});
+
+
+function createLampaStorageFixture(initial = {}) {
+  const raw = new Map(Object.entries(initial).map(([key, value]) => [
+    key,
+    value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value)
+  ]));
+  const readed = {};
+  const browserStorage = {
+    getItem(key) { return raw.has(key) ? raw.get(key) : null; },
+    removeItem(key) { raw.delete(key); }
+  };
+  const nativeStorage = {
+    get(name, empty) {
+      let item;
+      let value = readed[name];
+      if (typeof value === 'undefined') {
+        item = raw.has(name) ? raw.get(name) : null;
+        value = item;
+      }
+      value = value || empty || '';
+      if (value === 'true' || value === 'false') return value === 'true';
+      if (readed[name] && typeof readed[name] === 'object') return readed[name];
+      const convert = parseInt(value);
+      if (!Number.isNaN(convert) && /^\d+$/.test(String(value))) return convert;
+      const first = typeof value === 'string' ? value[0] : '';
+      if (first === '[' || first === '{') {
+        try { value = JSON.parse(value); } catch {}
+      }
+      readed[name] = value;
+      return value;
+    },
+    set(name, value) {
+      readed[name] = value;
+      const stored = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
+      raw.set(name, stored);
+    },
+    // The real Lampa.Storage.remove is a sync-list helper, not key deletion.
+    remove() {}
+  };
+  return { nativeStorage, browserStorage, raw };
+}
+
+test('legacy settings and AUTH V2 refresh token migrate with real Lampa Storage semantics', async () => {
+  const { nativeStorage, browserStorage, raw } = createLampaStorageFixture({
+    bylampa_simkl_client_id: 'public-client-id',
+    bylampa_simkl_remember_auth: true,
+    bylampa_simkl_scrobble_enabled: false,
+    bylampa_simkl_auto_add_show_watching: false,
+    bylampa_simkl_min_progress: 85,
+    bylampa_simkl_remembered_refresh_v1: {
+      client_id: 'public-client-id',
+      refresh_token: 'existing-refresh-token',
+      refresh_expires_at: Date.now() + 30 * 86400000,
+      saved_at: '2026-12-01T00:00:00.000Z'
+    }
+  });
+  const storage = createStorageAdapter(nativeStorage, browserStorage);
+  const report = migrateLegacyStorage({ storage });
+
+  assert.ok(report.migrated.includes('simkl-client-id'));
+  assert.ok(report.migrated.includes('remember-auth'));
+  assert.ok(report.migrated.includes('simkl-refresh-token'));
+  assert.ok(report.migrated.includes('scrobble-enabled'));
+  assert.ok(report.migrated.includes('auto-add-watching'));
+  assert.ok(report.migrated.includes('completion-threshold'));
+  assert.deepEqual(report.failed, []);
+  assert.equal(storage.get('lampa_sync_scrobble_enabled', true), false);
+  assert.equal(storage.get('lampa_sync_auto_add_show_watching', true), false);
+  assert.equal(storage.get('lampa_sync_scrobble_completion_percent', 80), 85);
+  assert.equal(raw.has('bylampa_simkl_client_id'), false);
+  assert.equal(raw.has('bylampa_simkl_remembered_refresh_v1'), false);
+
+  const { createSimklAuthAdapter } = await import('../src/providers/simkl/auth.js');
+  const auth = createSimklAuthAdapter({
+    storage,
+    http: {
+      async oauthPost(path, body) {
+        assert.equal(path, '/oauth2/token');
+        assert.equal(body.grant_type, 'refresh_token');
+        assert.equal(body.refresh_token, 'existing-refresh-token');
+        return {
+          access_token: 'refreshed-access-token',
+          refresh_token: 'rotated-refresh-token',
+          expires_in: 3600,
+          scope: 'media:read media:write'
+        };
+      }
+    }
+  });
+  const restored = await auth.restore();
+  assert.equal(restored.state, 'restored');
+  assert.equal(auth.isConnected(), true);
+  assert.equal(auth.getClientId(), 'public-client-id');
+  assert.equal(auth.rememberEnabled(), true);
+});
+
+test('manual Lampa URL install is given a display name because @name is not read', () => {
+  const installed = [
+    { url: 'https://twoulted5-netizen.github.io/lampa-sync/Lampa-Sync.js?cache=true', status: 1 },
+    { url: 'https://example.com/other.js', status: 1, name: 'Other Plugin' }
+  ];
+  let saved = 0;
+  const Lampa = {
+    Plugins: {
+      get: () => installed.slice(),
+      save: () => { saved += 1; }
+    }
+  };
+
+  const result = setInstalledPluginName(Lampa);
+  assert.deepEqual(result, { matched: true, changed: true });
+  assert.equal(installed[0].name, 'Lampa Sync');
+  assert.equal(installed[1].name, 'Other Plugin');
+  assert.equal(saved, 1);
+});
+
+test('plugin name registration does nothing when the current Pages URL is not installed', () => {
+  const installed = [{ url: 'https://example.com/plugin.js', status: 1 }];
+  let saved = 0;
+  const result = setInstalledPluginName({
+    Plugins: { get: () => installed, save: () => { saved += 1; } }
+  });
+  assert.deepEqual(result, { matched: false, changed: false });
+  assert.equal(saved, 0);
 });

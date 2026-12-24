@@ -7,7 +7,7 @@ const runtime = fs.readFileSync(path.join(root, 'src/runtime/create-runtime.js')
 const version = runtime.match(/LAMPA_SYNC_VERSION\s*=\s*['"]([^'"]+)['"]/ )?.[1];
 if (!version) throw new Error('LAMPA_SYNC_VERSION is missing from Runtime');
 
-const banner = `/*!
+const banner = `/*
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
  * @version ${version}
