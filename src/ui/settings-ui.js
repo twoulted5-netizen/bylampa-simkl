@@ -112,8 +112,8 @@ const KEYS = {
 };
 
 export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ? window : null, storage, getRuntime, logger = null } = {}) {
-  if (!Lampa?.SettingsApi || !storage || typeof getRuntime !== 'function') {
-    return Object.freeze({ id: 'settings-ui', start() {}, stop() {}, available: false });
+  if (!storage || typeof getRuntime !== 'function') {
+    return Object.freeze({ id: 'settings-ui', start() { return false; }, stop() {}, available: false });
   }
 
   const $ = root.jQuery || root.$;
@@ -360,9 +360,14 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
   }
 
   function start() {
-    if (started) return;
+    if (started) return true;
+    const settings = Lampa?.SettingsApi;
+    if (!settings || typeof settings.addComponent !== 'function' || typeof settings.addParam !== 'function') {
+      log('warn', 'unavailable', { reason: 'Lampa SettingsApi.addComponent/addParam unavailable' });
+      try { Lampa?.Noty?.show?.('Lampa Sync: Settings API is unavailable in this Lampa build.'); } catch {}
+      return false;
+    }
     started = true;
-    const settings = Lampa.SettingsApi;
     try {
       settings.removeComponent?.(COMPONENT);
       settings.addComponent({ component: COMPONENT, name: t('component'), icon: '' });
