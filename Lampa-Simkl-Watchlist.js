@@ -1,12 +1,12 @@
 /*
  * @name Lampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек Lampa.
- * @version 0.4.21
+ * @version 0.4.22
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.21';
+    var VERSION = '0.4.22';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -161,7 +161,7 @@
             initial_sync_name: 'Начальная синхронизация Watch Later',
             initial_sync_description: 'Однократно сопоставить Lampa Watch Later и Simkl Plan to Watch. Отсутствующие элементы будут добавлены в соответствующий список. Удаление записей в Simkl не выполняется.',
             remote_retry_name: 'Повторить проверку Simkl → Lampa',
-            remote_retry_description: 'Принудительно запросить актуальные изменения Simkl и повторить сверку карточек из последнего сохранённого снимка. Не запускает начальную синхронизацию и не сбрасывает её отметку.',
+            remote_retry_description: 'Принудительно запросить активность и полный список shows/movies/anime Simkl перед сверкой Watch Later. Не запускает начальную синхронизацию и не сбрасывает её отметку.',
             remote_retry_started: 'Ручная проверка Simkl → Lampa запущена.',
             remote_retry_completed: 'Ручная проверка завершена. Подробности — в диагностике Watchlist.',
             remote_retry_not_connected: 'Сначала подключите Simkl.',
@@ -300,7 +300,7 @@
             initial_sync_name: 'Initial Watch Later sync',
             initial_sync_description: 'Compare Lampa Watch Later with Simkl Plan to Watch once. Missing items are added to the corresponding list. No Simkl entries are deleted.',
             remote_retry_name: 'Retry Simkl → Lampa check',
-            remote_retry_description: 'Force a fresh Simkl activity check and reconcile cards from the last saved snapshot. Does not run initial sync or reset its completion flag.',
+            remote_retry_description: 'Force a fresh activity request and full Simkl shows/movies/anime pull before reconciling Watch Later. Does not run initial sync or reset its completion flag.',
             remote_retry_started: 'Manual Simkl → Lampa check started.',
             remote_retry_completed: 'Manual check completed. See Watchlist diagnostics for details.',
             remote_retry_not_connected: 'Connect Simkl first.',
@@ -3108,7 +3108,7 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
     }
 
 
-    function syncRemoteWatchlistData(activities) {
+    function syncRemoteWatchlistData(activities, forceFullPull) {
         var accountId = currentSimklAccountId();
         var cache = remoteWatchlistCache();
         var previous = isObject(cache.remote_activity_snapshot) ? cache.remote_activity_snapshot : null;
@@ -3120,7 +3120,24 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         });
 
         var request = Promise.resolve();
-        if (bootstrap) {
+        if (forceFullPull) {
+            // Manual retry must refresh the reconciliation source of truth even
+            // when /sync/activities has not advanced. Keep the old cache intact
+            // until every required collection has returned a valid array.
+            REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+                request = request.then(function () {
+                    if (remoteWatchlistPlaybackActive()) return { deferred: true };
+                    return requestRemoteWatchlistData('/sync/all-items/' + type).then(function (result) {
+                        if (result.deferred) return result;
+                        if (!result.response || !Array.isArray(result.response[type])) {
+                            throw new Error('Simkl full ' + type + ' response is invalid.');
+                        }
+                        working[type] = result.response[type];
+                    });
+                });
+            });
+        }
+        else if (bootstrap) {
             // Simkl requires the first multi-type library read to be sequential.
             REMOTE_WATCHLIST_TYPES.forEach(function (type) {
                 request = request.then(function () {
@@ -3586,7 +3603,7 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
     }
 
 
-    function runRemoteWatchLaterSync(activities, reason) {
+    function runRemoteWatchLaterSync(activities, reason, forceFullPull) {
         if (remoteWatchlistPlaybackActive()) {
             remoteWatchlistSyncState.pending = true;
             if (activities) remoteWatchlistSyncState.pendingActivities = activities;
@@ -3604,7 +3621,7 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         });
 
         var request = activities
-            ? syncRemoteWatchlistData(activities)
+            ? syncRemoteWatchlistData(activities, forceFullPull === true)
             : Promise.resolve({ deferred: false, cache: remoteWatchlistCache(), retry_only: true });
 
         remoteWatchlistSyncState.promise = request.then(function (result) {
@@ -3669,6 +3686,17 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
             var previous = isObject(cache.remote_activity_snapshot) ? cache.remote_activity_snapshot : null;
             var changes = remoteWatchlistActivityChanges(activities, previous);
             var bootstrap = changes.bootstrap || remoteWatchlistNeedsBootstrap(cache);
+
+            if (reason === 'manual') {
+                if (remoteWatchlistPlaybackActive()) {
+                    remoteWatchlistSyncState.pending = true;
+                    remoteWatchlistSyncState.pendingActivities = activities;
+                    return null;
+                }
+                remoteWatchlistSyncState.pending = true;
+                remoteWatchlistSyncState.pendingActivities = activities;
+                return runRemoteWatchLaterSync(activities, 'manual', true);
+            }
 
             if (!bootstrap && !changes.globalChanged) {
                 if (remoteWatchlistSyncState.pending || remoteWatchlistCacheNeedsLocalReconciliation(cache)) {

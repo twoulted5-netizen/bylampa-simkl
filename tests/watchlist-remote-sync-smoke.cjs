@@ -138,10 +138,29 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
             imported: true
         };
         values.get('bylampa_simkl_remote_watchlist_sync_v1').anime = [{
+            status: 'plantowatch',
+            show: animeTransitionEntry.show,
+            anime_type: 'movie'
+        }];
+        // Deliberately diverge the card-status cache from the independent
+        // reverse-sync cache. The latter must be refreshed from Simkl.
+        values.set('bylampa_simkl_watchlist_cache_v1', {
+            account_id: '42',
+            shows: [],
+            movies: [],
+            anime: [{
+                status: 'completed',
+                show: animeTransitionEntry.show,
+                anime_type: 'movie'
+            }]
+        });
+        deltaItems.anime = [{
             status: 'completed',
             show: animeTransitionEntry.show,
             anime_type: 'movie'
         }];
+        deltaItems.shows = [];
+        deltaItems.movies = [];
     }
     if (animeStatusTransition) {
         activities.anime.plantowatch = '2026-12-23T11:00:00Z';
@@ -706,9 +725,15 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         const callsBeforeManualRetry = apiCalls.length;
         retrySetting.onChange();
         await flush();
-        assert.deepEqual(apiCalls.slice(callsBeforeManualRetry).map(call => call.path), ['/sync/activities'],
-            'Manual retry must reconcile a cached Anime status without an activity timestamp change');
-        assert.equal(favoriteRemoveCount, 1, 'Cached completed Anime item must remove its linked Later card');
+        assert.deepEqual(apiCalls.slice(callsBeforeManualRetry).map(call => call.path), [
+            '/sync/activities',
+            '/sync/all-items/shows',
+            '/sync/all-items/movies',
+            '/sync/all-items/anime'
+        ], 'Manual retry must force a complete Simkl pull when activity timestamps are unchanged');
+        assert.equal(values.get('bylampa_simkl_remote_watchlist_sync_v1').anime[0].status, 'completed',
+            'Manual retry must replace stale remote Anime data with the full response');
+        assert.equal(favoriteRemoveCount, 1, 'Fresh completed Anime item must remove its linked Later card');
         assert.equal(laterCards.length, 1, 'The stale linked Anime card must be removed from Later');
         assert.equal(laterCards[0].id, 99999, 'An unlinked pre-existing Later card must remain untouched');
         assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['anime:37317'], undefined,
