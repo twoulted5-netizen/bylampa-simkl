@@ -1,12 +1,12 @@
 /*
  * @name Lampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек Lampa.
- * @version 0.4.14
+ * @version 0.4.15
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.14';
+    var VERSION = '0.4.15';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -749,7 +749,13 @@ function simklFavoriteLinkForCard(card, links) {
 
             var linkedLampaCollection = String(link.lampa_collection || '');
             if (linkedLampaCollection && localCollection && linkedLampaCollection !== localCollection) return;
-            if (!favoriteTitlesMatchKeys(card, link.title_keys)) return;
+
+            // Links created by v0.4.13 stored only Simkl title aliases. When
+            // the resolved Lampa title differs (for example, a TMDB suffix),
+            // use a retained IMDb/TVDB identifier as the stable identity proof.
+            var titleMatches = favoriteTitlesMatchKeys(card, link.title_keys);
+            var externalIdMatches = simklExternalIdMatchesCard(link.ids || {}, card);
+            if (!titleMatches && !externalIdMatches) return;
 
             var linkedYear = parseInteger(link.year);
             if (linkedYear && localYear && Math.abs(linkedYear - localYear) > 1) return;
@@ -757,8 +763,8 @@ function simklFavoriteLinkForCard(card, links) {
         });
 
         // A reused numeric Lampa ID can exist in different media namespaces.
-        // Only use a saved association when title/year and the local namespace
-        // identify exactly one Simkl record.
+        // Only use a saved association when title or stable external ID, year, and
+        // the local namespace identify exactly one Simkl record.
         return matches.length === 1 ? matches[0] : null;
     }
 
