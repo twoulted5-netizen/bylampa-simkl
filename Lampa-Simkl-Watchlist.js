@@ -1911,6 +1911,11 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                 return lampaFavoriteCollection(card) === linkedCollection;
             });
         }
+        if (!linkedCollection) {
+            exact = exact.filter(function (card) {
+                return simklFavoriteLinkMatchesCard(card, link, expectedMedia, false);
+            });
+        }
         return exact.length === 1 ? exact[0] : null;
     }
 
