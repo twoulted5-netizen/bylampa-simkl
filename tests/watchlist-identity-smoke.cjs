@@ -249,5 +249,3 @@ assert.equal(context.simklFavoriteLinkForCard(wrongTitleCard, { 'anime:39956': s
     'A reused Lampa numeric ID must not attach an unrelated card to the saved Simkl Anime link');
 
 console.log('Watchlist identity tests passed: TMDB Movie/TV namespaces, CUB Anime link recovery, and card identity collisions.');
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
