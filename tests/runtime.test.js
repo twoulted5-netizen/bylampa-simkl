@@ -7,7 +7,8 @@ import { simklCollectionFromLampa } from '../src/providers/simkl/identity.js';
 import { SIMKL_CAPABILITIES } from '../src/providers/simkl/capabilities.js';
 import { resolveProviderIdentity } from '../src/sync/identity-resolver.js';
 import { setInstalledPluginName } from '../src/lampa/plugin-registration.js';
-import { accountStatusDescription, SETTINGS_COMPONENT_ICON, settingsComponentName } from '../src/ui/settings-presentation.js';
+import { accountStatusDescription, rateLimitDescription, SETTINGS_COMPONENT_ICON, settingsComponentName } from '../src/ui/settings-presentation.js';
+import { nextSimklQuotaResetAt } from '../src/infrastructure/simkl-rate-limit.js';
 import { SIMKL_STATUS_ICONS, simklStatusSvg } from '../src/ui/status-icons.js';
 
 function fakeStorage(initial = {}, options = {}) {
@@ -566,6 +567,69 @@ test('Settings are registered before a critical migration can block Runtime star
   assert.equal(result.state, 'migration-blocked');
   assert.equal(components.some((entry) => entry.component === 'lampa_sync_settings'), true);
   assert.ok(params.length >= 10);
+  await runtime.stop();
+});
+
+
+test('Runtime exposes Simkl quota headers received during an existing account request and clears them on disconnect', async () => {
+  const { createRuntime } = await import('../src/runtime/create-runtime.js');
+  const now = Date.now();
+  const native = fakeStorage({
+    lampa_sync_simkl_client_id: 'test-client',
+    lampa_sync_simkl_auth_v2: {
+      client_id: 'test-client',
+      access_token: 'test-access-token',
+      refresh_token: 'test-refresh-token',
+      expires_at: now + 60 * 60 * 1000,
+      scope: 'media:read media:write'
+    }
+  });
+  const headerValues = new Map([
+    ['x-ratelimit-limit', '1000'],
+    ['x-ratelimit-remaining', '876']
+  ]);
+  let fetchCalls = 0;
+  const Lampa = {
+    Storage: native,
+    Favorite: {
+      get: () => [],
+      add: () => true,
+      remove: () => true,
+      listener: { follow() {}, remove() {} }
+    },
+    Listener: { follow() {}, remove() {} }
+  };
+  const root = {
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 2,
+    clearInterval() {},
+    document: { hidden: true, addEventListener() {}, removeEventListener() {} }
+  };
+  const runtime = createRuntime({
+    Lampa,
+    root,
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => headerValues.get(String(name).toLowerCase()) ?? null },
+        text: async () => '{"account":{"id":123,"type":"pro"}}'
+      };
+    }
+  });
+
+  await runtime.start();
+  const state = runtime.api.getState();
+  assert.equal(state.connected, true);
+  assert.equal(state.rateLimitStatus.limit, 1000);
+  assert.equal(state.rateLimitStatus.remaining, 876);
+  assert.ok(state.rateLimitStatus.resetAt > state.rateLimitStatus.observedAt);
+  assert.equal(fetchCalls, 1);
+
+  runtime.api.disconnect();
+  assert.equal(runtime.api.getState().rateLimitStatus, null);
   await runtime.stop();
 });
 
@@ -2501,6 +2565,64 @@ test('account subscription status explains connection, plan, verification date a
   );
 });
 
+
+test('Simkl daily quota reset is calculated at midnight in New York across DST', () => {
+  const winterNow = Date.parse('2026-12-25T02:00:00.000Z');
+  assert.equal(nextSimklQuotaResetAt(winterNow), Date.parse('2026-12-25T05:00:00.000Z'));
+
+  // On the 2026 spring-forward date, the following local midnight is EDT.
+  const dstNow = Date.parse('2026-03-08T06:30:00.000Z');
+  assert.equal(nextSimklQuotaResetAt(dstNow), Date.parse('2026-03-09T04:00:00.000Z'));
+});
+
+test('API quota setting shows latest server value and reset countdown without estimating usage', () => {
+  const status = {
+    limit: 1000,
+    remaining: 842,
+    observedAt: Date.parse('2026-12-25T01:50:00.000Z'),
+    resetAt: Date.parse('2026-12-25T05:00:00.000Z')
+  };
+  const en = rateLimitDescription({
+    rateLimitStatus: status,
+    connected: true,
+    now: Date.parse('2026-12-25T02:00:00.000Z'),
+    language: 'en',
+    formatTime: () => '20:50'
+  });
+  assert.match(en, /842 of 1,000 requests left/);
+  assert.match(en, /updated 20:50/);
+  assert.match(en, /shared across apps/);
+  assert.match(en, /resets in 3h 0m/);
+
+  const ru = rateLimitDescription({
+    rateLimitStatus: status,
+    connected: true,
+    now: Date.parse('2026-12-25T02:00:00.000Z'),
+    language: 'ru',
+    formatTime: () => '20:50'
+  });
+  assert.match(ru, /осталось 842 из 1 000 запросов/);
+  assert.match(ru, /квота общая для приложений/);
+  assert.match(ru, /сброс через 3 ч 0 мин/);
+});
+
+test('API quota setting does not present expired or missing headers as a live balance', () => {
+  const waiting = rateLimitDescription({ connected: true, language: 'ru' });
+  assert.match(waiting, /Ожидаю заголовки лимита Simkl/);
+
+  const expired = rateLimitDescription({
+    rateLimitStatus: {
+      limit: 500, remaining: 0,
+      observedAt: Date.parse('2026-12-24T22:00:00.000Z'),
+      resetAt: Date.parse('2026-12-25T05:00:00.000Z')
+    },
+    connected: true,
+    now: Date.parse('2026-12-25T05:01:00.000Z'),
+    language: 'en'
+  });
+  assert.match(expired, /Waiting for Simkl rate-limit headers/);
+});
+
 test('Watchlist status icons follow Simkl status metaphors and keep remove distinct from Dropped', () => {
   assert.match(SIMKL_STATUS_ICONS.watching, /M2\.5 12s.*circle cx="12" cy="12"/s);
   assert.match(SIMKL_STATUS_ICONS.plantowatch, /<rect x="3\.6" y="4\.6"/);
@@ -2544,4 +2666,5 @@ test('Settings component registration uses the current runtime version and compo
   assert.equal(components[0].name, 'Lampa Sync · 0.1.0-alpha.1');
   assert.equal(components[0].icon, SETTINGS_COMPONENT_ICON);
   assert.ok(params.some((entry) => entry.param.name === 'lampa_sync_account_status'));
+  assert.ok(params.some((entry) => entry.param.name === 'lampa_sync_api_quota'));
 });

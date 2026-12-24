@@ -1,4 +1,4 @@
-import { accountStatusDescription, SETTINGS_COMPONENT_ICON, settingsComponentName } from './settings-presentation.js';
+import { accountStatusDescription, rateLimitDescription, SETTINGS_COMPONENT_ICON, settingsComponentName } from './settings-presentation.js';
 
 const TEXT = {
   en: {
@@ -15,6 +15,7 @@ const TEXT = {
     account: 'Simkl subscription',
     accountMissing: 'Not connected',
     refreshAccount: 'Refresh account status',
+    apiQuota: 'Simkl API quota',
     scrobble: 'Playback scrobbling',
     scrobbleDesc: 'Send playback start, pause and stop to Simkl.',
     autoWatching: 'Add new shows to Watching',
@@ -63,6 +64,7 @@ const TEXT = {
     account: 'Подписка Simkl',
     accountMissing: 'Не подключён',
     refreshAccount: 'Обновить статус аккаунта',
+    apiQuota: 'Квота Simkl API',
     scrobble: 'Отправлять просмотр в Simkl',
     scrobbleDesc: 'Передавать начало, паузу и завершение воспроизведения.',
     autoWatching: 'Добавлять новые сериалы в Watching',
@@ -116,6 +118,8 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
   let started = false;
   let clientIdValue = null;
   let accountItem = null;
+  let rateLimitItem = null;
+  let rateLimitTimer = null;
   let accountStatusLoading = false;
   let accountStatusError = false;
   let authCancelled = false;
@@ -184,6 +188,44 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
 
   function updateAccount() {
     if (accountItem?.length) accountItem.find('.settings-param__descr').text(accountDescription());
+  }
+
+  function formatRateLimitTime(value) {
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return '';
+    try {
+      const parsed = Lampa.Utils?.parseTime?.(date.getTime());
+      if (parsed?.briefly) return parsed.briefly;
+    } catch {}
+    const language = String(Lampa.Storage?.get?.('language', 'en') || 'en').toLowerCase().split(/[-_]/)[0];
+    return date.toLocaleTimeString(language === 'ru' ? 'ru-RU' : 'en-US', {
+      hour: '2-digit', minute: '2-digit'
+    });
+  }
+
+  function rateLimitDescriptionText() {
+    const state = getRuntime()?.getState();
+    const language = String(Lampa.Storage?.get?.('language', 'en') || 'en').toLowerCase().split(/[-_]/)[0];
+    return rateLimitDescription({
+      rateLimitStatus: state?.rateLimitStatus,
+      connected: Boolean(state?.connected),
+      language,
+      now: Date.now(),
+      formatTime: formatRateLimitTime
+    });
+  }
+
+  function renderRateLimit(item) {
+    if (!$ || !item?.find) return;
+    rateLimitItem = item;
+    item.removeClass?.('selector');
+    item.find('.settings-param__descr').text(rateLimitDescriptionText());
+  }
+
+  function updateRateLimit() {
+    if (rateLimitItem?.length) {
+      rateLimitItem.find('.settings-param__descr').text(rateLimitDescriptionText());
+    }
   }
 
   function editClientId() {
@@ -410,6 +452,12 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
         field: { name: t('account'), description: ' ' },
         onRender: renderAccount
       });
+      settings.addParam({
+        component: COMPONENT,
+        param: { name: 'lampa_sync_api_quota', type: 'static', default: false },
+        field: { name: t('apiQuota'), description: ' ' },
+        onRender: renderRateLimit
+      });
       addParam('lampa_sync_refresh_account', 'button', t('refreshAccount'), '', refreshAccount);
       addParam(KEYS.remember, 'trigger', t('remember'), t('rememberDesc'), (value) => {
         const enabled = value === true || value === 'true';
@@ -439,6 +487,9 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
       });
       addParam('lampa_sync_watchlist_now', 'button', t('syncNow'), '', manualSync);
       addParam('lampa_sync_initial_watchlater', 'button', t('initialSync'), t('initialSyncDesc'), initialSync);
+      if (typeof root?.setInterval === 'function') {
+        rateLimitTimer = root.setInterval(updateRateLimit, 60_000);
+      }
     } catch (error) {
       started = false;
       log('error', 'registration_failed', { message: String(error?.message || error).slice(0, 180) });
@@ -451,8 +502,13 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
     if (authModalOpen) cancelAuthorization();
     try { Lampa.SettingsApi.removeComponent?.(COMPONENT); } catch {}
     accountItem = null;
+    rateLimitItem = null;
+    if (rateLimitTimer !== null && typeof root?.clearInterval === 'function') {
+      root.clearInterval(rateLimitTimer);
+    }
+    rateLimitTimer = null;
     started = false;
   }
 
-  return Object.freeze({ id: 'settings-ui', start, stop, updateAccount, setAccountStatusState, available: true });
+  return Object.freeze({ id: 'settings-ui', start, stop, updateAccount, updateRateLimit, setAccountStatusState, available: true });
 }

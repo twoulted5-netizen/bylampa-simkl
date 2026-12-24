@@ -2,13 +2,13 @@
 
 A single Lampa plugin integrating Simkl AUTH V2, playback scrobbling and bidirectional Watchlist synchronization with Lampa Watch Later.
 
-**Status:** 0.1.0-alpha.3 — private single-user alpha. The plugin is published on GitHub Pages; real-device Lampa validation is not yet complete.
+**Status:** 0.1.0-alpha.4 — private single-user alpha. The plugin is published on GitHub Pages; real-device Lampa validation is not yet complete.
 
 ## Scope
 
 - One active provider: Simkl.
 - One installable bundle: Lampa-Sync.js.
-- AUTH V2 Device Authorization, optional remembered refresh token and account-tier display.
+- AUTH V2 Device Authorization, optional remembered refresh token, account-tier and daily API-quota display. The quota is read from existing AUTH V2 response headers; no polling request is made.
 - Playback scrobbling with a configurable 50–100% completion threshold (default 80%).
 - Optional automatic addition of newly played shows to Simkl Watching, independent of playback-progress scrobbling.
 - Simkl status button on Lampa detail cards, all supported statuses for the resolved collection.
