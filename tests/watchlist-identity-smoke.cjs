@@ -247,6 +247,21 @@ assert.equal(context.simklFavoriteLinkForCard(legacyAnimeCard, { 'anime:39956': 
     'A v0.4.13 link with only the Simkl title alias must still match via the retained IMDb ID');
 assert.equal(context.findSimklFavoriteCardByLink(legacyAnimeLink, [legacyAnimeCard]), legacyAnimeCard,
     'Reverse sync must support v0.4.13 Anime links whose Lampa Movie type differs from Simkl collection');
+const legacyAnimeExpectedMedia = {
+    title: 'Ghost in the Shell',
+    year: 2008,
+    ids: { tmdb: 14092, imdb: 'tt1260502' }
+};
+const legacyWrongNamespaceCard = {
+    id: 14092,
+    source: 'tmdb',
+    name: 'The Alan Titchmarsh Show',
+    original_name: 'The Alan Titchmarsh Show',
+    first_air_date: '2007-09-03'
+};
+assert.equal(context.findSimklFavoriteCardByLink(legacyAnimeLink,
+    [legacyWrongNamespaceCard], legacyAnimeExpectedMedia), null,
+    'A legacy Anime link must not resolve a same-ID TV card without a saved Lampa namespace');
 context.simklFavoritesState = () => ({ links: { 'anime:39956': savedAnimeLink } });
 const normalizedAnimeTarget = context.simklWatchlistTarget(normalizedAnimeMovie);
 assert.equal(normalizedAnimeTarget.collection, 'anime',
