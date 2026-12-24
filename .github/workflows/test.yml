@@ -28,6 +28,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Check Node and npm
         run: |
@@ -36,6 +37,13 @@ jobs:
 
       - name: Install locked dependencies
         run: npm ci
+
+      - name: Validate release version on pull requests
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          node scripts/check-version-bump.mjs "origin/$BASE_REF"
 
       - name: Run tests and build verification
         run: npm run check

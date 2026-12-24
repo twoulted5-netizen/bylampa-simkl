@@ -3,9 +3,11 @@ import path from 'node:path';
 import { build } from 'esbuild';
 
 const root = process.cwd();
-const runtime = fs.readFileSync(path.join(root, 'src/runtime/create-runtime.js'), 'utf8');
-const version = runtime.match(/LAMPA_SYNC_VERSION\s*=\s*['"]([^'"]+)['"]/ )?.[1];
-if (!version) throw new Error('LAMPA_SYNC_VERSION is missing from Runtime');
+const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const version = packageJson.version;
+if (typeof version !== 'string' || !version.trim()) {
+  throw new Error('package.json must contain a non-empty version');
+}
 
 const banner = `/*
  * @name Lampa Sync

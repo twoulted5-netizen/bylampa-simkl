@@ -2333,8 +2333,9 @@ test('Lampa Sync settings entry includes the actual runtime version and an origi
   assert.equal(settingsComponentName('', 'Custom name'), 'Custom name');
   assert.match(SETTINGS_COMPONENT_ICON, /^<svg\b/);
   assert.match(SETTINGS_COMPONENT_ICON, /viewBox="0 0 24 24"/);
-  assert.match(SETTINGS_COMPONENT_ICON, /stroke="#FFBF00"/);
-  assert.match(SETTINGS_COMPONENT_ICON, /stroke="currentColor"/);
+  const iconStrokeColors = [...SETTINGS_COMPONENT_ICON.matchAll(/stroke="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual([...new Set(iconStrokeColors)], ['#FFBF00']);
+  assert.doesNotMatch(SETTINGS_COMPONENT_ICON, /stroke="currentColor"/);
   assert.doesNotMatch(SETTINGS_COMPONENT_ICON, /Simkl|<text/i);
 });
 
@@ -2369,7 +2370,7 @@ test('account subscription status explains connection, plan, verification date a
 
 test('Watchlist status icons follow Simkl status metaphors and keep remove distinct from Dropped', () => {
   assert.match(SIMKL_STATUS_ICONS.watching, /M2\.5 12s.*circle cx="12" cy="12"/s);
-  assert.match(SIMKL_STATUS_ICONS.plantowatch, /L12 2\.8.*Z/);
+  assert.match(SIMKL_STATUS_ICONS.plantowatch, /M6\.2 3\.25h11\.6v17\.5/);
   assert.match(SIMKL_STATUS_ICONS.completed, /circle cx="12" cy="12".*m7\.3 12\.2/s);
   assert.match(SIMKL_STATUS_ICONS.hold, /M9\.2 8\.2v7\.6m5\.6/);
   assert.match(SIMKL_STATUS_ICONS.dropped, /M17 14V2/);

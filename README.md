@@ -40,3 +40,7 @@ History extraction is retained only as a developer utility under tools/history-e
 This is currently a single-user project. There are no compatibility shims, aliases, old plugin IDs or dual-publish window. Existing user state is preserved through one-time storage migration; old plugin code and install URLs are not preserved.
 
 See ARCHITECTURE.md and docs/legacy-identifier-map.md for implementation and migration details.
+
+## Versioning and releases
+
+package.json is the single source of truth for the plugin version. Before opening a PR that changes plugin code, build scripts, or the Pages deployment workflow, run npm run release:alpha once and commit both package.json and package-lock.json. This advances the alpha prerelease (for example, 0.1.0-alpha.1 to 0.1.0-alpha.2). Runtime display, Simkl app-version, and the generated plugin header all read this value. PR CI rejects deployable changes unless the version is greater than the base branch; Pages verifies the downloaded bundle against the version in package.json. Do not edit version strings in source files or workflows.

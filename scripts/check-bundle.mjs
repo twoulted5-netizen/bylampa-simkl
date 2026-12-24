@@ -1,18 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { LAMPA_SYNC_VERSION } from '../src/version.js';
 
 const root = process.cwd();
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const runtimeSource = fs.readFileSync(path.join(root, 'src/runtime/create-runtime.js'), 'utf8');
 const bundlePath = path.join(root, 'dist/Lampa-Sync.js');
 const bundle = fs.readFileSync(bundlePath, 'utf8');
 
-const versionMatch = runtimeSource.match(/LAMPA_SYNC_VERSION\s*=\s*['"]([^'"]+)['"]/);
-if (!versionMatch) throw new Error('Cannot read LAMPA_SYNC_VERSION from Runtime source');
-
-const version = versionMatch[1];
-if (packageJson.version !== version) {
-  throw new Error(`package.json version ${packageJson.version} differs from Runtime ${version}`);
+const version = packageJson.version;
+if (version !== LAMPA_SYNC_VERSION) {
+  throw new Error(`package.json version ${version} differs from Runtime version ${LAMPA_SYNC_VERSION}`);
 }
 
 const header = bundle.match(/^\/\*([\s\S]*?)\*\//);
@@ -37,4 +34,4 @@ if (!bundle.includes('setInstalledPluginName(Lampa)')) {
   throw new Error('Lampa Extensions display-name registration is missing from the bundle');
 }
 
-console.log(`Verified Lampa Sync ${version}: plugin header, package version and Runtime version agree.`);
+console.log(`Verified Lampa Sync ${version}: package.json, Runtime, Simkl app-version and plugin metadata agree.`);

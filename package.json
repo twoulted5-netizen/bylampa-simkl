@@ -1,13 +1,14 @@
 {
   "name": "lampa-sync",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "private": true,
   "description": "Modular Lampa client with provider adapters and synchronization modules",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.js",
-    "check": "npm test && npm run build && node --check dist/Lampa-Sync.js && node scripts/check-bundle.mjs"
+    "check": "npm test && npm run build && node --check dist/Lampa-Sync.js && node scripts/check-bundle.mjs",
+    "release:alpha": "npm version prerelease --preid=alpha --no-git-tag-version"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"

@@ -106,7 +106,7 @@ Logs must never include access/refresh token values, device codes or secrets. Er
 
 Run npm ci and npm run check.
 
-The check runs the test suite, builds dist/Lampa-Sync.js, checks JavaScript syntax and verifies that package, Runtime and plugin header versions agree.
+The check runs the test suite, builds dist/Lampa-Sync.js, checks JavaScript syntax and verifies that package.json is the shared version source for Runtime, Simkl app-version and the generated plugin header. Pull-request CI also requires a monotonic version increase for deployable changes.
 
 History extraction stays in tools/history-extractor.dev.js; it is a development diagnostic and is not part of the public installable bundle.
 
