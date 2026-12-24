@@ -2,7 +2,7 @@
 
 A single Lampa plugin integrating Simkl AUTH V2, playback scrobbling and bidirectional Watchlist synchronization with Lampa Watch Later.
 
-**Status:** 3.0.0-alpha.1 — private single-user alpha. It has not yet been published or installed as the live replacement.
+**Status:** 0.1.0-alpha.1 — private single-user alpha. The plugin is published on GitHub Pages; real-device Lampa validation is not yet complete.
 
 ## Scope
 
@@ -22,7 +22,7 @@ The old bylampa-simkl install URLs are retired at cutover. The new installation 
 
 https://twoulted5-netizen.github.io/lampa-sync/Lampa-Sync.js
 
-This URL becomes active after the GitHub repository is renamed to lampa-sync and GitHub Pages is deployed. Until that cutover is complete, this alpha is not a public installation.
+The plugin is published at this URL. This remains a private alpha; do not treat it as a stable release until validation on the live Lampa client is complete.
 
 ## Development
 
