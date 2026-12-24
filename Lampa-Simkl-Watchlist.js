@@ -1,12 +1,12 @@
 /*
  * @name Lampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек Lampa.
- * @version 0.4.23
+ * @version 0.4.24
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.23';
+    var VERSION = '0.4.24';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -1079,7 +1079,9 @@ function simklEntryCollection(entry) {
 
         var leftSimklId = simklCanonicalId(left);
         var rightSimklId = simklCanonicalId(right);
-        if (leftSimklId && rightSimklId && leftSimklId === rightSimklId) return true;
+        // Simkl's own ID is the authoritative identity. If both records have
+        // one and they differ, shared TMDB/IMDb aliases must not merge them.
+        if (leftSimklId && rightSimklId) return leftSimklId === rightSimklId;
 
         var keys = Object.keys(left);
         for (var i = 0; i < keys.length; i++) {
@@ -1126,7 +1128,14 @@ function normalizeSimklMatchTitle(value) {
         var media = entry && (entry.movie || entry.show || entry.anime);
         if (!media) return false;
         if (simklEntryCollection(entry) !== target.collection) return false;
-        if (simklIdsMatch(media.ids || {}, target.item && target.item.ids || {}, simklEntryCollection(entry), target.collection)) return true;
+        var entryIds = media.ids || {};
+        var targetIds = target.item && target.item.ids || {};
+        var entrySimklId = simklCanonicalId(entryIds);
+        var targetSimklId = simklCanonicalId(targetIds);
+        // When both sides carry Simkl IDs, they are distinct records unless
+        // those IDs are equal. Do not fall back to aliases or title/year.
+        if (entrySimklId && targetSimklId) return entrySimklId === targetSimklId;
+        if (simklIdsMatch(entryIds, targetIds, simklEntryCollection(entry), target.collection)) return true;
         return simklTitleYearMatches(media, target);
     }
 
