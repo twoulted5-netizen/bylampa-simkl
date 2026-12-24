@@ -125,6 +125,20 @@ const animeEntryWithSimklIdAlias = {
 assert.equal(context.simklStatusFromItems([animeEntryWithSimklIdAlias], animeStatusTarget), 'plantowatch',
     'The full-card resolver must match status when Simkl returns ids.simkl_id instead of ids.simkl');
 
+const runtimeAnimeEntry = {
+    status: 'completed',
+    show: { title: 'Ghost in the Shell 2.0', year: 2008, ids: { simkl: 39956, tmdb: '14092' } },
+    anime_type: 'movie'
+};
+assert.equal(context.simklEntryCollection(runtimeAnimeEntry), 'anime',
+    'A Simkl Anime row with show plus anime_type must use the Anime namespace');
+assert.equal(context.simklStatusFromItems([runtimeAnimeEntry], animeStatusTarget), 'completed',
+    'The resolver must read top-level status from the factual Anime row shape');
+assert.equal(context.simklEntryCollection({
+    show: { ids: { simkl: 39957, tmdb: '14092' }, title: 'The Alan Titchmarsh Show', year: 2007 },
+    status: 'plantowatch'
+}), 'shows', 'A TV show row without anime_type must remain in the Shows namespace');
+
 const diagnostic = context.simklAnimeResponseDiagnostic({
     anime: [{ anime: { ids: { simkl_id: 39956, tmdb: 14092 }, title: 'must not be exported' }, status: 'plantowatch' }],
     shows: []
@@ -143,6 +157,14 @@ assert.equal(diagnostic.candidate.media_keys.includes('title'), true,
     'Candidate keys should reveal shape without exporting title values');
 assert.equal(JSON.stringify(diagnostic).includes('must not be exported'), false,
     'Anime response diagnostics must not export titles');
+
+const runtimeDiagnostic = context.simklAnimeResponseDiagnostic({
+    anime: [runtimeAnimeEntry]
+}, animeStatusTarget, {}, { path: '/sync/all-items/anime' });
+assert.equal(runtimeDiagnostic.candidate.media_key, 'show');
+assert.equal(JSON.stringify(runtimeDiagnostic.candidate.ids), JSON.stringify({ simkl: 39956, tmdb: '14092' }));
+assert.equal(runtimeDiagnostic.identity_comparison.resolver_match, true);
+assert.equal(runtimeDiagnostic.identity_comparison.resolved_status, 'completed');
 
 const titleMatchedDiagnostic = context.simklAnimeResponseDiagnostic({
     anime: [

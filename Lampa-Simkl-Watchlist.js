@@ -1,12 +1,12 @@
 /*
  * @name Lampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек Lampa.
- * @version 0.4.19
+ * @version 0.4.20
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.19';
+    var VERSION = '0.4.20';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -520,20 +520,25 @@
         });
         if (candidateIndex < 0 && requestedSimklId) {
             candidateIndex = rows.findIndex(function (entry) {
-                return simklCanonicalId(entry && entry.anime && entry.anime.ids || {}) === requestedSimklId;
+                var media = entry && (entry.show || entry.anime || entry.movie);
+                return simklCanonicalId(media && media.ids || {}) === requestedSimklId;
             });
         }
         if (candidateIndex < 0 && rows.length) candidateIndex = 0;
 
         var candidate = candidateIndex >= 0 ? rows[candidateIndex] : null;
-        var media = candidate && candidate.anime && isObject(candidate.anime) ? candidate.anime : null;
+        var mediaKey = candidate && candidate.show && candidate.anime_type
+            ? 'show'
+            : (candidate && candidate.anime ? 'anime'
+                : (candidate && candidate.show ? 'show' : (candidate && candidate.movie ? 'movie' : '')));
+        var media = candidate && mediaKey && isObject(candidate[mediaKey]) ? candidate[mediaKey] : null;
         var candidateIds = media && isObject(media.ids) ? media.ids : {};
         var candidateSimklId = simklCanonicalId(candidateIds);
         var statusLocation = candidate && Object.prototype.hasOwnProperty.call(candidate, 'status')
             ? 'top_level'
-            : (media && Object.prototype.hasOwnProperty.call(media, 'status') ? 'anime.status' : 'missing');
+            : (media && Object.prototype.hasOwnProperty.call(media, 'status') ? mediaKey + '.status' : 'missing');
         var statusValue = statusLocation === 'top_level' ? candidate.status
-            : (statusLocation === 'anime.status' ? media.status : null);
+            : (media && statusLocation === mediaKey + '.status' ? media.status : null);
 
         return {
             collection: 'anime',
@@ -542,7 +547,7 @@
             candidate: candidate ? {
                 index: candidateIndex,
                 entry_keys: Object.keys(candidate).slice(0, 30),
-                media_key: 'anime',
+                media_key: mediaKey || null,
                 media_keys: Object.keys(media || {}).slice(0, 30),
                 status_location: statusLocation,
                 status_value: typeof statusValue === 'string' || typeof statusValue === 'number' || typeof statusValue === 'boolean'
@@ -1032,6 +1037,7 @@ function simklItemKey(entry) {
 function simklEntryCollection(entry) {
         if (!isObject(entry)) return '';
         if (entry.movie) return 'movies';
+        if (entry.show && entry.anime_type !== null && typeof entry.anime_type !== 'undefined' && entry.anime_type !== '') return 'anime';
         if (entry.show) return 'shows';
         if (entry.anime) return 'anime';
         return '';
@@ -2005,7 +2011,7 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
 
         var collection = planItem.collection;
         var expectedMovie = collection === 'movies' ||
-            (collection === 'anime' && media.anime_type === 'movie');
+            (collection === 'anime' && (media.anime_type || planItem.entry.anime_type) === 'movie');
         var method = expectedMovie ? 'movie' : 'tv';
         var year = media.year || planItem.entry.year || 0;
         var tmdbId = ids.tmdb || ids.tmdb_id;
