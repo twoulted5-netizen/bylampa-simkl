@@ -1,7 +1,7 @@
 /*
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
- * @version 0.1.0-alpha.3
+ * @version 0.1.0-alpha.4
  */
 (() => {
   // src/runtime/logger.js
@@ -256,7 +256,7 @@
   // package.json
   var package_default = {
     name: "lampa-sync",
-    version: "0.1.0-alpha.3",
+    version: "0.1.0-alpha.4",
     private: true,
     description: "Modular Lampa client with provider adapters and synchronization modules",
     type: "module",
@@ -284,8 +284,19 @@
     const at = Date.parse(header);
     return Number.isFinite(at) && at > Date.now() ? at - Date.now() : null;
   }
-  async function readResponse(response) {
+  function readRateLimitHeaders(response) {
+    var _a, _b, _c, _d;
+    const limitHeader = (_b = (_a = response.headers) == null ? void 0 : _a.get) == null ? void 0 : _b.call(_a, "x-ratelimit-limit");
+    const remainingHeader = (_d = (_c = response.headers) == null ? void 0 : _c.get) == null ? void 0 : _d.call(_c, "x-ratelimit-remaining");
+    if (limitHeader === null || typeof limitHeader === "undefined" || remainingHeader === null || typeof remainingHeader === "undefined") return null;
+    const limit = Number(limitHeader);
+    const remaining = Number(remainingHeader);
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(remaining) || remaining < 0 || remaining > limit) return null;
+    return { limit, remaining };
+  }
+  async function readResponse(response, onRateLimit = null) {
     var _a, _b;
+    const rateLimit = readRateLimitHeaders(response);
     const text = await response.text();
     let data = {};
     if (text) {
@@ -293,6 +304,16 @@
         data = JSON.parse(text);
       } catch {
         data = { message: text.slice(0, 300) };
+      }
+    }
+    if (rateLimit && typeof onRateLimit === "function") {
+      const snapshot = { ...rateLimit, observedAt: Date.now() };
+      if (!response.ok && data.error === "user_limit_exceeded") {
+        snapshot.retryAfterMs = parseRetryAfter(response);
+      }
+      try {
+        onRateLimit(snapshot);
+      } catch {
       }
     }
     if (!response.ok) {
@@ -309,7 +330,8 @@
   function createHttpTransport({
     baseUrl = "https://api.simkl.com",
     fetchImpl = globalThis.fetch,
-    timeoutMs = 15e3
+    timeoutMs = 15e3,
+    onRateLimit = null
   } = {}) {
     if (typeof fetchImpl !== "function") throw new TypeError("Fetch API is required");
     async function send(url, options) {
@@ -320,7 +342,7 @@
           ...options,
           signal: controller ? controller.signal : void 0
         });
-        return await readResponse(response);
+        return await readResponse(response, onRateLimit);
       } finally {
         if (timeout !== null) clearTimeout(timeout);
       }
@@ -352,6 +374,50 @@
       });
     }
     return Object.freeze({ request: apiRequest, oauthPost });
+  }
+
+  // src/infrastructure/simkl-rate-limit.js
+  var EASTERN_TIME_ZONE = "America/New_York";
+  var easternDateTime = new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-latn", {
+    timeZone: EASTERN_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23"
+  });
+  function partsAt(timestamp) {
+    const parts = Object.fromEntries(easternDateTime.formatToParts(new Date(timestamp)).filter((part) => part.type !== "literal").map((part) => [part.type, Number(part.value)]));
+    return {
+      year: parts.year,
+      month: parts.month,
+      day: parts.day,
+      hour: parts.hour,
+      minute: parts.minute,
+      second: parts.second
+    };
+  }
+  function nextSimklQuotaResetAt(now = Date.now()) {
+    const current = partsAt(now);
+    const targetWallClock = Date.UTC(current.year, current.month - 1, current.day + 1);
+    let candidate = targetWallClock;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const local = partsAt(candidate);
+      const representedAsUtc = Date.UTC(
+        local.year,
+        local.month - 1,
+        local.day,
+        local.hour,
+        local.minute,
+        local.second
+      );
+      const correction = targetWallClock - representedAsUtc;
+      candidate += correction;
+      if (correction === 0) break;
+    }
+    return candidate;
   }
 
   // src/infrastructure/request-governor.js
@@ -3914,6 +3980,49 @@
     if (!lastKnown) return text.unknown;
     return text.value.replace("{plan}", lastKnown.plan).replace("{date}", lastKnown.date);
   }
+  var RATE_LIMIT_TEXT = {
+    en: {
+      notConnected: "Connect Simkl to read the API quota.",
+      waiting: "Waiting for Simkl rate-limit headers. They may be absent on the first request after authorization or on cached responses.",
+      value: "Latest Simkl response: {remaining} of {limit} requests left \xB7 updated {time} \xB7 shared across apps \xB7 resets in {reset} (New York)"
+    },
+    ru: {
+      notConnected: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u0435 Simkl, \u0447\u0442\u043E\u0431\u044B \u043F\u043E\u043B\u0443\u0447\u0438\u0442\u044C \u0434\u0430\u043D\u043D\u044B\u0435 \u043E \u043A\u0432\u043E\u0442\u0435 API.",
+      waiting: "\u041E\u0436\u0438\u0434\u0430\u044E \u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043A\u0438 \u043B\u0438\u043C\u0438\u0442\u0430 Simkl. \u0418\u0445 \u043C\u043E\u0436\u0435\u0442 \u043D\u0435 \u0431\u044B\u0442\u044C \u0432 \u043F\u0435\u0440\u0432\u043E\u043C \u0437\u0430\u043F\u0440\u043E\u0441\u0435 \u043F\u043E\u0441\u043B\u0435 \u0430\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u0438 \u0438 \u0432 \u043E\u0442\u0432\u0435\u0442\u0430\u0445 \u0438\u0437 \u043A\u044D\u0448\u0430.",
+      value: "\u041F\u043E \u043F\u043E\u0441\u043B\u0435\u0434\u043D\u0435\u043C\u0443 \u043E\u0442\u0432\u0435\u0442\u0443 Simkl: \u043E\u0441\u0442\u0430\u043B\u043E\u0441\u044C {remaining} \u0438\u0437 {limit} \u0437\u0430\u043F\u0440\u043E\u0441\u043E\u0432 \xB7 \u043E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u043E {time} \xB7 \u043A\u0432\u043E\u0442\u0430 \u043E\u0431\u0449\u0430\u044F \u0434\u043B\u044F \u043F\u0440\u0438\u043B\u043E\u0436\u0435\u043D\u0438\u0439 \xB7 \u0441\u0431\u0440\u043E\u0441 \u0447\u0435\u0440\u0435\u0437 {reset} (\u041D\u044C\u044E-\u0419\u043E\u0440\u043A)"
+    }
+  };
+  function rateLimitDescription({
+    rateLimitStatus = null,
+    connected = false,
+    now = Date.now(),
+    language = "en",
+    formatTime = (value) => new Date(value).toLocaleTimeString()
+  } = {}) {
+    const text = RATE_LIMIT_TEXT[language === "ru" ? "ru" : "en"];
+    if (!connected) return text.notConnected;
+    const limit = Number(rateLimitStatus == null ? void 0 : rateLimitStatus.limit);
+    const remaining = Number(rateLimitStatus == null ? void 0 : rateLimitStatus.remaining);
+    const observedAt = Number(rateLimitStatus == null ? void 0 : rateLimitStatus.observedAt);
+    const resetAt = Number(rateLimitStatus == null ? void 0 : rateLimitStatus.resetAt);
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(remaining) || remaining < 0 || remaining > limit || !Number.isFinite(observedAt) || !Number.isFinite(resetAt) || resetAt <= now) {
+      return text.waiting;
+    }
+    const totalMinutes = Math.max(1, Math.ceil((resetAt - now) / 6e4));
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    let reset;
+    if (language === "ru") {
+      reset = hours > 0 ? `${hours} \u0447 ${minutes} \u043C\u0438\u043D` : `${minutes} \u043C\u0438\u043D`;
+    } else {
+      reset = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+    }
+    const locale = language === "ru" ? "ru-RU" : "en-US";
+    const formattedLimit = new Intl.NumberFormat(locale).format(limit);
+    const formattedRemaining = new Intl.NumberFormat(locale).format(remaining);
+    const updatedAt = String(formatTime(observedAt) || "");
+    return text.value.replace("{remaining}", formattedRemaining).replace("{limit}", formattedLimit).replace("{time}", updatedAt).replace("{reset}", reset);
+  }
 
   // src/ui/settings-ui.js
   var TEXT2 = {
@@ -3931,6 +4040,7 @@
       account: "Simkl subscription",
       accountMissing: "Not connected",
       refreshAccount: "Refresh account status",
+      apiQuota: "Simkl API quota",
       scrobble: "Playback scrobbling",
       scrobbleDesc: "Send playback start, pause and stop to Simkl.",
       autoWatching: "Add new shows to Watching",
@@ -3979,6 +4089,7 @@
       account: "\u041F\u043E\u0434\u043F\u0438\u0441\u043A\u0430 Simkl",
       accountMissing: "\u041D\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D",
       refreshAccount: "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C \u0441\u0442\u0430\u0442\u0443\u0441 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430",
+      apiQuota: "\u041A\u0432\u043E\u0442\u0430 Simkl API",
       scrobble: "\u041E\u0442\u043F\u0440\u0430\u0432\u043B\u044F\u0442\u044C \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440 \u0432 Simkl",
       scrobbleDesc: "\u041F\u0435\u0440\u0435\u0434\u0430\u0432\u0430\u0442\u044C \u043D\u0430\u0447\u0430\u043B\u043E, \u043F\u0430\u0443\u0437\u0443 \u0438 \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043D\u0438\u0435 \u0432\u043E\u0441\u043F\u0440\u043E\u0438\u0437\u0432\u0435\u0434\u0435\u043D\u0438\u044F.",
       autoWatching: "\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0442\u044C \u043D\u043E\u0432\u044B\u0435 \u0441\u0435\u0440\u0438\u0430\u043B\u044B \u0432 Watching",
@@ -4032,6 +4143,8 @@
     let started = false;
     let clientIdValue = null;
     let accountItem = null;
+    let rateLimitItem = null;
+    let rateLimitTimer = null;
     let accountStatusLoading = false;
     let accountStatusError = false;
     let authCancelled = false;
@@ -4102,6 +4215,45 @@
     }
     function updateAccount() {
       if (accountItem == null ? void 0 : accountItem.length) accountItem.find(".settings-param__descr").text(accountDescription());
+    }
+    function formatRateLimitTime(value) {
+      var _a, _b, _c, _d;
+      const date = new Date(value);
+      if (!Number.isFinite(date.getTime())) return "";
+      try {
+        const parsed = (_b = (_a = Lampa.Utils) == null ? void 0 : _a.parseTime) == null ? void 0 : _b.call(_a, date.getTime());
+        if (parsed == null ? void 0 : parsed.briefly) return parsed.briefly;
+      } catch {
+      }
+      const language = String(((_d = (_c = Lampa.Storage) == null ? void 0 : _c.get) == null ? void 0 : _d.call(_c, "language", "en")) || "en").toLowerCase().split(/[-_]/)[0];
+      return date.toLocaleTimeString(language === "ru" ? "ru-RU" : "en-US", {
+        hour: "2-digit",
+        minute: "2-digit"
+      });
+    }
+    function rateLimitDescriptionText() {
+      var _a, _b, _c;
+      const state = (_a = getRuntime()) == null ? void 0 : _a.getState();
+      const language = String(((_c = (_b = Lampa.Storage) == null ? void 0 : _b.get) == null ? void 0 : _c.call(_b, "language", "en")) || "en").toLowerCase().split(/[-_]/)[0];
+      return rateLimitDescription({
+        rateLimitStatus: state == null ? void 0 : state.rateLimitStatus,
+        connected: Boolean(state == null ? void 0 : state.connected),
+        language,
+        now: Date.now(),
+        formatTime: formatRateLimitTime
+      });
+    }
+    function renderRateLimit(item) {
+      var _a;
+      if (!$ || !(item == null ? void 0 : item.find)) return;
+      rateLimitItem = item;
+      (_a = item.removeClass) == null ? void 0 : _a.call(item, "selector");
+      item.find(".settings-param__descr").text(rateLimitDescriptionText());
+    }
+    function updateRateLimit() {
+      if (rateLimitItem == null ? void 0 : rateLimitItem.length) {
+        rateLimitItem.find(".settings-param__descr").text(rateLimitDescriptionText());
+      }
     }
     function editClientId() {
       var _a, _b, _c;
@@ -4333,6 +4485,12 @@
           field: { name: t("account"), description: " " },
           onRender: renderAccount
         });
+        settings.addParam({
+          component: COMPONENT,
+          param: { name: "lampa_sync_api_quota", type: "static", default: false },
+          field: { name: t("apiQuota"), description: " " },
+          onRender: renderRateLimit
+        });
         addParam("lampa_sync_refresh_account", "button", t("refreshAccount"), "", refreshAccount);
         addParam(KEYS.remember, "trigger", t("remember"), t("rememberDesc"), (value) => {
           const enabled = value === true || value === "true";
@@ -4362,6 +4520,9 @@
         });
         addParam("lampa_sync_watchlist_now", "button", t("syncNow"), "", manualSync);
         addParam("lampa_sync_initial_watchlater", "button", t("initialSync"), t("initialSyncDesc"), initialSync);
+        if (typeof (root == null ? void 0 : root.setInterval) === "function") {
+          rateLimitTimer = root.setInterval(updateRateLimit, 6e4);
+        }
       } catch (error) {
         started = false;
         log("error", "registration_failed", { message: String((error == null ? void 0 : error.message) || error).slice(0, 180) });
@@ -4377,9 +4538,14 @@
       } catch {
       }
       accountItem = null;
+      rateLimitItem = null;
+      if (rateLimitTimer !== null && typeof (root == null ? void 0 : root.clearInterval) === "function") {
+        root.clearInterval(rateLimitTimer);
+      }
+      rateLimitTimer = null;
       started = false;
     }
-    return Object.freeze({ id: "settings-ui", start, stop, updateAccount, setAccountStatusState, available: true });
+    return Object.freeze({ id: "settings-ui", start, stop, updateAccount, updateRateLimit, setAccountStatusState, available: true });
   }
 
   // src/sync/sync-engine.js
@@ -4488,11 +4654,27 @@
     const runtimeLogger = logger || createLogger();
     const storage = createStorageAdapter(Lampa.Storage, (root == null ? void 0 : root.localStorage) || null);
     const governor = requestGovernor || createRequestGovernor();
+    let rateLimitStatus = null;
+    let settingsUI = null;
+    let auth = null;
     const http = createHttpTransport({
       baseUrl: "https://api.simkl.com",
-      fetchImpl
+      fetchImpl,
+      onRateLimit(snapshot) {
+        var _a2;
+        if (!(auth == null ? void 0 : auth.isConnected())) return;
+        const observedAt = Number(snapshot.observedAt) || Date.now();
+        const retryAfterMs = Number(snapshot.retryAfterMs);
+        rateLimitStatus = {
+          limit: snapshot.limit,
+          remaining: snapshot.remaining,
+          observedAt,
+          resetAt: Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? observedAt + retryAfterMs : nextSimklQuotaResetAt(observedAt)
+        };
+        (_a2 = settingsUI == null ? void 0 : settingsUI.updateRateLimit) == null ? void 0 : _a2.call(settingsUI);
+      }
     });
-    const auth = createSimklAuthAdapter({ storage, http });
+    auth = createSimklAuthAdapter({ storage, http });
     const provider = createSimklProviderAdapter({ http, auth, governor });
     const favorites = createFavoritesAdapter(Lampa);
     const cardContext = createCardContextAdapter();
@@ -4521,7 +4703,6 @@
       playback,
       logger: runtimeLogger
     });
-    let settingsUI = null;
     const syncEngine = createSyncEngine({ provider, modules: [scrobbling, watchlist, watchlistSync, watchlistUI], logger: runtimeLogger });
     let started = false;
     let startupState = "not-started";
@@ -4570,6 +4751,7 @@
           connected: auth.isConnected(),
           accountId: auth.getAccountId() || null,
           accountStatus: auth.getAccountStatus(),
+          rateLimitStatus: auth.isConnected() && rateLimitStatus ? { ...rateLimitStatus } : null,
           authRestoreState,
           watchlistSync: watchlistSync.getState(),
           migration: migrationReport ? {
@@ -4594,7 +4776,14 @@
         });
       },
       setClientId(value) {
-        return auth.setClientId(value);
+        var _a2;
+        const previous = auth.getClientId();
+        const next = auth.setClientId(value);
+        if (previous !== next) {
+          rateLimitStatus = null;
+          (_a2 = settingsUI == null ? void 0 : settingsUI.updateRateLimit) == null ? void 0 : _a2.call(settingsUI);
+        }
+        return next;
       },
       setRememberAuthorization(enabled) {
         return auth.setRememberEnabled(enabled);
@@ -4609,10 +4798,12 @@
         auth.cancelDeviceAuthorization();
       },
       async exchangeDeviceCode(deviceCode) {
-        var _a2;
+        var _a2, _b;
+        rateLimitStatus = null;
+        (_a2 = settingsUI == null ? void 0 : settingsUI.updateRateLimit) == null ? void 0 : _a2.call(settingsUI);
         await auth.exchangeDeviceCode(deviceCode);
         await refreshAccountStatus();
-        (_a2 = settingsUI == null ? void 0 : settingsUI.updateAccount) == null ? void 0 : _a2.call(settingsUI);
+        (_b = settingsUI == null ? void 0 : settingsUI.updateAccount) == null ? void 0 : _b.call(settingsUI);
         return api.getState();
       },
       refreshAccountStatus,
@@ -4623,7 +4814,10 @@
         return watchlistSync.poll({ forceFull: true });
       },
       disconnect() {
+        var _a2;
         auth.disconnect();
+        rateLimitStatus = null;
+        (_a2 = settingsUI == null ? void 0 : settingsUI.updateRateLimit) == null ? void 0 : _a2.call(settingsUI);
         return api.getState();
       }
     });
