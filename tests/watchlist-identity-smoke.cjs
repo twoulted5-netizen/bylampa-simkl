@@ -91,6 +91,17 @@ const ghostEntry = {
 const ghostMovieTarget = Object.assign({}, ghostTarget, { collection: 'movies' });
 assert.equal(context.simklWatchlistEntryMatches(ghostEntry, ghostMovieTarget), true,
     'The same Movie ID and media type should match');
+const animeEntry = {
+    anime: { ids: { simkl: 39956, tmdb: 14092 }, title: 'Ghost in the Shell 2.0', year: 2008 },
+    status: 'plantowatch'
+};
+const animeStatusTarget = {
+    collection: 'anime',
+    item: { ids: { simkl: 39956, tmdb: 14092 }, title: 'Ghost in the Shell 2.0', year: 2008 },
+    alternateTitles: ['Ghost in the Shell 2.0']
+};
+assert.equal(context.simklStatusFromItems([animeEntry], animeStatusTarget), 'plantowatch',
+    'The full-card status resolver must read the status from Simkl Anime collection entries');
 
 assert.equal(context.simklCardCollection({ id: 14092, title: 'The Alan Titchmarsh Show', first_air_date: '2007-09-03' }), 'shows');
 assert.equal(context.simklCardCollection({ id: 14092, title: 'Ghost in the Shell 2.0', release_date: '2008-07-12' }), 'movies');
@@ -123,6 +134,26 @@ assert.equal(context.simklFavoriteLinkForCard(normalizedAnimeMovie, { 'anime:399
     'A CUB-normalized Movie card should recover its saved Simkl Anime link by Lampa ID plus title/year');
 assert.equal(context.findSimklFavoriteCardByLink(savedAnimeLink, [normalizedAnimeMovie]), normalizedAnimeMovie,
     'Reverse sync must recognize a normalized Lampa Movie card through a saved Simkl Anime link');
+
+const refreshedFullCard = {
+    id: 14092,
+    source: 'cub',
+    title: 'Ghost in the Shell 2.0',
+    original_title: 'Ghost in the Shell 2.0',
+    release_date: '2008-07-12',
+    imdb_id: 'tt1260502'
+};
+const linkWithDifferentSavedCardId = Object.assign({}, savedAnimeLink, { lampa_id: 987654 });
+assert.equal(context.simklFavoriteLinkForCard(refreshedFullCard, { 'anime:39956': linkWithDifferentSavedCardId }, true), linkWithDifferentSavedCardId,
+    'A full-detail card with a refreshed Lampa ID must recover its Anime link through IMDb + namespace + year');
+const refreshedAnimeCardWithoutExternalIds = Object.assign({}, refreshedFullCard, { imdb_id: undefined });
+assert.equal(context.simklFavoriteLinkForCard(refreshedAnimeCardWithoutExternalIds,
+    { 'anime:39956': linkWithDifferentSavedCardId }, true), linkWithDifferentSavedCardId,
+    'A full-detail Anime card without IMDb/TVDB fields must recover its link through TMDB ID + Lampa namespace + exact year');
+const mismatchedRefreshedCard = Object.assign({}, refreshedFullCard, { imdb_id: 'tt9999999', release_date: '2015-01-01' });
+assert.equal(context.simklFavoriteLinkForCard(mismatchedRefreshedCard, { 'anime:39956': linkWithDifferentSavedCardId }, true), null,
+    'A refreshed card must not attach through a mismatched external ID and year');
+
 const legacyAnimeCard = Object.assign({}, normalizedAnimeMovie, {
     imdb_id: 'tt1260502'
 });
@@ -148,6 +179,18 @@ assert.equal(normalizedAnimeTarget.item.ids.imdb, 'tt1260502',
     'The saved external identifiers must survive CUB normalization');
 assert.equal(normalizedAnimeTarget.isMovie, false,
     'An Anime collection item must retain Simkl Anime status options after CUB normalization');
+const rebasedAnimeTarget = context.simklWatchlistTarget(refreshedFullCard, true);
+assert.equal(rebasedAnimeTarget.collection, 'anime',
+    'The full-detail status button must continue querying Simkl Anime when the Lampa card ID changed');
+assert.equal(rebasedAnimeTarget.item.ids.simkl, 39956,
+    'The rebased full-detail target must restore the Simkl ID from the saved Anime link');
+const wrongNamespaceCard = Object.assign({}, refreshedFullCard, {
+    name: 'The Alan Titchmarsh Show', original_name: 'The Alan Titchmarsh Show',
+    first_air_date: '2007-09-03', release_date: undefined
+});
+assert.equal(context.simklFavoriteLinkForCard(wrongNamespaceCard,
+    { 'anime:39956': linkWithDifferentSavedCardId }, true), null,
+    'A rebased link must not cross the Lampa Movie/TV namespace boundary');
 const animeStatusEntry = {
     anime: {
         ids: { simkl: 39956, tmdb: 14092, imdb: 'tt1260502' },
