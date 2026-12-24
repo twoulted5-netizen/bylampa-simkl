@@ -5,7 +5,7 @@ This is a private single-user breaking cutover. It is not a compatibility layer.
 - New product: **Lampa Sync**.
 - New repository slug: `lampa-sync`.
 - New installation artifact: `Lampa-Sync.js`.
-- New Pages base path after repository rename: `https://twoulted5-netizen.github.io/lampa-sync/`.
+- Current Pages base path: `https://twoulted5-netizen.github.io/lampa-sync/`.
 - New persistent namespace: `lampa_sync_*`.
 - New global API: `window.__lampaSync`.
 - Old repository / Pages URL, old plugin IDs, old component IDs, and old globals are abandoned at cutover. No alias or dual-publication path is planned.
@@ -33,7 +33,7 @@ The same old key can be referenced by both the main plugin and Watchlist; it mus
 
 ### Obsolete intermediate cache
 
-`bylampa_simkl_remote_watchlist_sync_v1` is not a second canonical cache in v3. It is an old intermediate snapshot that v0.4.23 already treats as a migration donor into the canonical Watchlist cache.
+`bylampa_simkl_remote_watchlist_sync_v1` is not a second canonical cache in the current implementation. It is an old intermediate snapshot that v0.4.23 already treats as a migration donor into the canonical Watchlist cache.
 
 - If canonical `bylampa_simkl_watchlist_cache_v1` exists and validates for the active Simkl account, keep it authoritative.
 - Merge only missing compatible fields from the intermediate cache, and only when the embedded account ID matches.
@@ -67,7 +67,7 @@ These are runtime/UI/plugin identifiers, not user data. Drop them; do not build 
 | `bylampa_simkl_watchlist_remote_retry` | `lampa_sync_retry_provider_to_watchlater` |
 | `.bylampa-simkl-*` CSS classes | `.lampa-sync-*` |
 
-Additional internal wrappers/properties (`__bylampaSimklWatchlistDiagnostics`, `__bylampaSimklWatchlistOriginal`, `__bylampaHistoryExtractor`) are removed or replaced with module-local state. The old History Extractor becomes a developer-only diagnostic utility and is not a separate public plugin in the v3 bundle.
+Additional internal wrappers/properties (`__bylampaSimklWatchlistDiagnostics`, `__bylampaSimklWatchlistOriginal`, `__bylampaHistoryExtractor`) are removed or replaced with module-local state. The old History Extractor becomes a developer-only diagnostic utility and is not a separate public plugin in the Lampa Sync bundle.
 
 ## 3. Migration algorithm
 
