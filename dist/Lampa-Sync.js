@@ -2762,7 +2762,7 @@
       });
       return { ...refreshed, response, local };
     }
-    async function setStatuses(cards, status = "plantowatch") {
+    async function setStatuses(cards, status = "plantowatch", { force = false } = {}) {
       var _a, _b, _c, _d;
       if (!Array.isArray(cards)) throw new TypeError("cards must be an array");
       const report = { uploaded: 0, unchanged: 0, conflicts: [], unresolved: [], failed: [] };
@@ -2775,9 +2775,14 @@
             continue;
           }
           if (target.state === "resolved") {
-            if (target.status === status) report.unchanged += 1;
-            else report.conflicts.push({ card, target });
-            continue;
+            if (target.status === status) {
+              report.unchanged += 1;
+              continue;
+            }
+            if (!force) {
+              report.conflicts.push({ card, target });
+              continue;
+            }
           }
           if (!groups[target.collection]) {
             report.unresolved.push({ card, state: "unresolved", reason: "unsupported-collection" });
@@ -3236,7 +3241,7 @@
         }
       }
       if (toUpload.length) {
-        const uploadReport = await watchlist.setStatuses(toUpload, "plantowatch");
+        const uploadReport = await watchlist.setStatuses(toUpload, "plantowatch", { force: true });
         report.uploaded += uploadReport.uploaded || 0;
         report.unchanged += uploadReport.unchanged || 0;
         report.conflicts.push(...(uploadReport.conflicts || []).map((conflict) => {
