@@ -1,5 +1,3 @@
-[Reading 144 lines from start (total: 144 lines, 0 remaining)]
-
 # Lampa Sync — Architecture v3
 
 **Status:** target architecture approved; module contracts and migration details are being defined. The current production code has not yet been migrated.
@@ -144,5 +142,3 @@ Source modules are independently testable. Build output is not the architecture:
 - Exact legacy-to-new storage key map, derived from the current source inventory.
 
 These are packaging/migration details; they do not change the approved variant 3 component boundaries or the one-active-provider scope.
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
