@@ -34,7 +34,8 @@ const names = [
     'simklCanonicalId', 'simklItemKey', 'simklEntryCollection', 'simklCardCollection', 'lampaFavoriteCollection', 'simklIdsMatch',
     'normalizeSimklMatchTitle', 'simklTitleYearMatches', 'simklWatchlistEntryMatches',
     'favoriteTitleAliases', 'favoriteTitleKeysForLink', 'favoriteTitlesMatchKeys', 'simklFavoriteLinkMatchesCard', 'simklFavoriteLinkForCard', 'findSimklFavoriteCardByLink',
-    'simklWatchlistTarget', 'restoreFullCardPosterFromFavorites', 'simklStatusFromItems', 'simklExternalIdMatchesCard', 'mediaYear', 'cardIds'
+    'simklWatchlistTarget', 'restoreFullCardPosterFromFavorites', 'simklStatusFromItems', 'simklExternalIdMatchesCard', 'mediaYear', 'cardIds',
+    'simklAnimeResponseDiagnostic'
 ];
 const context = {
     isObject: value => Boolean(value && typeof value === 'object' && !Array.isArray(value)),
@@ -57,7 +58,8 @@ const context = {
         const date = String(card.first_air_date || card.release_date || '');
         const match = date.match(/^(\d{4})/);
         return match ? parseInt(match[1], 10) : undefined;
-    }
+    },
+    sanitizeDiagnosticValue: value => JSON.parse(JSON.stringify(value))
 };
 vm.runInNewContext(names.map(extractFunction).join('\n'), context);
 
@@ -122,6 +124,40 @@ const animeEntryWithSimklIdAlias = {
 };
 assert.equal(context.simklStatusFromItems([animeEntryWithSimklIdAlias], animeStatusTarget), 'plantowatch',
     'The full-card resolver must match status when Simkl returns ids.simkl_id instead of ids.simkl');
+
+const diagnostic = context.simklAnimeResponseDiagnostic({
+    anime: [{ anime: { ids: { simkl_id: 39956, tmdb: 14092 }, title: 'must not be exported' }, status: 'plantowatch' }],
+    shows: []
+}, animeStatusTarget, { had_cached_items: true, cached_item_count: 10 }, { path: '/sync/all-items/anime' });
+assert.equal(JSON.stringify(diagnostic.response_arrays), JSON.stringify([
+    { name: 'anime', count: 1 },
+    { name: 'shows', count: 0 }
+]), 'Anime response diagnostics must report wrapper arrays and counts');
+assert.equal(JSON.stringify(diagnostic.candidate.ids), JSON.stringify({ simkl_id: 39956, tmdb: 14092 }),
+    'Anime response diagnostics must include only bounded candidate IDs');
+assert.equal(diagnostic.candidate.status_location, 'top_level');
+assert.equal(diagnostic.identity_comparison.simkl_id_match, true);
+assert.equal(diagnostic.identity_comparison.resolver_match, true);
+assert.equal(diagnostic.identity_comparison.resolved_status, 'plantowatch');
+assert.equal(diagnostic.candidate.media_keys.includes('title'), true,
+    'Candidate keys should reveal shape without exporting title values');
+assert.equal(JSON.stringify(diagnostic).includes('must not be exported'), false,
+    'Anime response diagnostics must not export titles');
+
+const titleMatchedDiagnostic = context.simklAnimeResponseDiagnostic({
+    anime: [
+        { anime: { ids: { simkl: 70001 }, title: 'Unrelated entry', year: 1999 }, status: 'completed' },
+        { anime: { ids: { simkl: 39956 }, title: 'Ghost in the Shell 2.0', year: 2008 }, status: 'plantowatch' }
+    ]
+}, {
+    collection: 'anime',
+    item: { ids: { tmdb: 14092 }, title: 'Ghost in the Shell 2.0', year: 2008 },
+    alternateTitles: ['Ghost in the Shell 2.0']
+}, {}, {});
+assert.equal(titleMatchedDiagnostic.candidate.index, 1,
+    'Anime response diagnostics must select the resolver-matched row, not an unrelated first row');
+assert.equal(titleMatchedDiagnostic.identity_comparison.resolver_match, true);
+assert.equal(titleMatchedDiagnostic.identity_comparison.resolved_status, 'plantowatch');
 
 assert.equal(context.simklCardCollection({ id: 14092, title: 'The Alan Titchmarsh Show', first_air_date: '2007-09-03' }), 'shows');
 assert.equal(context.simklCardCollection({ id: 14092, title: 'Ghost in the Shell 2.0', release_date: '2008-07-12' }), 'movies');

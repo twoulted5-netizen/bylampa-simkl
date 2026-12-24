@@ -1,12 +1,12 @@
 /*
  * @name Lampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек Lampa.
- * @version 0.4.18
+ * @version 0.4.19
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.18';
+    var VERSION = '0.4.19';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -18,9 +18,11 @@
     var DIAGNOSTICS_KEY = 'bylampa_simkl_watchlist_diagnostics_v1';
     var DIAGNOSTICS_EXPORT_PARAM = 'bylampa_simkl_watchlist_export_diagnostics';
     var DIAGNOSTICS_CLEAR_PARAM = 'bylampa_simkl_watchlist_clear_diagnostics';
+    var ANIME_RESPONSE_DIAGNOSTIC_PARAM = 'bylampa_simkl_watchlist_anime_response_diagnostic';
     var SETTINGS_COMPONENT = 'bylampa_simkl_watchlist_settings_v1';
     var MAX_DIAGNOSTIC_ENTRIES = 500;
     var diagnosticLogs = null;
+    var animeResponseDiagnosticArmed = false;
     var lastCubBookmarkApiResult = null;
     var watchlistSyncState = {};
     var WATCHLIST_SYNC_TTL_MS = 20000;
@@ -65,6 +67,9 @@
             diagnostics_export_description: 'Скопировать журнал чтения и изменения статусов Simkl. При ошибке отправьте скопированный текст в чат. Токены и авторизационные данные исключаются.',
             diagnostics_clear_name: 'Очистить диагностику Watchlist',
             diagnostics_clear_description: 'Удалить накопленный журнал диагностики.',
+            anime_response_diagnostic_name: 'Записать ответ Simkl для Anime',
+            anime_response_diagnostic_description: 'Однократно вооружить безопасную диагностику. Затем откройте нужную Anime-карточку и дождитесь статуса; ответ /sync/all-items/anime будет записан без названий, токенов и полного payload.',
+            anime_response_diagnostic_armed: 'Диагностика вооружена. Откройте нужную Anime-карточку и дождитесь статуса, затем скопируйте диагностику Watchlist.',
             main_plugin_missing: 'Основной плагин Lampa ↔ Simkl не загружен или не предоставляет API.',
             main_plugin_search_api_missing: 'Обновите основной плагин Lampa ↔ Simkl до v0.2.24: поиск Simkl AUTH V2 требует подключённый аккаунт.',
             card_missing: 'Не удалось получить карточку Lampa.',
@@ -201,6 +206,9 @@
             diagnostics_export_description: 'Copy the log of Simkl status reads and updates. When an error occurs, send the copied text in chat. Tokens and authorization data are excluded.',
             diagnostics_clear_name: 'Clear Watchlist diagnostics',
             diagnostics_clear_description: 'Delete the stored diagnostics log.',
+            anime_response_diagnostic_name: 'Capture Simkl Anime response',
+            anime_response_diagnostic_description: 'Arm one safe diagnostic capture. Then open the needed Anime card and wait for its status; /sync/all-items/anime structure is recorded without titles, tokens, or the full payload.',
+            anime_response_diagnostic_armed: 'Diagnostic armed. Open the needed Anime card and wait for its status, then copy Watchlist diagnostics.',
             main_plugin_missing: 'The main Lampa ↔ Simkl plugin is not loaded or does not expose its API.',
             main_plugin_search_api_missing: 'Update the main Lampa ↔ Simkl plugin to v0.2.24. Simkl AUTH V2 title search requires a connected account.',
             card_missing: 'Could not retrieve the Lampa card.',
@@ -497,6 +505,82 @@
         };
     }
 
+    function simklAnimeResponseDiagnostic(response, target, cacheMetadata, requestMetadata, error) {
+        var wrapper = isObject(response) ? response : {};
+        var arrays = Object.keys(wrapper).filter(function (key) {
+            return Array.isArray(wrapper[key]);
+        }).slice(0, 20).map(function (key) {
+            return { name: key, count: wrapper[key].length };
+        });
+        var rows = Array.isArray(wrapper.anime) ? wrapper.anime : [];
+        var requestedIds = target && target.item && target.item.ids || {};
+        var requestedSimklId = simklCanonicalId(requestedIds);
+        var candidateIndex = rows.findIndex(function (entry) {
+            return Boolean(target && simklWatchlistEntryMatches(entry, target));
+        });
+        if (candidateIndex < 0 && requestedSimklId) {
+            candidateIndex = rows.findIndex(function (entry) {
+                return simklCanonicalId(entry && entry.anime && entry.anime.ids || {}) === requestedSimklId;
+            });
+        }
+        if (candidateIndex < 0 && rows.length) candidateIndex = 0;
+
+        var candidate = candidateIndex >= 0 ? rows[candidateIndex] : null;
+        var media = candidate && candidate.anime && isObject(candidate.anime) ? candidate.anime : null;
+        var candidateIds = media && isObject(media.ids) ? media.ids : {};
+        var candidateSimklId = simklCanonicalId(candidateIds);
+        var statusLocation = candidate && Object.prototype.hasOwnProperty.call(candidate, 'status')
+            ? 'top_level'
+            : (media && Object.prototype.hasOwnProperty.call(media, 'status') ? 'anime.status' : 'missing');
+        var statusValue = statusLocation === 'top_level' ? candidate.status
+            : (statusLocation === 'anime.status' ? media.status : null);
+
+        return {
+            collection: 'anime',
+            response_wrapper_keys: Object.keys(wrapper).slice(0, 30),
+            response_arrays: arrays,
+            candidate: candidate ? {
+                index: candidateIndex,
+                entry_keys: Object.keys(candidate).slice(0, 30),
+                media_key: 'anime',
+                media_keys: Object.keys(media || {}).slice(0, 30),
+                status_location: statusLocation,
+                status_value: typeof statusValue === 'string' || typeof statusValue === 'number' || typeof statusValue === 'boolean'
+                    ? statusValue : null,
+                ids: sanitizeDiagnosticValue(candidateIds, 0, 'ids')
+            } : null,
+            identity_comparison: {
+                requested_simkl_id: requestedSimklId || null,
+                candidate_simkl_id: candidateSimklId || null,
+                simkl_id_match: Boolean(requestedSimklId && candidateSimklId && requestedSimklId === candidateSimklId),
+                resolver_match: Boolean(candidate && target && simklWatchlistEntryMatches(candidate, target)),
+                resolved_status: candidate && target ? simklStatusFromItems([candidate], target) || null : null
+            },
+            cache: cacheMetadata || {},
+            request: requestMetadata || {},
+            api_error: error ? {
+                name: cleanString(error.name || 'Error', 100),
+                message: cleanString(error.message || error, 300),
+                http_status: error.status || 0,
+                status_text: cleanString(error.statusText || '', 120),
+                api_code: cleanString(error.apiCode || '', 120),
+                decode_code: error.decode_code || error.code || 0
+            } : null
+        };
+    }
+
+    function armAnimeResponseDiagnostic() {
+        animeResponseDiagnosticArmed = true;
+        invalidateSimklWatchlistSync('anime');
+        logEvent('INFO', 'full_button.anime_response_diagnostic_armed', { collection: 'anime', single_use: true });
+        notify(tr('anime_response_diagnostic_armed'));
+    }
+
+    function captureAnimeResponseDiagnostic(response, target, cacheMetadata, requestMetadata, error) {
+        logEvent(error ? 'WARN' : 'INFO', 'full_button.anime_response_diagnostic_captured',
+            simklAnimeResponseDiagnostic(response, target, cacheMetadata, requestMetadata, error));
+    }
+
     function copyDiagnosticText(value) {
         var success = function () {
             notify(tr('diagnostics_copied'));
@@ -640,6 +724,18 @@
             },
             onChange: function () {
                 exportDiagnostics();
+            }
+        });
+
+        api.addParam({
+            component: SETTINGS_COMPONENT,
+            param: { name: ANIME_RESPONSE_DIAGNOSTIC_PARAM, type: 'button', default: false },
+            field: {
+                name: tr('anime_response_diagnostic_name'),
+                description: tr('anime_response_diagnostic_description')
+            },
+            onChange: function () {
+                armAnimeResponseDiagnostic();
             }
         });
 
@@ -1088,6 +1184,8 @@ function currentSimklAccountId() {
     function simklWatchlistSync(target) {
         ensureSimklWatchlistCacheAccount();
         var type = target.collection;
+        var captureAnimeResponse = type === 'anime' && animeResponseDiagnosticArmed;
+        if (captureAnimeResponse) animeResponseDiagnosticArmed = false;
         var snapshotKey = simklWatchlistSnapshotKey(type);
         var block = simklWatchlistBlock(type);
         var cache = simklWatchlistCache();
@@ -1096,6 +1194,22 @@ function currentSimklAccountId() {
         var previous = isObject(cachedSnapshot) ? cachedSnapshot : null;
         var previousItems = Array.isArray(cachedItems) ? cachedItems : [];
         var nowSnapshot;
+
+        var diagnosticCacheMetadata = captureAnimeResponse ? {
+            had_cached_items: Array.isArray(cachedItems),
+            cached_item_count: Array.isArray(cachedItems) ? cachedItems.length : 0,
+            cached_snapshot_type: Array.isArray(cachedSnapshot) ? 'array' : typeof cachedSnapshot,
+            cached_snapshot_keys: isObject(cachedSnapshot) ? Object.keys(cachedSnapshot).slice(0, 20) : [],
+            sync_state_item_count: watchlistSyncState[type] && Array.isArray(watchlistSyncState[type].items)
+                ? watchlistSyncState[type].items.length : 0
+        } : null;
+
+        // The explicit diagnostic action must observe a complete Anime response,
+        // not a delta or a previously cached list.
+        if (captureAnimeResponse) {
+            previous = null;
+            previousItems = [];
+        }
 
         // Older or malformed cache values must never enter the delta merge path.
         // Without both a valid activity snapshot and an item array, rebuild this media type.
@@ -1116,12 +1230,28 @@ function currentSimklAccountId() {
         return simklApi.request('GET', '/sync/activities').then(function (activities) {
             nowSnapshot = activities && activities[block] ? activities[block] : {};
             if (!previous) {
-                return simklApi.request('GET', '/sync/all-items/' + type).then(function (response) {
+                var requestPath = '/sync/all-items/' + type;
+                var requestStartedAt = new Date().toISOString();
+                return simklApi.request('GET', requestPath).then(function (response) {
+                    if (captureAnimeResponse) {
+                        captureAnimeResponseDiagnostic(response, target, diagnosticCacheMetadata, {
+                            method: 'GET', path: requestPath, started_at: requestStartedAt,
+                            completed_at: new Date().toISOString(), response_status: 'not_exposed_by_bridge'
+                        });
+                    }
                     var items = response && Array.isArray(response[type]) ? response[type] : [];
                     cache[type] = items;
                     cache[snapshotKey] = nowSnapshot;
                     Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
                     return items;
+                }, function (error) {
+                    if (captureAnimeResponse) {
+                        captureAnimeResponseDiagnostic(null, target, diagnosticCacheMetadata, {
+                            method: 'GET', path: requestPath, started_at: requestStartedAt,
+                            completed_at: new Date().toISOString(), response_status: 'not_received'
+                        }, error);
+                    }
+                    throw error;
                 });
             }
 
