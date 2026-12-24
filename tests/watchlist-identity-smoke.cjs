@@ -31,7 +31,7 @@ function extractFunction(name) {
 }
 
 const names = [
-    'simklEntryCollection', 'simklCardCollection', 'lampaFavoriteCollection', 'simklIdsMatch',
+    'simklCanonicalId', 'simklItemKey', 'simklEntryCollection', 'simklCardCollection', 'lampaFavoriteCollection', 'simklIdsMatch',
     'normalizeSimklMatchTitle', 'simklTitleYearMatches', 'simklWatchlistEntryMatches',
     'favoriteTitleAliases', 'favoriteTitleKeysForLink', 'favoriteTitlesMatchKeys', 'simklFavoriteLinkMatchesCard', 'simklFavoriteLinkForCard', 'findSimklFavoriteCardByLink',
     'simklWatchlistTarget', 'restoreFullCardPosterFromFavorites', 'simklStatusFromItems', 'simklExternalIdMatchesCard', 'mediaYear', 'cardIds'
@@ -72,6 +72,19 @@ assert.equal(context.simklIdsMatch({ tmdb: 14092 }, { tmdb: 14092 }), false,
 assert.equal(context.simklIdsMatch({ imdb: 'tt1260502' }, { imdb: 'tt1260502' }, 'movies', 'shows'), false,
     'Different Simkl collections must not be conflated');
 
+assert.equal(context.simklCanonicalId({ simkl: 39956 }), '39956',
+    'The canonical Simkl ID key must be readable');
+assert.equal(context.simklCanonicalId({ simkl_id: 39956 }), '39956',
+    'The documented simkl_id alias must normalize to the canonical Simkl ID');
+assert.equal(context.simklCanonicalId({ simkl: null, simkl_id: 39956 }), '39956',
+    'A null simkl key must fall back to simkl_id');
+assert.equal(context.simklIdsMatch({ simkl: 39956 }, { simkl_id: 39956 }, 'anime', 'anime'), true,
+    'A link stored with ids.simkl must match an Anime response using ids.simkl_id');
+assert.equal(context.simklIdsMatch({ simkl_id: 39956 }, { simkl: 39956 }, 'anime', 'anime'), true,
+    'An Anime response using ids.simkl_id must match a link stored with ids.simkl');
+assert.equal(context.simklItemKey({ anime: { ids: { simkl_id: 39956 } } }), '39956',
+    'Delta/cache item keys must support ids.simkl_id');
+
 const ghostTarget = {
     collection: 'anime',
     item: { ids: { tmdb: 14092 }, title: 'Ghost in the Shell', year: 2008 },
@@ -102,6 +115,13 @@ const animeStatusTarget = {
 };
 assert.equal(context.simklStatusFromItems([animeEntry], animeStatusTarget), 'plantowatch',
     'The full-card status resolver must read the status from Simkl Anime collection entries');
+
+const animeEntryWithSimklIdAlias = {
+    anime: { ids: { simkl_id: 39956, tmdb: '14092' }, title: 'A different localized title', year: 2008 },
+    status: 'plantowatch'
+};
+assert.equal(context.simklStatusFromItems([animeEntryWithSimklIdAlias], animeStatusTarget), 'plantowatch',
+    'The full-card resolver must match status when Simkl returns ids.simkl_id instead of ids.simkl');
 
 assert.equal(context.simklCardCollection({ id: 14092, title: 'The Alan Titchmarsh Show', first_air_date: '2007-09-03' }), 'shows');
 assert.equal(context.simklCardCollection({ id: 14092, title: 'Ghost in the Shell 2.0', release_date: '2008-07-12' }), 'movies');
@@ -229,3 +249,5 @@ assert.equal(context.simklFavoriteLinkForCard(wrongTitleCard, { 'anime:39956': s
     'A reused Lampa numeric ID must not attach an unrelated card to the saved Simkl Anime link');
 
 console.log('Watchlist identity tests passed: TMDB Movie/TV namespaces, CUB Anime link recovery, and card identity collisions.');
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

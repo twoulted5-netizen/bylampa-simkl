@@ -13,7 +13,7 @@ A plugin integration between **Lampa and Simkl**. The project contains three ind
 | Component | Version | Purpose |
 |---|---:|---|
 | **Lampa ↔ Simkl** | `0.2.24` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
-| **Lampa Simkl Watchlist** | `0.4.17` | Manage Simkl statuses and mirror Simkl Plan to Watch changes into Lampa Watch Later on schedule or on manual retry. CUB stores Anime cards in Lampa's Movie/TV namespaces; identity checks account for CUB removing plugin-only metadata. Saved Simkl links preserve Anime status lookup on normalized and freshly loaded detail cards using external IDs or an exact TMDB ID with Movie/TV namespace and year checks; a missing detail-page poster is restored from the matching Watch Later item before Lampa builds the view; imported Anime posters are verified against TMDB and repaired through a confirmed CUB remove/insert when stale. Requires the main plugin. |
+| **Lampa Simkl Watchlist** | `0.4.18` | Manage Simkl statuses and mirror Simkl Plan to Watch changes into Lampa Watch Later on schedule or on manual retry. CUB stores Anime cards in Lampa's Movie/TV namespaces; identity checks account for CUB removing plugin-only metadata. Saved Simkl links preserve Anime status lookup on normalized and freshly loaded detail cards using external IDs or an exact TMDB ID with Movie/TV namespace and year checks; a missing detail-page poster is restored from the matching Watch Later item before Lampa builds the view; imported Anime posters are verified against TMDB and repaired through a confirmed CUB remove/insert when stale. Simkl response IDs are normalized from both `ids.simkl` and `ids.simkl_id` forms for status matching and delta-cache keys. Requires the main plugin. |
 | **Lampa History Extractor** | `0.2.6` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.
@@ -212,3 +212,5 @@ The workflow checks JavaScript syntax, uploads a Pages artifact, and verifies th
 - Watchlist uses a narrow internal API bridge exposed by the main plugin. It provides connection status, Sync API requests, and authenticated title Search; it does not expose tokens.
 - History Extractor works independently of Simkl and only reads Lampa data.
 - There is no server-side token broker in this project. It is not part of the current architecture or an installation dependency.
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
