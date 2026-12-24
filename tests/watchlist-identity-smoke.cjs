@@ -34,7 +34,7 @@ const names = [
     'simklEntryCollection', 'simklCardCollection', 'lampaFavoriteCollection', 'simklIdsMatch',
     'normalizeSimklMatchTitle', 'simklTitleYearMatches', 'simklWatchlistEntryMatches',
     'favoriteTitleAliases', 'favoriteTitleKeysForLink', 'favoriteTitlesMatchKeys', 'simklFavoriteLinkMatchesCard', 'simklFavoriteLinkForCard', 'findSimklFavoriteCardByLink',
-    'simklWatchlistTarget', 'simklStatusFromItems', 'simklExternalIdMatchesCard', 'mediaYear', 'cardIds'
+    'simklWatchlistTarget', 'restoreFullCardPosterFromFavorites', 'simklStatusFromItems', 'simklExternalIdMatchesCard', 'mediaYear', 'cardIds'
 ];
 const context = {
     isObject: value => Boolean(value && typeof value === 'object' && !Array.isArray(value)),
@@ -191,6 +191,24 @@ const wrongNamespaceCard = Object.assign({}, refreshedFullCard, {
 assert.equal(context.simklFavoriteLinkForCard(wrongNamespaceCard,
     { 'anime:39956': linkWithDifferentSavedCardId }, true), null,
     'A rebased link must not cross the Lampa Movie/TV namespace boundary');
+const fullCardWithoutPoster = {
+    id: 12429, source: 'tmdb', title: '5 Centimeters per Second',
+    original_title: '秒速5センチメートル', release_date: '2007-03-03'
+};
+const savedPosterCard = {
+    id: 12429, source: 'cub', title: '5 Centimeters per Second',
+    original_title: '秒速5センチメートル', release_date: '2007-03-03',
+    poster_path: '/saved-five-centimeters.jpg', backdrop_path: '/saved-backdrop.jpg'
+};
+const restoredPoster = context.restoreFullCardPosterFromFavorites(fullCardWithoutPoster, [savedPosterCard]);
+assert.equal(restoredPoster.poster_path, '/saved-five-centimeters.jpg',
+    'A full-detail card with no poster must inherit poster_path from its saved Watch Later card');
+assert.equal(fullCardWithoutPoster.backdrop_path, '/saved-backdrop.jpg',
+    'A missing backdrop must also be restored from the same unambiguous saved card');
+assert.equal(context.restoreFullCardPosterFromFavorites(
+    { id: 12429, source: 'tmdb', title: 'X', release_date: '2007-01-01' },
+    [savedPosterCard, savedPosterCard]), null,
+    'Poster restoration must refuse ambiguous duplicate candidates');
 const animeStatusEntry = {
     anime: {
         ids: { simkl: 39956, tmdb: 14092, imdb: 'tt1260502' },
