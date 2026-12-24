@@ -71,12 +71,7 @@ export function createRuntime({
     Lampa, provider, library, storage, cardContext, playback, logger: runtimeLogger
   });
   let settingsUI = null;
-  const settingsModule = {
-    id: 'settings-ui',
-    start: () => settingsUI?.start(),
-    stop: () => settingsUI?.stop()
-  };
-  const syncEngine = createSyncEngine({ provider, modules: [scrobbling, watchlist, watchlistSync, watchlistUI, settingsModule], logger: runtimeLogger });
+  const syncEngine = createSyncEngine({ provider, modules: [scrobbling, watchlist, watchlistSync, watchlistUI], logger: runtimeLogger });
 
   let started = false;
   let startupState = 'not-started';
@@ -193,8 +188,21 @@ export function createRuntime({
 
   async function start() {
     if (started) return api.getState();
-    startupState = 'migrating';
+    startupState = 'registering-settings';
 
+    // Settings must remain reachable even when a migration or an optional
+    // playback/Watchlist integration fails during startup. Register them
+    // before migration and feature initialization, not as the last feature.
+    try {
+      settingsUI?.start();
+    } catch (error) {
+      runtimeLogger.error('settings_registration_failed', {
+        message: String(error?.message || 'unknown').slice(0, 180)
+      });
+      try { Lampa.Noty?.show?.('Lampa Sync: settings registration failed.'); } catch {}
+    }
+
+    startupState = 'migrating';
     const baseReport = migrateLegacyStorage({ storage, logger: runtimeLogger });
     let watchlistCacheDonor;
     try {
@@ -264,6 +272,7 @@ export function createRuntime({
     let stopError = null;
     try {
       await syncEngine.stop();
+      settingsUI?.stop();
     } catch (error) {
       stopError = error;
       runtimeLogger.error('runtime_stop_failed', {
