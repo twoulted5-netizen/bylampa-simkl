@@ -997,7 +997,8 @@ function restoreFullCardPosterFromFavorites(card, favorites) {
 
         return {
             source_id: source.id,
-            poster_path: card.poster_path,            collection: targetCollection
+            poster_path: card.poster_path,
+            collection: targetCollection
         };
     }
 
@@ -1996,7 +1997,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         if (expectedImdb && actualImdb && expectedImdb === actualImdb) return true;
 
         var expectedTvdb = cleanString(ids.tvdb || '', 40).toLowerCase();
-        var actualTvdb = cleanString(card.tvdb_id ||            card.external_ids && card.external_ids.tvdb_id ||
+        var actualTvdb = cleanString(card.tvdb_id ||
+            card.external_ids && card.external_ids.tvdb_id ||
             card.ids && card.ids.tvdb || '', 40).toLowerCase();
         return Boolean(expectedTvdb && actualTvdb && expectedTvdb === actualTvdb);
     }
@@ -2995,7 +2997,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
             return result;
         }
         if (!activities.all) {
-            throw new Error('Simkl activities global timestamp unexpectedly became empty.');        }
+            throw new Error('Simkl activities global timestamp unexpectedly became empty.');
+        }
         if (activities.all === previous.all) return result;
         result.globalChanged = true;
 
@@ -3993,6 +3996,7 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
 
         failure();
     }
+
 
     function simklSearchType(collection) {
         return collection === 'shows' ? 'tv' : (collection === 'anime' ? 'anime' : 'movie');
@@ -4993,7 +4997,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                         var suppressedTitle = cleanString(item.media.title || item.media.name || '', 180);
                         issues.push({
                             title: suppressedTitle,
-                            year: parseInteger(item.media.year) || undefined,                            reason: tr('sync_issue_locally_hidden')
+                            year: parseInteger(item.media.year) || undefined,
+                            reason: tr('sync_issue_locally_hidden')
                         });
                         logEvent('INFO', 'favorites.initial_sync_simkl_item_suppressed', {
                             collection: item.collection,
