@@ -1,7 +1,7 @@
 /*! 
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
- * @version 3.0.0-alpha.1
+ * @version 0.1.0-alpha.1
  */
 import { createRuntime } from './runtime/create-runtime.js';
 

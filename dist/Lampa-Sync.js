@@ -1,7 +1,7 @@
 /*!
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
- * @version 3.0.0-alpha.1
+ * @version 0.1.0-alpha.1
  */
 (() => {
   // src/runtime/logger.js
@@ -268,7 +268,7 @@
         if (timeout !== null) clearTimeout(timeout);
       }
     }
-    function apiRequest({ method, path, body = null, accessToken, clientId, appName = "lampa-sync", appVersion = "3.0.0-alpha.1" }) {
+    function apiRequest({ method, path, body = null, accessToken, clientId, appName = "lampa-sync", appVersion = "0.1.0-alpha.1" }) {
       if (!clientId) throw new Error("Simkl AUTH V2 Client ID is not configured");
       if (!accessToken) throw new Error("Simkl access token is unavailable");
       const url = new URL(String(path || ""), baseUrl.replace(/\/$/, "") + "/");
@@ -4241,7 +4241,7 @@
   }
 
   // src/runtime/create-runtime.js
-  var LAMPA_SYNC_VERSION = "3.0.0-alpha.1";
+  var LAMPA_SYNC_VERSION = "0.1.0-alpha.1";
   var CRITICAL_MIGRATIONS = /* @__PURE__ */ new Set([
     "simkl-client-id",
     "simkl-auth-v2",

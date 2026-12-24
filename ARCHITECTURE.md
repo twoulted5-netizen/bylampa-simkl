@@ -1,6 +1,6 @@
-# Lampa Sync v3
+# Lampa Sync
 
-**Implementation status:** private single-user alpha. Runtime, Simkl AUTH V2, Scrobbling and Watchlist modules are implemented. Automated contract/regression tests pass. The alpha has not been installed into the user's live Lampa and has not been published to GitHub Pages.
+**Implementation status:** private single-user alpha. Runtime, Simkl AUTH V2, Scrobbling and Watchlist modules are implemented. Automated contract/regression tests pass. The alpha is published to GitHub Pages. Real-device validation in the user's Lampa client is still in progress.
 
 ## Product decisions
 
@@ -108,20 +108,20 @@ The check runs the test suite, builds dist/Lampa-Sync.js, checks JavaScript synt
 
 History extraction stays in tools/history-extractor.dev.js; it is a development diagnostic and is not part of the public installable bundle.
 
-## Deployment cutover
+## Published bundle
 
 Target repository: twoulted5-netizen/lampa-sync.
 
-Target installation URL after the repository rename and Pages activation:
+Current installation URL:
 
 https://twoulted5-netizen.github.io/lampa-sync/Lampa-Sync.js
 
-The existing bylampa-simkl Pages URL and all old plugin install URLs are intentionally retired. No redirect, alias or compatibility bundle is planned. The single current installation is switched once to the new URL after the v3 alpha is verified.
+The existing bylampa-simkl Pages URL and all old plugin install URLs are intentionally retired. No redirect, alias or compatibility bundle is planned. The single current installation is switched once to the new URL after the alpha is verified.
 
-The Pages workflow publishes only the built Lampa-Sync.js file and verifies its MIME type and bytes. The live installation is not replaced until the alpha is explicitly ready for cutover.
+The Pages workflow publishes only the built Lampa-Sync.js file and verifies its MIME type and bytes. The current installation uses this single published bundle; stability is not claimed until real-device validation is complete.
 
 ## Current limitations
 
 - Simkl is the only provider adapter.
 - History and rating sync are not yet implemented as operational feature modules.
-- The Lampa integration is covered by mocked API contract tests; this alpha still needs a real-device installation and playback/Watch Later verification before public cutover.
+- The Lampa integration is covered by mocked API contract tests; real-device verification of settings registration, AUTH V2 restoration, playback/scrobbling and Watch Later synchronization is still required before calling the product stable.

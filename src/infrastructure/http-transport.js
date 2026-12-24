@@ -47,7 +47,7 @@ export function createHttpTransport({
     }
   }
 
-  function apiRequest({ method, path, body = null, accessToken, clientId, appName = 'lampa-sync', appVersion = '3.0.0-alpha.1' }) {
+  function apiRequest({ method, path, body = null, accessToken, clientId, appName = 'lampa-sync', appVersion = '0.1.0-alpha.1' }) {
     if (!clientId) throw new Error('Simkl AUTH V2 Client ID is not configured');
     if (!accessToken) throw new Error('Simkl access token is unavailable');
 
