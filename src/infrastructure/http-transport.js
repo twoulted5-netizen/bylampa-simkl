@@ -9,13 +9,38 @@ function parseRetryAfter(response) {
   return Number.isFinite(at) && at > Date.now() ? at - Date.now() : null;
 }
 
-async function readResponse(response) {
+function readRateLimitHeaders(response) {
+  const limitHeader = response.headers?.get?.('x-ratelimit-limit');
+  const remainingHeader = response.headers?.get?.('x-ratelimit-remaining');
+  if (limitHeader === null || typeof limitHeader === 'undefined' ||
+      remainingHeader === null || typeof remainingHeader === 'undefined') return null;
+
+  const limit = Number(limitHeader);
+  const remaining = Number(remainingHeader);
+  if (!Number.isSafeInteger(limit) || limit <= 0 ||
+      !Number.isSafeInteger(remaining) || remaining < 0 || remaining > limit) return null;
+  return { limit, remaining };
+}
+
+async function readResponse(response, onRateLimit = null) {
+  const rateLimit = readRateLimitHeaders(response);
   const text = await response.text();
   let data = {};
   if (text) {
     try { data = JSON.parse(text); }
     catch { data = { message: text.slice(0, 300) }; }
   }
+
+  if (rateLimit && typeof onRateLimit === 'function') {
+    const snapshot = { ...rateLimit, observedAt: Date.now() };
+    // Retry-After is the authoritative reset interval only for the daily
+    // per-user quota error, not for the separate per-second throttle.
+    if (!response.ok && data.error === 'user_limit_exceeded') {
+      snapshot.retryAfterMs = parseRetryAfter(response);
+    }
+    try { onRateLimit(snapshot); } catch {}
+  }
+
   if (!response.ok) {
     const error = new Error(String(data.message || data.error_description || data.error || ('HTTP ' + response.status)).slice(0, 300));
     error.status = response.status;
@@ -31,7 +56,8 @@ async function readResponse(response) {
 export function createHttpTransport({
   baseUrl = 'https://api.simkl.com',
   fetchImpl = globalThis.fetch,
-  timeoutMs = 15_000
+  timeoutMs = 15_000,
+  onRateLimit = null
 } = {}) {
   if (typeof fetchImpl !== 'function') throw new TypeError('Fetch API is required');
 
@@ -43,7 +69,7 @@ export function createHttpTransport({
         ...options,
         signal: controller ? controller.signal : undefined
       });
-      return await readResponse(response);
+      return await readResponse(response, onRateLimit);
     } finally {
       if (timeout !== null) clearTimeout(timeout);
     }
