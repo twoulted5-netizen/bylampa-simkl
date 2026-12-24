@@ -45,7 +45,7 @@ function bus() {
     };
 }
 
-async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision, identityMismatch, cubStaleUpdate, replaceFailure, animeExistingMatch, animePosterRepair) {
+async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision, identityMismatch, cubStaleUpdate, replaceFailure, animeExistingMatch, animePosterRepair, animeStaleRetry, animeStatusTransition) {
     const versionHeader = source.match(/@version\s+([^\s*]+)/);
     const versionRuntime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(versionHeader && versionRuntime, 'Version metadata is missing');
@@ -70,10 +70,21 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         anime: { all: '2026-12-23T09:00:00Z', watching: null, plantowatch: null, hold: null, completed: null, dropped: null, removed_from_list: null }
     };
     const previousActivities = JSON.parse(JSON.stringify(activities));
-    if (!retryCache) {
+    if (!retryCache && !animeStaleRetry) {
         activities.all = '2026-12-23T11:00:00Z';
         activities.movies.plantowatch = '2026-12-23T11:00:00Z';
     }
+
+    const animeTransitionEntry = {
+        status: 'plantowatch',
+        show: {
+            ids: { simkl: 37317, tmdb: 12429, imdb: 'tt0876563' },
+            title: 'Ponyo',
+            original_title: '崖の上のポニョ',
+            year: 2008
+        },
+        anime_type: 'movie'
+    };
 
     const movie = {
         movie: {
@@ -116,6 +127,25 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
             imported: true
         };
         values.get('bylampa_simkl_remote_watchlist_sync_v1').movies = [movie];
+    }
+    if (animeStaleRetry) {
+        const state = values.get('bylampa_simkl_favorites_sync_v1');
+        state.links['anime:37317'] = {
+            collection: 'anime',
+            ids: { simkl: 37317, tmdb: 12429, imdb: 'tt0876563' },
+            lampa_collection: 'movies',
+            lampa_id: 12429,
+            imported: true
+        };
+        values.get('bylampa_simkl_remote_watchlist_sync_v1').anime = [{
+            status: 'completed',
+            show: animeTransitionEntry.show,
+            anime_type: 'movie'
+        }];
+    }
+    if (animeStatusTransition) {
+        activities.anime.plantowatch = '2026-12-23T11:00:00Z';
+        deltaItems.anime = [animeTransitionEntry];
     }
 
     let now = Date.parse('2026-12-23T20:00:00Z');
@@ -199,10 +229,27 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
                 title: 'Gake no Ue no Ponyo', original_title: '崖の上のポニョ', year: 2008, anime_type: 'movie' }, status: 'plantowatch' }]
         };
     }
+    if (animeStaleRetry) {
+        laterCards.push({
+            id: 12429,
+            source: 'tmdb',
+            title: 'Ponyo',
+            original_title: '崖の上のポニョ',
+            release_date: '2008-07-19'
+        });
+        laterCards.push({
+            id: 99999,
+            source: 'tmdb',
+            title: 'User-owned Later card',
+            original_title: 'User-owned Later card',
+            release_date: '2020-01-01'
+        });
+    }
     const favoriteListener = bus();
     const appListener = bus();
     const playerListener = bus();
     const scheduled = [];
+    const settingsParams = [];
     let playerData = null;
     let favoriteAddCount = 0;
     let favoriteRemoveCount = 0;
@@ -435,7 +482,7 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         SettingsApi: {
             removeComponent() {},
             addComponent() {},
-            addParam() {},
+            addParam(param) { settingsParams.push(param); },
             getParam() { return []; }
         },
         Manifest: { plugins: [] },
@@ -624,7 +671,8 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         'During playback the plugin must issue only the light activity request'
     );
     assert.equal(tmdbCalls.length, 0, 'TMDB resolution must not run during playback');
-    assert.equal(laterCards.length, idCollision || identityMismatch || animeExistingMatch || animePosterRepair ? 1 : 0, 'Lampa Later must not be modified during playback');
+    assert.equal(laterCards.length, idCollision || identityMismatch || animeExistingMatch || animePosterRepair
+        ? 1 : (animeStaleRetry ? 2 : 0), 'Lampa Later must not be modified during playback');
 
     playerData = null;
     playerListener.send('destroy', {});
@@ -650,6 +698,22 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         const repairEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
         assert.ok(repairEvents.some(item => item.event === 'favorites.remote_anime_poster_repaired'));
         return { locale, version: versionRuntime[1], cubAnimePosterRepairByRemoveAndInsert: true };
+    }
+
+    if (animeStaleRetry) {
+        const retrySetting = settingsParams.find(item => item.param && item.param.name === 'bylampa_simkl_watchlist_remote_retry');
+        assert.ok(retrySetting && typeof retrySetting.onChange === 'function', 'Manual remote retry setting was not registered');
+        const callsBeforeManualRetry = apiCalls.length;
+        retrySetting.onChange();
+        await flush();
+        assert.deepEqual(apiCalls.slice(callsBeforeManualRetry).map(call => call.path), ['/sync/activities'],
+            'Manual retry must reconcile a cached Anime status without an activity timestamp change');
+        assert.equal(favoriteRemoveCount, 1, 'Cached completed Anime item must remove its linked Later card');
+        assert.equal(laterCards.length, 1, 'The stale linked Anime card must be removed from Later');
+        assert.equal(laterCards[0].id, 99999, 'An unlinked pre-existing Later card must remain untouched');
+        assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['anime:37317'], undefined,
+            'The stale Anime link must be removed after cached reconciliation');
+        return { locale, version: versionRuntime[1], cachedAnimeStatusRetryRemovedLinkedCard: true };
     }
 
     if (animeExistingMatch) {
@@ -759,7 +823,9 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         return { locale, version: versionRuntime[1], conflictingCardKeptAndImportSuppressed: true };
     }
 
-    assert.deepEqual(tmdbCalls, ['movie/9002']);
+    assert.deepEqual(tmdbCalls, animeStatusTransition
+        ? ['movie/9002', 'movie/12429', 'tv/12429']
+        : ['movie/9002']);
     if (cubSync && !cubFailure && !cubLimited) {
         const cubEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
         const cubText = JSON.stringify(cubEvents);
@@ -816,8 +882,8 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         }
         return { locale, version: versionRuntime[1], cubFailureNotReportedAsImport: true };
     }
-    assert.equal(favoriteAddCount, 1, 'New Simkl Plan to Watch item was not added exactly once');
-    assert.equal(laterCards.length, 1);
+    assert.equal(favoriteAddCount, animeStatusTransition ? 2 : 1, 'New Simkl Plan to Watch item was not added exactly once');
+    assert.equal(laterCards.length, animeStatusTransition ? 2 : 1);
     assert.equal(laterCards[0].id, 9002);
     assert.equal(tmdbCalls.includes('movie/9004'), false,
         'A locally suppressed Simkl item must not be resolved or re-imported');
@@ -861,16 +927,24 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         }, hiddenMovie],
         anime: []
     };
+    if (animeStatusTransition) {
+        activities.anime.completed = '2026-12-23T12:00:00Z';
+        deltaItems.anime = [Object.assign({}, animeTransitionEntry, { status: 'completed' })];
+    }
     now += 16 * 60 * 1000;
     const nextPoll = scheduled.filter(timer => timer.delay === 1200000).pop();
     assert.ok(nextPoll, 'Next periodic poll was not scheduled');
     nextPoll.callback();
     await flush();
 
-    assert.equal(favoriteRemoveCount, 1, 'Leaving Plan to Watch on Simkl must remove the linked Lampa Later card');
+    assert.equal(favoriteRemoveCount, animeStatusTransition ? 2 : 1, 'Leaving Plan to Watch on Simkl must remove the linked Lampa Later card');
     assert.equal(laterCards.length, 0);
     assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['movies:9001'], undefined,
         'The obsolete local link must be removed after Simkl status change');
+    if (animeStatusTransition) {
+        assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['anime:37317'], undefined,
+            'Anime plantowatch→completed delta must remove its linked Later card');
+    }
 
     activities = JSON.parse(JSON.stringify(activities));
     activities.all = '2026-12-23T13:00:00Z';
@@ -881,7 +955,7 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     assert.ok(replanPoll);
     replanPoll.callback();
     await flush();
-    assert.equal(favoriteAddCount, 2, 'Re-adding Plan to Watch remotely must import the item again');
+    assert.equal(favoriteAddCount, animeStatusTransition ? 3 : 2, 'Re-adding Plan to Watch remotely must import the item again');
     assert.equal(laterCards.length, 1);
 
     activities = JSON.parse(JSON.stringify(activities));
@@ -895,7 +969,7 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     await flush();
     assert.ok(apiCalls.some(call => call.path === '/sync/all-items?extended=simkl_ids_only'),
         'A changed removed_from_list marker must trigger an ID-only reconciliation request');
-    assert.equal(favoriteRemoveCount, 2, 'Removing the item from the Simkl library must remove its linked Later card');
+    assert.equal(favoriteRemoveCount, animeStatusTransition ? 3 : 2, 'Removing the item from the Simkl library must remove its linked Later card');
     assert.equal(laterCards.length, 0);
     assert.equal(values.get('bylampa_simkl_favorites_sync_v1').links['movies:9001'], undefined);
     assert.equal(apiCalls.some(call => call.method === 'POST'), false);
@@ -930,7 +1004,9 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         runScenario('en-US', false, true, false, false, false, false, false, true),
         runScenario('en-US', false, true, false, false, false, false, true),
         runScenario('en-US', false, false, false, false, false, false, false, false, false, true),
-        runScenario('en-US', false, true, false, false, false, false, false, false, false, false, true)
+        runScenario('en-US', false, true, false, false, false, false, false, false, false, false, true),
+        runScenario('en-US', false, false, false, false, false, false, false, false, false, false, false, true),
+        runScenario('en-US', false, false, false, false, false, false, false, false, false, false, false, false, true)
     ]);
     process.stdout.write('Watchlist remote sync smoke tests passed: ' +
         results.map(result => result.locale + ' v' + result.version + (result.oneTimeUpgradeBootstrap ? ' (upgrade bootstrap)' : '')).join(', ') +

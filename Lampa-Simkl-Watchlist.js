@@ -1,12 +1,12 @@
 /*
  * @name Lampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек Lampa.
- * @version 0.4.20
+ * @version 0.4.21
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.20';
+    var VERSION = '0.4.21';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -161,7 +161,7 @@
             initial_sync_name: 'Начальная синхронизация Watch Later',
             initial_sync_description: 'Однократно сопоставить Lampa Watch Later и Simkl Plan to Watch. Отсутствующие элементы будут добавлены в соответствующий список. Удаление записей в Simkl не выполняется.',
             remote_retry_name: 'Повторить проверку Simkl → Lampa',
-            remote_retry_description: 'Принудительно запросить актуальные изменения Simkl и повторить импорт отсутствующих карточек из последнего сохранённого снимка. Не запускает начальную синхронизацию и не сбрасывает её отметку.',
+            remote_retry_description: 'Принудительно запросить актуальные изменения Simkl и повторить сверку карточек из последнего сохранённого снимка. Не запускает начальную синхронизацию и не сбрасывает её отметку.',
             remote_retry_started: 'Ручная проверка Simkl → Lampa запущена.',
             remote_retry_completed: 'Ручная проверка завершена. Подробности — в диагностике Watchlist.',
             remote_retry_not_connected: 'Сначала подключите Simkl.',
@@ -300,7 +300,7 @@
             initial_sync_name: 'Initial Watch Later sync',
             initial_sync_description: 'Compare Lampa Watch Later with Simkl Plan to Watch once. Missing items are added to the corresponding list. No Simkl entries are deleted.',
             remote_retry_name: 'Retry Simkl → Lampa check',
-            remote_retry_description: 'Force a fresh Simkl activity check and retry importing missing cards from the last saved snapshot. Does not run initial sync or reset its completion flag.',
+            remote_retry_description: 'Force a fresh Simkl activity check and reconcile cards from the last saved snapshot. Does not run initial sync or reset its completion flag.',
             remote_retry_started: 'Manual Simkl → Lampa check started.',
             remote_retry_completed: 'Manual check completed. See Watchlist diagnostics for details.',
             remote_retry_not_connected: 'Connect Simkl first.',
@@ -2397,7 +2397,6 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                 reject(error);
                 return;
             }
-
             var settled = false;
             function fail(error) {
                 if (settled) return;
@@ -2937,11 +2936,19 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         var cards = favoriteCards();
         return REMOTE_WATCHLIST_TYPES.some(function (collection) {
             var items = cache && Array.isArray(cache[collection]) ? cache[collection] : [];
-            return items.some(function (entry) {
+            if (items.some(function (entry) {
                 if (!entry || entry.status !== 'plantowatch') return false;
                 var media = simklFavoriteMedia(entry);
                 if (!media || !isObject(media.ids) || isSimklFavoriteSuppressed(state, media, collection)) return false;
                 return !findSimklFavoriteCard(media, collection, cards);
+            })) return true;
+
+            return Object.keys(state.links || {}).some(function (key) {
+                var link = state.links[key];
+                if (!remoteLinkCollectionMatches(key, link, collection)) return false;
+                var entry = findRemoteEntryForLink(link, items, collection);
+                if (entry && entry.status === 'plantowatch') return false;
+                return Boolean(findSimklFavoriteCardByLink(link, cards, entry && simklFavoriteMedia(entry)));
             });
         });
     }
