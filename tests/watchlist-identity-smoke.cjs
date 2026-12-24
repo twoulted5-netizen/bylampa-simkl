@@ -34,7 +34,7 @@ const names = [
     'simklEntryCollection', 'simklCardCollection', 'lampaFavoriteCollection', 'simklIdsMatch',
     'normalizeSimklMatchTitle', 'simklTitleYearMatches', 'simklWatchlistEntryMatches',
     'favoriteTitleAliases', 'favoriteTitleKeysForLink', 'favoriteTitlesMatchKeys', 'simklFavoriteLinkForCard',
-    'simklWatchlistTarget', 'simklStatusFromItems', 'mediaYear', 'cardIds'
+    'simklWatchlistTarget', 'simklStatusFromItems', 'simklExternalIdMatchesCard', 'mediaYear', 'cardIds'
 ];
 const context = {
     isObject: value => Boolean(value && typeof value === 'object' && !Array.isArray(value)),
@@ -121,6 +121,19 @@ const savedAnimeLink = {
 };
 assert.equal(context.simklFavoriteLinkForCard(normalizedAnimeMovie, { 'anime:39956': savedAnimeLink }), savedAnimeLink,
     'A CUB-normalized Movie card should recover its saved Simkl Anime link by Lampa ID plus title/year');
+const legacyAnimeCard = Object.assign({}, normalizedAnimeMovie, {
+    imdb_id: 'tt1260502'
+});
+const legacyAnimeLink = {
+    collection: 'anime',
+    ids: { simkl: 39956, tmdb: 14092, imdb: 'tt1260502' },
+    title_keys: ['ghostintheshell'],
+    year: 2008,
+    lampa_id: 14092,
+    imported: true
+};
+assert.equal(context.simklFavoriteLinkForCard(legacyAnimeCard, { 'anime:39956': legacyAnimeLink }), legacyAnimeLink,
+    'A v0.4.13 link with only the Simkl title alias must still match via the retained IMDb ID');
 context.simklFavoritesState = () => ({ links: { 'anime:39956': savedAnimeLink } });
 const normalizedAnimeTarget = context.simklWatchlistTarget(normalizedAnimeMovie);
 assert.equal(normalizedAnimeTarget.collection, 'anime',
