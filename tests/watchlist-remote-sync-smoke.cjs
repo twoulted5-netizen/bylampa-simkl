@@ -45,7 +45,7 @@ function bus() {
     };
 }
 
-async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision, identityMismatch, cubStaleUpdate, replaceFailure, animeExistingMatch) {
+async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision, identityMismatch, cubStaleUpdate, replaceFailure, animeExistingMatch, animePosterRepair) {
     const versionHeader = source.match(/@version\s+([^\s*]+)/);
     const versionRuntime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(versionHeader && versionRuntime, 'Version metadata is missing');
@@ -181,6 +181,24 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
             }]
         };
     }
+    if (animePosterRepair) {
+        laterCards.push({
+            id: 12429, source: 'tmdb', title: 'Ponyo',
+            original_title: '崖の上のポニョ', release_date: '2008-07-19',
+            poster_path: '/old-poster.jpg'
+        });
+        values.get('bylampa_simkl_favorites_sync_v1').links['anime:37317'] = {
+            collection: 'anime', ids: { simkl: 37317, tmdb: 12429, imdb: 'tt0876563' },
+            title_keys: ['gake no ue no ponyo'], year: 2008,
+            lampa_collection: 'movies', lampa_id: 12429, imported: true,
+            poster_path: '/old-poster.jpg', poster_checked_at: 0
+        };
+        deltaItems = {
+            shows: [], movies: [],
+            anime: [{ anime: { ids: { simkl: 37317, tmdb: 12429, imdb: 'tt0876563' },
+                title: 'Gake no Ue no Ponyo', original_title: '崖の上のポニョ', year: 2008, anime_type: 'movie' }, status: 'plantowatch' }]
+        };
+    }
     const favoriteListener = bus();
     const appListener = bus();
     const playerListener = bus();
@@ -202,6 +220,10 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     const accountApi = {
         load(path, params, post) {
             cubApiCalls.push({ path, post });
+            if (path === 'bookmarks/remove') {
+                if (cubFailure) return Promise.reject(Object.assign(new Error('Simulated CUB bookmark removal failure'), { status: 403, decode_code: 403 }));
+                return Promise.resolve({ secuses: true });
+            }
             if (path === 'bookmarks/add') {
                 if (cubFailure) return Promise.reject(Object.assign(new Error('Simulated CUB bookmark write failure'), { status: 403, decode_code: 403 }));
                 if (cubLimited) return Promise.resolve({ limited: true, message: 'Premium required' });
@@ -279,6 +301,23 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
                     else Object.assign(current, storedCard);
                     appListener.send('state:changed', {
                         target: 'favorite', reason: 'update', method: 'add', type: event.where, card: storedCard
+                    });
+                });
+            }).catch(() => {});
+        });
+        favoriteListener.follow('remove', event => {
+            if (!event || event.where !== 'wath' || event.method !== 'id') return;
+            accountApi.load('bookmarks/remove', {}, {
+                type: 'wath', card_id: event.card && event.card.id, id: 7001
+            }).then(() => {
+                setImmediate(() => {
+                    const index = laterCards.findIndex(item => String(item.id) === String(event.card && event.card.id));
+                    if (index >= 0) {
+                        laterCards.splice(index, 1);
+                        favoriteRemoveCount++;
+                    }
+                    appListener.send('state:changed', {
+                        target: 'favorite', reason: 'update', method: 'remove', type: event.where, card: event.card
                     });
                 });
             }).catch(() => {});
@@ -374,10 +413,15 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         },
         remove(type, card) {
             assert.equal(type, 'wath');
-            const index = laterCards.findIndex(item => String(item.id) === String(card.id));
-            if (index >= 0) {
-                laterCards.splice(index, 1);
-                favoriteRemoveCount++;
+            if (!cubSync) {
+                const index = laterCards.findIndex(item => String(item.id) === String(card.id));
+                if (index >= 0) {
+                    laterCards.splice(index, 1);
+                    favoriteRemoveCount++;
+                }
+                appListener.send('state:changed', {
+                    target: 'favorite', reason: 'update', method: 'remove', type, card
+                });
             }
             favoriteListener.send('remove', { where: type, method: 'id', card });
         }
@@ -447,7 +491,19 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
                 tmdb: {
                     get(method, params, oncomplete, onerror) {
                         tmdbCalls.push(method);
-                        if (method === 'movie/9002') {
+                        if (method === 'movie/12429') {
+                            oncomplete({
+                                id: 12429,
+                                source: 'tmdb',
+                                media_type: 'movie',
+                                title: 'Ponyo',
+                                original_title: '崖の上のポニョ',
+                                release_date: '2008-07-19',
+                                poster_path: '/new-poster.jpg',
+                                imdb_id: 'tt0876563'
+                            });
+                        }
+                        else if (method === 'movie/9002') {
                             oncomplete({
                                 id: 9002,
                                 source: 'tmdb',
@@ -568,7 +624,7 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         'During playback the plugin must issue only the light activity request'
     );
     assert.equal(tmdbCalls.length, 0, 'TMDB resolution must not run during playback');
-    assert.equal(laterCards.length, idCollision || identityMismatch || animeExistingMatch ? 1 : 0, 'Lampa Later must not be modified during playback');
+    assert.equal(laterCards.length, idCollision || identityMismatch || animeExistingMatch || animePosterRepair ? 1 : 0, 'Lampa Later must not be modified during playback');
 
     playerData = null;
     playerListener.send('destroy', {});
@@ -576,6 +632,25 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     assert.ok(resumeTimer, 'Player close must schedule deferred reconciliation');
     resumeTimer.callback();
     await flush();
+
+    if (animePosterRepair) {
+        assert.deepEqual(tmdbCalls, ['movie/12429', 'tv/12429'],
+            'A saved Anime card with an unverified poster must be checked against the cached TMDB card once');
+        assert.equal(favoriteRemoveCount, 1, 'Stale CUB card must be removed before replacement');
+        assert.equal(favoriteAddCount, 1, 'The resolved TMDB card must be reinserted after CUB confirms removal');
+        assert.deepEqual(cubApiCalls.map(call => call.path).filter(path => path === 'bookmarks/remove' || path === 'bookmarks/add'),
+            ['bookmarks/remove', 'bookmarks/add'],
+            'Poster repair must force a CUB remove followed by an insert, not update the stale bookmark');
+        assert.equal(laterCards.length, 1);
+        assert.equal(laterCards[0].poster_path, '/new-poster.jpg');
+        assert.equal(laterCards[0].title, 'Ponyo');
+        const repairedLink = values.get('bylampa_simkl_favorites_sync_v1').links['anime:37317'];
+        assert.equal(repairedLink.poster_path, '/new-poster.jpg');
+        assert.ok(repairedLink.poster_checked_at > 0, 'Poster verification timestamp must be persisted');
+        const repairEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
+        assert.ok(repairEvents.some(item => item.event === 'favorites.remote_anime_poster_repaired'));
+        return { locale, version: versionRuntime[1], cubAnimePosterRepairByRemoveAndInsert: true };
+    }
 
     if (animeExistingMatch) {
         assert.deepEqual(tmdbCalls, [],
@@ -854,11 +929,12 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         runScenario('en-US', false, false, false, false, false, false, true, false, true),
         runScenario('en-US', false, true, false, false, false, false, false, true),
         runScenario('en-US', false, true, false, false, false, false, true),
-        runScenario('en-US', false, false, false, false, false, false, false, false, false, true)
+        runScenario('en-US', false, false, false, false, false, false, false, false, false, true),
+        runScenario('en-US', false, true, false, false, false, false, false, false, false, false, true)
     ]);
     process.stdout.write('Watchlist remote sync smoke tests passed: ' +
         results.map(result => result.locale + ' v' + result.version + (result.oneTimeUpgradeBootstrap ? ' (upgrade bootstrap)' : '')).join(', ') +
-        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure and limited-response diagnostics, response bookmark details, CUB stale-update recovery through a full Lampa dump, Movie/TV namespace collision detection, explicit replace/keep choices and rollback, cached import retry without activity changes, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
+        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure and limited-response diagnostics, response bookmark details, CUB stale-update recovery through a full Lampa dump, Movie/TV namespace collision detection, explicit replace/keep choices and rollback, CUB Anime link recovery, confirmed asynchronous remove/insert poster repair, cached import retry without activity changes, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;
