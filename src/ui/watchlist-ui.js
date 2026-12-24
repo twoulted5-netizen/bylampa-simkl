@@ -1,3 +1,5 @@
+import { SIMKL_STATUS_ICONS as ICONS, simklStatusSvg } from './status-icons.js';
+
 const TEXT = {
   en: {
     button: 'Simkl', loading: 'Loading…', disconnected: 'Connect Simkl first',
@@ -28,17 +30,7 @@ const TEXT = {
 };
 
 const STATUS_ORDER = ['watching', 'plantowatch', 'completed', 'hold', 'dropped'];
-const ICONS = {
-  none: '<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>',
-  watching: '<path d="M8 5v14l11-7z" fill="currentColor"/>',
-  plantowatch: '<path d="M12 3v18M3 12h18" stroke="currentColor" stroke-width="2" fill="none"/>',
-  completed: '<path d="m5 12 4 4L19 6" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round"/>',
-  hold: '<path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/>',
-  dropped: '<path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.5" fill="none"/>',
-  loading: '<path d="M12 3a9 9 0 1 0 9 9" stroke="currentColor" stroke-width="2" fill="none"/>',
-  error: '<path d="M12 3 22 21H2z" stroke="currentColor" stroke-width="2" fill="none"/>',
-  disconnected: '<path d="M4 4l16 16M9 9a4 4 0 0 1 6 6" stroke="currentColor" stroke-width="2" fill="none"/>'
-};
+
 
 export function createWatchlistUI({ Lampa, root = typeof window !== 'undefined' ? window : null, watchlist, provider, cardContext, logger = null } = {}) {
   if (!watchlist || !provider || !cardContext) {
@@ -178,7 +170,7 @@ export function createWatchlistUI({ Lampa, root = typeof window !== 'undefined' 
       const allowed = provider.capabilities.statuses?.[target.collection] || [];
       const items = STATUS_ORDER.filter((status) => allowed.includes(status)).map((status) => ({
         template: 'selectbox_icon',
-        icon: '<svg viewBox="0 0 24 24">' + ICONS[status] + '</svg>',
+        icon: simklStatusSvg(status),
         title: label(status),
         subtitle: current === status ? tr('current') : '',
         selected: current === status,
@@ -202,7 +194,7 @@ export function createWatchlistUI({ Lampa, root = typeof window !== 'undefined' 
       if (current) {
         items.push({
           template: 'selectbox_icon',
-          icon: '<svg viewBox="0 0 24 24">' + ICONS.dropped + '</svg>',
+          icon: simklStatusSvg('remove'),
           title: tr('remove'),
           onSelect: () => confirmRemove(card, button, current)
         });
