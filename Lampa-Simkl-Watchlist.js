@@ -1,20 +1,20 @@
 /*
- * @name ByLampa Simkl Watchlist
- * @description Управление статусами библиотеки Simkl из карточек ByLampa.
- * @version 0.4.11
+ * @name Lampa Simkl Watchlist
+ * @description Управление статусами библиотеки Simkl из карточек Lampa.
+ * @version 0.4.12
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.11';
+    var VERSION = '0.4.12';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
     var MAIN_PLUGIN_API = '__bylampaSimkl';
     var PLUGIN_ID = 'bylampa_simkl_watchlist';
-    var PLUGIN_NAME = 'ByLampa Simkl Watchlist v' + VERSION;
+    var PLUGIN_NAME = 'Lampa Simkl Watchlist v' + VERSION;
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
-    var PLUGIN_FILE_MARKER = 'bylampa-simkl-watchlist.js';
+    var PLUGIN_FILE_MARKER = 'lampa-simkl-watchlist.js';
     var DIAGNOSTICS_KEY = 'bylampa_simkl_watchlist_diagnostics_v1';
     var DIAGNOSTICS_EXPORT_PARAM = 'bylampa_simkl_watchlist_export_diagnostics';
     var DIAGNOSTICS_CLEAR_PARAM = 'bylampa_simkl_watchlist_clear_diagnostics';
@@ -33,6 +33,7 @@
     var FAVORITES_SYNC_TTL_MS = 20000;
     var favoritesSyncState = { accountId: '', syncedAt: 0, promise: null };
     var favoriteMutationDepth = 0;
+    var remoteCollisionDialogQueue = Promise.resolve();
     var favoriteRefreshTimer = null;
     var pendingFavoriteMutations = [];
     var FAVORITE_MUTATION_CONFIRM_TIMEOUT_MS = 15000;
@@ -64,8 +65,8 @@
             diagnostics_export_description: 'Скопировать журнал чтения и изменения статусов Simkl. При ошибке отправьте скопированный текст в чат. Токены и авторизационные данные исключаются.',
             diagnostics_clear_name: 'Очистить диагностику Watchlist',
             diagnostics_clear_description: 'Удалить накопленный журнал диагностики.',
-            main_plugin_missing: 'Основной плагин ByLampa ↔ Simkl не загружен или не предоставляет API.',
-            main_plugin_search_api_missing: 'Обновите основной плагин ByLampa ↔ Simkl до v0.2.23: поиск Simkl AUTH V2 требует подключённый аккаунт.',
+            main_plugin_missing: 'Основной плагин Lampa ↔ Simkl не загружен или не предоставляет API.',
+            main_plugin_search_api_missing: 'Обновите основной плагин Lampa ↔ Simkl до v0.2.24: поиск Simkl AUTH V2 требует подключённый аккаунт.',
             card_missing: 'Не удалось получить карточку Lampa.',
             external_id_missing: 'У карточки нет поддерживаемого внешнего ID.',
             connect_first: 'Сначала подключите Simkl.',
@@ -124,6 +125,8 @@
             sync_issue_locally_hidden: 'Карточка скрыта локально.',
             sync_issue_upload_failed: 'Не удалось отправить в Simkl: {error}',
             sync_issue_import_failed: 'Не удалось добавить карточку в Lampa: {error}',
+            sync_issue_id_collision_kept: 'ID занят другой карточкой; текущая карточка оставлена по твоему выбору.',
+            sync_issue_id_collision_deferred: 'Конфликт ID отложен; повтори начальную синхронизацию и выбери действие.',
             sync_issue_unaccounted: 'Simkl не вернул результат для этой карточки.',
             sync_issue_conflict_update_not_found: 'Simkl не подтвердил изменение статуса на «В планах».',
             sync_issue_conflict_remove_failed: 'Не удалось убрать карточку из Lampa Watch Later: {error}',
@@ -142,6 +145,13 @@
             sync_conflict_apply: 'Применить решения',
             sync_conflict_cancel: 'Отмена',
             sync_conflict_choose_all: 'Сначала выбери решение для каждой карточки или примени массовый выбор.',
+            remote_id_collision_title: 'Конфликт ID карточек Lampa',
+            remote_id_collision_description: 'Обе карточки имеют одинаковый ID, но относятся к разным материалам. В одном списке Watch Later Lampa не может надёжно хранить обе. Можно заменить текущую карточку записью Simkl или оставить текущую и пропустить импорт.',
+            remote_id_collision_existing: 'Сейчас в Lampa Watch Later',
+            remote_id_collision_target: 'Карточка из Simkl',
+            remote_id_collision_replace: 'Заменить текущую',
+            remote_id_collision_keep: 'Оставить текущую',
+            remote_id_collision_later: 'Позже',
             sync_conflicts_cancelled: 'Начальная синхронизация отменена. Изменения не применялись.',
             initial_sync_name: 'Начальная синхронизация Watch Later',
             initial_sync_description: 'Однократно сопоставить Lampa Watch Later и Simkl Plan to Watch. Отсутствующие элементы будут добавлены в соответствующий список. Удаление записей в Simkl не выполняется.',
@@ -180,7 +190,7 @@
             button_loading: 'Загрузка…',
             button_connected: 'Simkl',
             context_menu_unavailable: 'В этой сборке Lampa недоступна регистрация контекстных меню.',
-            init_failed: 'Не удалось инициализировать ByLampa Simkl Watchlist: '
+            init_failed: 'Не удалось инициализировать Lampa Simkl Watchlist: '
         },
         en: {
             diagnostics_copied: 'Watchlist diagnostics copied. Paste the text into this chat.',
@@ -191,8 +201,8 @@
             diagnostics_export_description: 'Copy the log of Simkl status reads and updates. When an error occurs, send the copied text in chat. Tokens and authorization data are excluded.',
             diagnostics_clear_name: 'Clear Watchlist diagnostics',
             diagnostics_clear_description: 'Delete the stored diagnostics log.',
-            main_plugin_missing: 'The main ByLampa ↔ Simkl plugin is not loaded or does not expose its API.',
-            main_plugin_search_api_missing: 'Update the main ByLampa ↔ Simkl plugin to v0.2.23. Simkl AUTH V2 title search requires a connected account.',
+            main_plugin_missing: 'The main Lampa ↔ Simkl plugin is not loaded or does not expose its API.',
+            main_plugin_search_api_missing: 'Update the main Lampa ↔ Simkl plugin to v0.2.24. Simkl AUTH V2 title search requires a connected account.',
             card_missing: 'Could not retrieve the Lampa card.',
             external_id_missing: 'This card has no supported external ID.',
             connect_first: 'Connect Simkl first.',
@@ -251,6 +261,8 @@
             sync_issue_locally_hidden: 'The card is hidden locally.',
             sync_issue_upload_failed: 'Could not send to Simkl: {error}',
             sync_issue_import_failed: 'Could not add the card to Lampa: {error}',
+            sync_issue_id_collision_kept: 'The ID belongs to another card; you chose to keep the existing card.',
+            sync_issue_id_collision_deferred: 'The ID conflict was postponed; retry the initial sync and choose an action.',
             sync_issue_unaccounted: 'Simkl did not return a result for this card.',
             sync_issue_conflict_update_not_found: 'Simkl did not confirm the change to Plan to watch.',
             sync_issue_conflict_remove_failed: 'Could not remove the Lampa Watch Later card: {error}',
@@ -269,6 +281,13 @@
             sync_conflict_apply: 'Apply decisions',
             sync_conflict_cancel: 'Cancel',
             sync_conflict_choose_all: 'Choose a decision for each card or apply one choice to all cards first.',
+            remote_id_collision_title: 'Lampa card ID conflict',
+            remote_id_collision_description: 'These cards have the same numeric ID but represent different titles or media types. Lampa Watch Later cannot safely keep both under this ID. You can replace the current card with the Simkl item, or keep the current card and skip this import.',
+            remote_id_collision_existing: 'Currently in Lampa Watch Later',
+            remote_id_collision_target: 'From Simkl',
+            remote_id_collision_replace: 'Replace current card',
+            remote_id_collision_keep: 'Keep current card',
+            remote_id_collision_later: 'Later',
             sync_conflicts_cancelled: 'Initial sync cancelled. No changes were applied.',
             initial_sync_name: 'Initial Watch Later sync',
             initial_sync_description: 'Compare Lampa Watch Later with Simkl Plan to Watch once. Missing items are added to the corresponding list. No Simkl entries are deleted.',
@@ -307,7 +326,7 @@
             button_loading: 'Loading…',
             button_connected: 'Simkl',
             context_menu_unavailable: 'This Lampa build does not support context-menu registration.',
-            init_failed: 'Could not initialize ByLampa Simkl Watchlist: '
+            init_failed: 'Could not initialize Lampa Simkl Watchlist: '
         }
     };
 
@@ -460,7 +479,7 @@
         try {
             var method = level === 'WARN' || level === 'ERROR' ? 'warn' : 'info';
             if (window.console && typeof console[method] === 'function') {
-                console[method]('[ByLampa Simkl Watchlist]', event, entry.details);
+                console[method]('[Lampa Simkl Watchlist]', event, entry.details);
             }
         } catch (error) {}
     }
@@ -525,7 +544,7 @@
         });
 
         var payload = {
-            plugin: 'ByLampa Simkl Watchlist',
+            plugin: 'Lampa Simkl Watchlist',
             version: VERSION,
             exported_at: exportedAt,
             watch_later_snapshot: {
@@ -571,7 +590,7 @@
 
         api.addComponent({
             component: SETTINGS_COMPONENT,
-            name: 'ByLampa Simkl Watchlist',
+            name: 'Lampa Simkl Watchlist',
             icon: ''
         });
 
@@ -641,7 +660,7 @@
 
     function notify(message) {
         if (Lampa.Noty && typeof Lampa.Noty.show === 'function') Lampa.Noty.show(message);
-        else if (window.console && typeof console.log === 'function') console.log('[ByLampa Simkl Watchlist]', message);
+        else if (window.console && typeof console.log === 'function') console.log('[Lampa Simkl Watchlist]', message);
     }
 
     function getMainApi() {
@@ -775,13 +794,46 @@ function simklItemKey(entry) {
     }
 
 
-function simklIdsMatch(left, right) {
+function simklEntryCollection(entry) {
+        if (!isObject(entry)) return '';
+        if (entry.movie) return 'movies';
+        if (entry.show) return 'shows';
+        if (entry.anime) return 'anime';
+        return '';
+    }
+
+
+    function simklCardCollection(card, fallback) {
+        if (!isObject(card)) return fallback || '';
+        var mediaType = String(card.media_type || card.type || '').toLowerCase();
+        if (mediaType.indexOf('anime') >= 0 || mediaType.indexOf('аниме') >= 0) return 'anime';
+        if (mediaType.indexOf('movie') >= 0 || mediaType === 'film') return 'movies';
+        if (mediaType === 'tv' || mediaType.indexOf('series') >= 0 || mediaType === 'show') return 'shows';
+        if (card.original_name || card.first_air_date || card.number_of_seasons) return 'shows';
+        if (card.original_title || card.release_date) return 'movies';
+        return fallback || '';
+    }
+
+
+    function simklIdsMatch(left, right, leftCollection, rightCollection) {
         if (!isObject(left) || !isObject(right)) return false;
+        leftCollection = String(leftCollection || '');
+        rightCollection = String(rightCollection || '');
+        if (leftCollection && rightCollection && leftCollection !== rightCollection) return false;
+
         var keys = Object.keys(left);
         for (var i = 0; i < keys.length; i++) {
             var key = keys[i];
-            if (right[key] !== undefined && right[key] !== null &&
-                String(left[key]) === String(right[key])) return true;
+            if (right[key] === undefined || right[key] === null ||
+                String(left[key]) !== String(right[key])) continue;
+
+            // TMDB IDs occupy separate Movie and TV namespaces. Without a known,
+            // matching collection, a numeric TMDB equality is not an identity.
+            if (key === 'tmdb') {
+                if (leftCollection !== rightCollection ||
+                    (leftCollection !== 'movies' && leftCollection !== 'shows')) continue;
+            }
+            return true;
         }
         return false;
     }
@@ -812,7 +864,8 @@ function normalizeSimklMatchTitle(value) {
     function simklWatchlistEntryMatches(entry, target) {
         var media = entry && (entry.movie || entry.show || entry.anime);
         if (!media) return false;
-        if (simklIdsMatch(media.ids || {}, target.item && target.item.ids || {})) return true;
+        if (simklEntryCollection(entry) !== target.collection) return false;
+        if (simklIdsMatch(media.ids || {}, target.item && target.item.ids || {}, simklEntryCollection(entry), target.collection)) return true;
         return simklTitleYearMatches(media, target);
     }
 
@@ -1068,13 +1121,13 @@ function removeSimklPlanToWatchFromLampa(target) {
                 var sameCard = localCard && localCard.id !== null &&
                     typeof localCard.id !== 'undefined' &&
                     String(link.lampa_id) === String(localCard.id);
-                var sameIds = simklIdsMatch(link.ids || {}, matchIds);
+                var sameIds = simklIdsMatch(link.ids || {}, matchIds, link.collection || target.collection, target.collection);
                 if (sameCard || sameIds) delete state.links[key];
             });
 
             // This is a paired deletion, not a local hide. A later re-addition in
             // Simkl Plan to Watch is allowed to create a fresh Lampa card.
-            clearSimklFavoriteSuppression(state, matchIds);
+            clearSimklFavoriteSuppression(state, matchIds, target.collection);
             saveSimklFavoritesState(state);
         }
         catch (error) {
@@ -1488,7 +1541,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             var card = source[i];
             if (!isObject(card)) continue;
             if (!simklFavoriteCardTypeMatches(card, collection, media)) continue;
-            if (simklIdsMatch(media && media.ids || {}, cardIds(card))) {
+            if (simklIdsMatch(media && media.ids || {}, cardIds(card), collection, simklCardCollection(card, collection))) {
                 var existingIds = cardIds(card);
                 var sharedIds = Object.keys(media && media.ids || {}).filter(function (key) {
                     return existingIds[key] !== null && typeof existingIds[key] !== 'undefined' &&
@@ -1522,8 +1575,8 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             }) || null;
         }
         var simklIds = match && match.media && match.media.ids || {};
-        var existingHasIdMatch = Boolean(linkedCard && simklIdsMatch(simklIds, cardIds(linkedCard)));
-        var targetHasIdMatch = simklIdsMatch(simklIds, target.item && target.item.ids || {});
+        var existingHasIdMatch = Boolean(linkedCard && simklIdsMatch(simklIds, cardIds(linkedCard), match.collection, simklCardCollection(linkedCard, match.collection)));
+        var targetHasIdMatch = simklIdsMatch(simklIds, target.item && target.item.ids || {}, match.collection, target.collection);
         if (existing && (existingHasIdMatch || !targetHasIdMatch)) return;
         state.links[key] = {
             collection: match.collection,
@@ -1545,8 +1598,9 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             var card = source[i];
             if (!isObject(card)) continue;
             var sameLampaId = link.lampa_id !== null && typeof link.lampa_id !== 'undefined' &&
-                String(card.id) === String(link.lampa_id);
-            var sameExternalIds = simklIdsMatch(link.ids || {}, cardIds(card));
+                String(card.id) === String(link.lampa_id) &&
+                simklCardCollection(card, link.collection) === link.collection;
+            var sameExternalIds = simklIdsMatch(link.ids || {}, cardIds(card), link.collection, simklCardCollection(card, link.collection));
             if (!sameLampaId && !sameExternalIds) continue;
             // Non-imported links were created from an existing local card (or an
             // explicit initial-sync match). Preserve that trusted association.
@@ -1568,7 +1622,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         if (!Object.keys(normalizedIds).length) return;
 
         state.suppressed = state.suppressed.filter(function (record) {
-            return !simklIdsMatch(record && record.ids || {}, normalizedIds);
+            return !simklIdsMatch(record && record.ids || {}, normalizedIds, record && record.collection, collection);
         });
         state.suppressed.push({
             collection: collection || '',
@@ -1578,16 +1632,16 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
-    function isSimklFavoriteSuppressed(state, media) {
+    function isSimklFavoriteSuppressed(state, media, collection) {
         return state.suppressed.some(function (record) {
-            return simklIdsMatch(record && record.ids || {}, media && media.ids || {});
+            return simklIdsMatch(record && record.ids || {}, media && media.ids || {}, record && record.collection, collection);
         });
     }
 
 
-    function clearSimklFavoriteSuppression(state, ids) {
+    function clearSimklFavoriteSuppression(state, ids, collection) {
         state.suppressed = state.suppressed.filter(function (record) {
-            return !simklIdsMatch(record && record.ids || {}, ids || {});
+            return !simklIdsMatch(record && record.ids || {}, ids || {}, record && record.collection, collection);
         });
     }
 
@@ -1876,23 +1930,120 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
 
     function favoriteMutationIsApplied(pending) {
-        var exists = favoriteCards().some(function (item) {
+        var cards = favoriteCards();
+        var expectedCollection = simklCardCollection(pending.card);
+        var exists = cards.some(function (item) {
             return item && String(item.id) === pending.cardId &&
+                simklCardCollection(item, expectedCollection) === expectedCollection &&
                 favoriteTitleAndYearMatch(pending.card, item);
         });
-        return pending.method === 'add' ? exists : !exists;
+        if (pending.method !== 'add') return !exists;
+        return exists && !findFavoriteCardIdCollision(pending.card, cards);
     }
 
 
     function findFavoriteCardIdCollision(expectedCard, cards) {
         if (!expectedCard || expectedCard.id === null || typeof expectedCard.id === 'undefined') return null;
         var source = Array.isArray(cards) ? cards : favoriteCards();
+        var expectedCollection = simklCardCollection(expectedCard);
         for (var i = 0; i < source.length; i++) {
             var candidate = source[i];
             if (!candidate || String(candidate.id) !== String(expectedCard.id)) continue;
-            if (!favoriteTitleAndYearMatch(expectedCard, candidate)) return candidate;
+            if (simklCardCollection(candidate, expectedCollection) !== expectedCollection ||
+                !favoriteTitleAndYearMatch(expectedCard, candidate)) return candidate;
         }
         return null;
+    }
+
+
+    function remoteCollisionCardTitle(card) {
+        var title = cleanString(card && (card.title || card.name || card.original_title || card.original_name || ''), 180);
+        var year = mediaYear(card);
+        return title + (year ? ' (' + year + ')' : '');
+    }
+
+
+    function queueRemoteFavoriteIdCollisionDialog(expectedCard, existingCard) {
+        var result = remoteCollisionDialogQueue.then(function () {
+            return showRemoteFavoriteIdCollisionDialog(expectedCard, existingCard);
+        });
+        remoteCollisionDialogQueue = result.then(function () {}, function () {});
+        return result;
+    }
+
+
+    function showRemoteFavoriteIdCollisionDialog(expectedCard, existingCard) {
+        if (!Lampa.Modal || typeof Lampa.Modal.open !== 'function') return Promise.resolve('later');
+
+        return new Promise(function (resolve) {
+            var settled = false;
+            var returnController = currentControllerName() || 'content';
+            var html = '<div class="lampa-simkl-id-conflict" style="line-height:1.45;padding:4px 2px;">';
+            html += '<p>' + escapeHtml(tr('remote_id_collision_description')) + '</p>';
+            html += '<p><strong>' + escapeHtml(tr('remote_id_collision_existing')) + ':</strong><br>' +
+                escapeHtml(remoteCollisionCardTitle(existingCard)) + '</p>';
+            html += '<p><strong>' + escapeHtml(tr('remote_id_collision_target')) + ':</strong><br>' +
+                escapeHtml(remoteCollisionCardTitle(expectedCard)) + '</p></div>';
+
+            function finish(choice) {
+                if (settled) return;
+                settled = true;
+                closeModalAndRestoreController(returnController);
+                resolve(choice);
+            }
+
+            try {
+                Lampa.Modal.open({
+                    title: tr('remote_id_collision_title'),
+                    html: $(html),
+                    size: 'medium',
+                    mask: true,
+                    buttons_position: 'outside',
+                    buttons: [{
+                        name: tr('remote_id_collision_replace'),
+                        onSelect: function () { finish('replace'); }
+                    }, {
+                        name: tr('remote_id_collision_keep'),
+                        onSelect: function () { finish('keep'); }
+                    }, {
+                        name: tr('remote_id_collision_later'),
+                        onSelect: function () { finish('later'); }
+                    }],
+                    onBack: function () { finish('later'); }
+                });
+                logEvent('WARN', 'favorites.remote_plan_to_watch_collision_dialog_opened', {
+                    target: favoriteCardDiagnostics(expectedCard),
+                    existing: favoriteCardDiagnostics(existingCard)
+                });
+            }
+            catch (error) {
+                logEvent('WARN', 'favorites.remote_plan_to_watch_collision_dialog_failed', errorDetails(error));
+                finish('later');
+            }
+        });
+    }
+
+
+    function replaceFavoriteCardConfirmed(existingCard, replacementCard) {
+        return favoriteMutationConfirmed('remove', existingCard).then(function () {
+            return favoriteMutationConfirmed('add', replacementCard).catch(function (addError) {
+                return favoriteMutationConfirmed('remove', replacementCard).catch(function () {})
+                    .then(function () {
+                        return favoriteMutationConfirmed('add', existingCard);
+                    }).then(function () {
+                        var restoredError = new Error('Replacement failed; the previous Lampa card was restored: ' +
+                            cleanString(addError && addError.message || addError, 220));
+                        restoredError.replacementRestored = true;
+                        throw restoredError;
+                    }, function (restoreError) {
+                        var rollbackError = new Error('Replacement failed and the previous Lampa card could not be restored. Replacement: ' +
+                            cleanString(addError && addError.message || addError, 180) + '; restore: ' +
+                            cleanString(restoreError && restoreError.message || restoreError, 180));
+                        rollbackError.rollbackFailed = true;
+                        throw rollbackError;
+                    });
+            });
+        });
     }
 
 
@@ -2366,7 +2517,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 target.item.ids
             );
 
-            clearSimklFavoriteSuppression(state, resolvedIds);
+            clearSimklFavoriteSuppression(state, resolvedIds, target.collection);
 
             var preferredKey = cachedMatch
                 ? simklFavoriteKey(cachedMatch.collection, cachedMatch.entry)
@@ -2376,12 +2527,12 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
             Object.keys(state.links).forEach(function (key) {
                 var link = state.links[key];
-                if (!link) return;
+                if (!link || (link.collection && link.collection !== target.collection)) return;
 
                 var sameCard = localCard && localCard.id !== null &&
                     typeof localCard.id !== 'undefined' &&
                     String(link.lampa_id) === String(localCard.id);
-                var sameIds = simklIdsMatch(link.ids || {}, resolvedIds);
+                var sameIds = simklIdsMatch(link.ids || {}, resolvedIds, link.collection || target.collection, target.collection);
                 if (!sameCard && !sameIds) return;
 
                 if (!matchedLinkKey) matchedLinkKey = key;
@@ -2435,7 +2586,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
         for (var i = 0; i < rows.length; i++) {
             var ids = responseItemIds(rows[i]);
-            if (simklIdsMatch(ids, target.item.ids)) return ids;
+            if (simklIdsMatch(ids, target.item.ids, target.collection, target.collection)) return ids;
         }
         return rows.length === 1 ? responseItemIds(rows[0]) : null;
     }
@@ -2475,7 +2626,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             return items.some(function (entry) {
                 if (!entry || entry.status !== 'plantowatch') return false;
                 var media = simklFavoriteMedia(entry);
-                if (!media || !isObject(media.ids) || isSimklFavoriteSuppressed(state, media)) return false;
+                if (!media || !isObject(media.ids) || isSimklFavoriteSuppressed(state, media, collection)) return false;
                 return !findSimklFavoriteCard(media, collection, cards);
             });
         });
@@ -2739,10 +2890,10 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     }
 
 
-    function findRemoteEntryForLink(link, items) {
+    function findRemoteEntryForLink(link, items, collection) {
         for (var i = 0; Array.isArray(items) && i < items.length; i++) {
             var media = simklFavoriteMedia(items[i]);
-            if (media && simklIdsMatch(media.ids || {}, link && link.ids || {})) return items[i];
+            if (media && simklIdsMatch(media.ids || {}, link && link.ids || {}, collection, link && link.collection || collection)) return items[i];
         }
         return null;
     }
@@ -2761,7 +2912,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             if (!link || !remoteLinkCollectionMatches(existingKey, link, collection)) return;
             var sameCard = card && card.id !== null && typeof card.id !== 'undefined' &&
                 String(link.lampa_id) === String(card.id);
-            var sameIds = simklIdsMatch(link.ids || {}, ids);
+            var sameIds = simklIdsMatch(link.ids || {}, ids, link.collection || collection, collection);
             if (!sameCard && !sameIds) return;
             if (existingKey === key) previousImported = link.imported === true;
             else duplicateKeys.push(existingKey);
@@ -2786,7 +2937,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         linkKeys.forEach(function (key) {
             var link = state.links[key];
             if (!remoteLinkCollectionMatches(key, link, collection)) return;
-            var currentEntry = findRemoteEntryForLink(link, items);
+            var currentEntry = findRemoteEntryForLink(link, items, collection);
             if (currentEntry && currentEntry.status === 'plantowatch') return;
 
             var linkedCard = findSimklFavoriteCardByLink(link, cards, currentEntry && simklFavoriteMedia(currentEntry));
@@ -2828,7 +2979,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
                 var media = simklFavoriteMedia(entry);
                 if (!media || !isObject(media.ids)) return;
-                if (isSimklFavoriteSuppressed(state, media)) {
+                if (isSimklFavoriteSuppressed(state, media, collection)) {
                     logEvent('DEBUG', 'favorites.remote_plan_to_watch_suppressed', {
                         collection: collection,
                         ids: copySimklIds(media.ids)
@@ -2848,7 +2999,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 Object.keys(state.links).some(function (linkKey) {
                     var link = state.links[linkKey];
                     if (!remoteLinkCollectionMatches(linkKey, link, collection)) return false;
-                    if (linkKey !== expectedLinkKey && !simklIdsMatch(link.ids || {}, media.ids || {})) return false;
+                    if (linkKey !== expectedLinkKey && !simklIdsMatch(link.ids || {}, media.ids || {}, link.collection || collection, collection)) return false;
                     linkedCard = findSimklFavoriteCardByLink(link, favoriteCards(), media);
                     if (linkedCard) {
                         linkedImported = link.imported === true;
@@ -2883,7 +3034,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                             var link = state.links[linkKey];
                             if (!link || !remoteLinkCollectionMatches(linkKey, link, collection)) return;
                             if (String(link.lampa_id) === String(idCollision.id) &&
-                                simklIdsMatch(link.ids || {}, media.ids || {})) {
+                                simklIdsMatch(link.ids || {}, media.ids || {}, link.collection || collection, collection)) {
                                 delete state.links[linkKey];
                                 invalidatedLinks.push(linkKey);
                             }
@@ -2896,7 +3047,52 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                             existing: favoriteCardDiagnostics(idCollision),
                             invalidated_links: invalidatedLinks
                         });
-                        return;
+                        return queueRemoteFavoriteIdCollisionDialog(card, idCollision).then(function (choice) {
+                            if (choice === 'keep') {
+                                addSimklFavoriteSuppression(state, collection, media.ids, true);
+                                saveSimklFavoritesState(state);
+                                summary.skipped++;
+                                logEvent('INFO', 'favorites.remote_plan_to_watch_collision_kept', {
+                                    collection: collection,
+                                    simkl_id: simklItemKey(entry),
+                                    kept: favoriteCardDiagnostics(idCollision),
+                                    skipped: favoriteCardDiagnostics(card)
+                                });
+                                return;
+                            }
+                            if (choice !== 'replace') {
+                                summary.failed++;
+                                remoteWatchlistSyncState.pending = true;
+                                logEvent('INFO', 'favorites.remote_plan_to_watch_collision_deferred', {
+                                    collection: collection,
+                                    simkl_id: simklItemKey(entry),
+                                    choice: 'later'
+                                });
+                                return;
+                            }
+
+                            return replaceFavoriteCardConfirmed(idCollision, card).then(function () {
+                                saveRemoteSimklFavoriteLink(state, collection, entry, card, true);
+                                summary.added++;
+                                logEvent('INFO', 'favorites.remote_plan_to_watch_collision_replaced', {
+                                    collection: collection,
+                                    simkl_id: simklItemKey(entry),
+                                    replaced: favoriteCardDiagnostics(idCollision),
+                                    imported: favoriteCardDiagnostics(card)
+                                });
+                            }).catch(function (replaceError) {
+                                summary.failed++;
+                                remoteWatchlistSyncState.pending = true;
+                                logEvent('ERROR', 'favorites.remote_plan_to_watch_collision_replace_failed', {
+                                    collection: collection,
+                                    simkl_id: simklItemKey(entry),
+                                    replacement_restored: replaceError && replaceError.replacementRestored === true,
+                                    rollback_failed: replaceError && replaceError.rollbackFailed === true,
+                                    error: errorDetails(replaceError)
+                                });
+                                notify(cleanString(replaceError && replaceError.message || replaceError, 240));
+                            });
+                        });
                     }
 
                     var cardDiagnostics = favoriteCardDiagnostics(card);
@@ -3352,7 +3548,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             [tr('sync_result_failed_count'), summary.failed || 0]
         ];
         var lines = [
-            'ByLampa Simkl Watchlist v' + VERSION,
+            'Lampa Simkl Watchlist v' + VERSION,
             new Date().toISOString(),
             '',
             rows.map(function (row) { return row[0] + ': ' + row[1]; }).join('\n')
@@ -3753,9 +3949,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     var ids = responseItemIds(entry);
                     var responseMedia = entry && (entry.movie || entry.show || entry.anime || entry);
                     var target = targets.find(function (candidate) {
-                        return candidate.collection === collection && simklIdsMatch(candidate.item.ids, ids);
-                    }) || targets.find(function (candidate) {
-                        return simklIdsMatch(candidate.item.ids, ids);
+                        return candidate.collection === collection && simklIdsMatch(candidate.item.ids, ids, candidate.collection, collection);
                     }) || targets.find(function (candidate) {
                         return candidate.collection === collection && simklTitleYearMatches(responseMedia, candidate);
                     });
@@ -3788,7 +3982,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                     var hasNotFound = ['movies', 'shows', 'anime'].some(function (collection) {
                         var entries = Array.isArray(result.not_found[collection]) ? result.not_found[collection] : [];
                         return entries.some(function (entry) {
-                            return simklIdsMatch(target.item.ids, responseItemIds(entry));
+                            return target.collection === collection && simklIdsMatch(target.item.ids, responseItemIds(entry), target.collection, collection);
                         });
                     });
                     if (!hasNotFound) {
@@ -4187,7 +4381,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 target.card = card;
                 target.diagnostic = favoriteCardDiagnostic(card);
                 if (!localTargets.some(function (item) {
-                    return simklIdsMatch(item.item.ids, target.item.ids);
+                    return item.collection === target.collection && simklIdsMatch(item.item.ids, target.item.ids, item.collection, target.collection);
                 })) {
                     localTargets.push(target);
                 }
@@ -4326,7 +4520,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                             favoriteMutation('remove', conflict.target.card);
                             Object.keys(state.links).forEach(function (key) {
                                 var link = state.links[key];
-                                if (link && simklIdsMatch(link.ids || {}, conflictIds)) delete state.links[key];
+                                if (link && link.collection === conflict.collection && simklIdsMatch(link.ids || {}, conflictIds, link.collection, conflict.collection)) delete state.links[key];
                             });
                             summary.conflicts_to_simkl++;
                             logEvent('INFO', 'favorites.initial_sync_conflict_resolved', {
@@ -4395,7 +4589,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                         return;
                     }
 
-                    if (isSimklFavoriteSuppressed(state, item.media)) {
+                    if (isSimklFavoriteSuppressed(state, item.media, item.collection)) {
                         summary.skipped++;
                         var suppressedTitle = cleanString(item.media.title || item.media.name || '', 180);
                         issues.push({
@@ -4427,6 +4621,75 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                                 imported: false
                             };
                             return;
+                        }
+
+                        var idCollision = findFavoriteCardIdCollision(card, favoriteCards());
+                        if (idCollision) {
+                            return queueRemoteFavoriteIdCollisionDialog(card, idCollision).then(function (choice) {
+                                if (choice === 'keep') {
+                                    addSimklFavoriteSuppression(state, item.collection, item.media.ids, true);
+                                    summary.skipped++;
+                                    issues.push({
+                                        title: cleanString(item.media.title || item.media.name || '', 180),
+                                        year: parseInteger(item.media.year) || undefined,
+                                        reason: tr('sync_issue_id_collision_kept')
+                                    });
+                                    logEvent('INFO', 'favorites.initial_sync_id_collision_kept', {
+                                        collection: item.collection,
+                                        simkl_id: simklItemKey(item.entry),
+                                        existing: favoriteCardDiagnostics(idCollision),
+                                        skipped: favoriteCardDiagnostics(card)
+                                    });
+                                    return;
+                                }
+                                if (choice !== 'replace') {
+                                    summary.failed++;
+                                    summary.skipped++;
+                                    issues.push({
+                                        title: cleanString(item.media.title || item.media.name || '', 180),
+                                        year: parseInteger(item.media.year) || undefined,
+                                        reason: tr('sync_issue_id_collision_deferred')
+                                    });
+                                    logEvent('WARN', 'favorites.initial_sync_id_collision_deferred', {
+                                        collection: item.collection,
+                                        simkl_id: simklItemKey(item.entry),
+                                        existing: favoriteCardDiagnostics(idCollision),
+                                        target: favoriteCardDiagnostics(card)
+                                    });
+                                    return;
+                                }
+
+                                return replaceFavoriteCardConfirmed(idCollision, card).then(function () {
+                                    state.links[item.key] = {
+                                        collection: item.collection,
+                                        ids: copySimklIds(item.media.ids),
+                                        lampa_id: card.id,
+                                        imported: true
+                                    };
+                                    summary.imported++;
+                                    logEvent('INFO', 'favorites.initial_sync_id_collision_replaced', {
+                                        collection: item.collection,
+                                        simkl_id: simklItemKey(item.entry),
+                                        replaced: favoriteCardDiagnostics(idCollision),
+                                        imported: favoriteCardDiagnostics(card)
+                                    });
+                                }).catch(function (replaceError) {
+                                    summary.failed++;
+                                    summary.skipped++;
+                                    issues.push({
+                                        title: cleanString(item.media.title || item.media.name || '', 180),
+                                        year: parseInteger(item.media.year) || undefined,
+                                        reason: tr('sync_issue_import_failed').replace('{error}', cleanString(replaceError && replaceError.message || replaceError, 180))
+                                    });
+                                    logEvent('ERROR', 'favorites.initial_sync_id_collision_replace_failed', {
+                                        collection: item.collection,
+                                        simkl_id: simklItemKey(item.entry),
+                                        replacement_restored: replaceError && replaceError.replacementRestored === true,
+                                        rollback_failed: replaceError && replaceError.rollbackFailed === true,
+                                        error: errorDetails(replaceError)
+                                    });
+                                });
+                            });
                         }
 
                         favoriteMutation('add', card);
@@ -4556,7 +4819,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
 
         try {
             var state = simklFavoritesState();
-            clearSimklFavoriteSuppression(state, target.item.ids);
+            clearSimklFavoriteSuppression(state, target.item.ids, target.collection);
             saveSimklFavoritesState(state);
         }
         catch (error) {}
@@ -4618,11 +4881,11 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         var removedLinks = [];
         Object.keys(state.links).forEach(function (key) {
             var link = state.links[key];
-            if (!link) return;
+            if (!link || (link.collection && link.collection !== target.collection)) return;
             var sameCard = link.lampa_id !== null &&
                 typeof link.lampa_id !== 'undefined' &&
                 String(link.lampa_id) === String(event.card && event.card.id);
-            var sameIds = simklIdsMatch(link.ids || {}, target.item.ids);
+            var sameIds = simklIdsMatch(link.ids || {}, target.item.ids, link.collection || target.collection, target.collection);
             if (sameCard || sameIds) {
                 active = true;
                 addSimklFavoriteSuppression(state, link.collection, link.ids, true);

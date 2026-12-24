@@ -1,16 +1,16 @@
 /*
- * @name ByLampa History Extractor v0.2.5
+ * @name Lampa History Extractor v0.2.6
  * @description Read-only export of Lampa Timeline, local/CUB history and profile data.
- * @version 0.2.5
+ * @version 0.2.6
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.2.5';
+    var VERSION = '0.2.6';
     var READY_FLAG = '__bylampa_history_extractor_instance';
     var APP_COMPONENT = 'bylampa_history_extractor_v024';
     var PLUGIN_REPO_MARKER = 'twoulted5-netizen.github.io/bylampa-simkl';
-    var PLUGIN_FILE_MARKER = 'bylampa-timeline-diagnostics.js';
+    var PLUGIN_FILE_MARKER = 'lampa-history-extractor.js';
     var MAX_HISTORY_PAGES = 500;
     var LOCAL_HISTORY_KEYS = ['favorite', 'online_view', 'torrents_view', 'online_watched_last', 'online_last_balanser'];
     var HISTORY_GROUPS = ['history', 'viewed'];
@@ -37,9 +37,9 @@
             export_started: 'Собираю нативные данные Lampa. История не изменяется.',
             export_complete: 'Экспорт готов: Timeline — {timeline} записей; профилей — {profiles}; локальных хранилищ — {stores}; карточек с совпадениями — {cards}; JSON — {size} КБ.',
             export_failed: 'Не удалось собрать историю Lampa: {error}',
-            init_failed: 'Ошибка ByLampa History Extractor: {error}',
+            init_failed: 'Ошибка Lampa History Extractor: {error}',
             settings_api_unavailable: 'SettingsApi недоступен в этой сборке Lampa.',
-            plugin_name: 'ByLampa — Экспорт истории v{version}'
+            plugin_name: 'Lampa — Экспорт истории v{version}'
         },
         en: {
             cache_keys_unavailable: 'Lampa.Cache.getData() is unavailable; IndexedDB reserve keys cannot be enumerated.',
@@ -62,9 +62,9 @@
             export_started: 'Collecting native Lampa data. Viewing history will not be modified.',
             export_complete: 'Export complete: Timeline entries — {timeline}; profiles — {profiles}; local stores — {stores}; matched cards — {cards}; JSON — {size} KB.',
             export_failed: 'Could not collect Lampa history: {error}',
-            init_failed: 'ByLampa History Extractor error: {error}',
+            init_failed: 'Lampa History Extractor error: {error}',
             settings_api_unavailable: 'SettingsApi is unavailable in this Lampa build.',
-            plugin_name: 'ByLampa History Extractor v{version}'
+            plugin_name: 'Lampa History Extractor v{version}'
         }
     };
 
@@ -214,7 +214,7 @@
         var stamp = new Date().toISOString().replace(/[:.]/g, '-');
 
         link.href = url;
-        link.download = 'bylampa-history-' + stamp + '.json';
+        link.download = 'lampa-history-' + stamp + '.json';
         link.style.display = 'none';
         document.body.appendChild(link);
         link.click();

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const file = path.resolve(process.argv[2] || 'ByLampa-Simkl.js');
+const file = path.resolve(process.argv[2] || 'Lampa-Simkl.js');
 const source = fs.readFileSync(file, 'utf8');
 
 function extractObject(marker) {

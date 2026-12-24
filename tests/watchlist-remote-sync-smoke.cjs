@@ -26,7 +26,7 @@ function bus() {
     };
 }
 
-async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision, identityMismatch, cubStaleUpdate) {
+async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCache, cubLimited, idCollision, identityMismatch, cubStaleUpdate, replaceFailure) {
     const versionHeader = source.match(/@version\s+([^\s*]+)/);
     const versionRuntime = source.match(/var VERSION = '([^']+)';/);
     assert.ok(versionHeader && versionRuntime, 'Version metadata is missing');
@@ -147,6 +147,7 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     let playerData = null;
     let favoriteAddCount = 0;
     let favoriteRemoveCount = 0;
+    let failGhostAddOnce = Boolean(identityMismatch && replaceFailure);
 
     function testSetTimeout(callback, delay) {
         if (delay === 1200000 || delay === 1800 || delay === 5000 || delay === 15000) {
@@ -314,6 +315,10 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         },
         add(type, card) {
             assert.equal(type, 'wath');
+            if (failGhostAddOnce && card && card.title === 'Ghost in the Shell 2.0') {
+                failGhostAddOnce = false;
+                throw new Error('Simulated Lampa add failure for rollback test');
+            }
             favoriteListener.send('add', { where: type, card });
             if (!cubSync) {
                 if (!laterCards.some(item => String(item.id) === String(card.id))) {
@@ -439,7 +444,18 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         Noty: { show() {} },
         Select: { show() {} },
         Controller: { enabled() { return { name: 'content' }; }, toggle() {} },
-        Modal: { open() {}, close() {} }
+        Modal: {
+            open(options) {
+                const wanted = identityMismatch ? 'replace' : (idCollision ? 'keep' : 'later');
+                const labels = locale === 'ru_RU'
+                    ? { replace: 'Заменить текущую', keep: 'Оставить текущую', later: 'Позже' }
+                    : { replace: 'Replace current card', keep: 'Keep current card', later: 'Later' };
+                const button = (options && options.buttons || []).find(item => item.name === labels[wanted]);
+                if (button) button.onSelect();
+                else if (options && typeof options.onBack === 'function') options.onBack();
+            },
+            close() {}
+        }
     };
 
     const mainPlugin = {
@@ -544,20 +560,38 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         assert.equal(apiCalls.some(call => /^\/sync\/all-items\/(shows|movies|anime)$/.test(call.path)), false,
             'Delta sync must not download three separate full collection lists');
     }
+    if (identityMismatch && replaceFailure) {
+        assert.equal(tmdbCalls.join(','), 'movie/14092,tv/14092');
+        assert.equal(favoriteAddCount, 1, 'A failed replacement must attempt to restore the previous Lampa card');
+        assert.equal(favoriteRemoveCount, 1, 'The conflicting card must be removed before replacement');
+        assert.equal(laterCards.length, 1);
+        assert.equal(laterCards[0].title, 'The Alan Titchmarsh Show',
+            'When adding the Simkl card fails, the original Lampa card must be restored');
+        const mismatchEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
+        const failedReplacement = mismatchEvents.find(item => item.event === 'favorites.remote_plan_to_watch_collision_replace_failed');
+        assert.ok(failedReplacement, 'The failed replacement must be logged');
+        assert.equal(failedReplacement.details.replacement_restored, true);
+        assert.equal(failedReplacement.details.rollback_failed, false);
+        return { locale, version: versionRuntime[1], collisionReplacementRollbackVerified: true };
+    }
+
     if (identityMismatch) {
         assert.equal(tmdbCalls.join(','), 'movie/14092,tv/14092');
-        assert.equal(favoriteAddCount, 0, 'Ghost in the Shell must not overwrite the existing numeric-ID collision');
-        assert.equal(laterCards.length, 1, 'The unrelated Alan Titchmarsh card must remain unchanged');
-        assert.equal(laterCards[0].title, 'The Alan Titchmarsh Show');
-        assert.equal(cubApiCalls.length, 0, 'The TMDB numeric-ID collision must be rejected before writing to CUB');
+        assert.equal(favoriteAddCount, 1, 'Choosing replacement must add the resolved Ghost in the Shell card');
+        assert.equal(favoriteRemoveCount, 1, 'Choosing replacement must remove only the conflicting Lampa card first');
+        assert.equal(laterCards.length, 1, 'Watch Later must contain exactly one card for the colliding numeric ID');
+        assert.equal(laterCards[0].title, 'Ghost in the Shell 2.0');
+        assert.equal(cubApiCalls.length, 0, 'The local replacement test must not make CUB requests');
         const mismatchEvents = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
         const mismatchText = JSON.stringify(mismatchEvents);
         assert.ok(mismatchText.includes('favorites.remote_plan_to_watch_id_collision'),
             'A movie/TV numeric-ID collision must be recorded explicitly');
+        assert.ok(mismatchText.includes('favorites.remote_plan_to_watch_collision_replaced'),
+            'The explicit replacement choice must be recorded');
         assert.ok(mismatchText.includes('Ghost in the Shell 2.0'));
         assert.ok(mismatchText.includes('The Alan Titchmarsh Show'));
         assert.ok(mismatchText.includes('tt1260502'), 'The movie endpoint must be selected by the matching IMDb ID');
-        return { locale, version: versionRuntime[1], animeMovieTvIdCollisionProtected: true };
+        return { locale, version: versionRuntime[1], animeMovieTvIdCollisionResolvedByExplicitReplacement: true };
     }
 
     if (idCollision) {
@@ -565,11 +599,17 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         assert.equal(favoriteAddCount, 0, 'An ID collision must not overwrite the existing Lampa card');
         assert.equal(laterCards.length, 1);
         assert.equal(laterCards[0].title, 'Unrelated Existing Movie');
-        assert.equal(cubApiCalls.length, 0, 'An ID collision must be rejected before writing to CUB');
+        assert.equal(cubApiCalls.length, 0, 'Keeping the existing card must not write to CUB');
         const events = values.get('bylampa_simkl_watchlist_diagnostics_v1') || [];
-        assert.ok(JSON.stringify(events).includes('favorites.remote_plan_to_watch_id_collision'),
+        const eventText = JSON.stringify(events);
+        assert.ok(eventText.includes('favorites.remote_plan_to_watch_id_collision'),
             'An ID collision must be recorded in diagnostics');
-        return { locale, version: versionRuntime[1], conflictingCardProtected: true };
+        assert.ok(eventText.includes('favorites.remote_plan_to_watch_collision_kept'),
+            'The explicit keep choice must be recorded');
+        const syncState = values.get('bylampa_simkl_favorites_sync_v1');
+        assert.ok(syncState.suppressed.some(item => item.collection === 'movies' && String(item.ids.tmdb) === '9002'),
+            'Keeping the current card must suppress repeated imports of this Simkl item');
+        return { locale, version: versionRuntime[1], conflictingCardKeptAndImportSuppressed: true };
     }
 
     assert.deepEqual(tmdbCalls, ['movie/9002']);
@@ -738,11 +778,13 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         runScenario('en-US', false, true, false, false, true),
         runScenario('en-US', false, false, false, false, false, true),
         runScenario('en-US', false, false, false, false, false, false, true),
+        runScenario('ru_RU', false, false, false, false, false, false, true),
+        runScenario('en-US', false, false, false, false, false, false, true, false, true),
         runScenario('en-US', false, true, false, false, false, false, false, true)
     ]);
     process.stdout.write('Watchlist remote sync smoke tests passed: ' +
         results.map(result => result.locale + ' v' + result.version + (result.oneTimeUpgradeBootstrap ? ' (upgrade bootstrap)' : '')).join(', ') +
-        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure and limited-response diagnostics, response bookmark details, CUB stale-update recovery through a full Lampa dump, Movie/TV namespace collision protection, cached import retry without activity changes, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
+        '. Activities-only polling during playback, deferred delta/import or one-time upgrade baseline, asynchronous CUB success/failure and limited-response diagnostics, response bookmark details, CUB stale-update recovery through a full Lampa dump, Movie/TV namespace collision detection, explicit replace/keep choices and rollback, cached import retry without activity changes, remote status changes, Simkl library deletion, local suppression, and no echo to Simkl verified.\n');
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;
