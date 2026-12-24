@@ -84,7 +84,7 @@ Simkl's scrobble payload differs by media identity:
 - Anime-native identifiers may use Simkl's anime payload with absolute episode numbering.
 - Missing episode coordinates for a series are not guessed.
 
-New shows can optionally be added to Watching.
+New shows can optionally be added to Watching independently of playback-progress scrobbling. Prefer the Lampa player start payload over a potentially stale Player.playdata() snapshot. If episode coordinates are unavailable, add an identified show to Watching without fabricating a scrobble episode.
 
 ## Watchlist and local ownership
 

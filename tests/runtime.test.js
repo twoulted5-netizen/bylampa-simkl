@@ -2070,6 +2070,139 @@ test('Explicit Lampa-wins initial-sync decision force-moves an existing Simkl re
 });
 
 
+test('Lampa playback adapter prefers the live Player start payload over stale Player.playdata', async () => {
+  const { createPlaybackAdapter } = await import('../src/lampa/playback-adapter.js');
+  const playerHandlers = new Map();
+  const videoHandlers = new Map();
+  const stale = { card: { title: 'Old episode' }, fields: { season: 1, episode: 1 } };
+  const current = { card: { title: 'Current episode' }, fields: { season: 4, episode: 9 } };
+  const Lampa = {
+    Player: {
+      listener: {
+        follow(name, handler) { playerHandlers.set(name, handler); },
+        remove() {}
+      },
+      playdata: () => stale
+    },
+    PlayerVideo: {
+      listener: {
+        follow(name, handler) { videoHandlers.set(name, handler); },
+        remove() {}
+      },
+      video: () => null
+    },
+    Activity: { active: () => null }
+  };
+  const playback = createPlaybackAdapter({ Lampa });
+  const events = [];
+  playback.onEvent((event) => events.push(event));
+  playback.start();
+  playerHandlers.get('start')(current);
+
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'player:start');
+  assert.equal(events[0].playdata, current);
+  assert.notEqual(events[0].playdata, stale);
+  playback.stop();
+});
+
+test('Player start payload drives episode scrobbling even when Player.playdata is stale', async () => {
+  const { createScrobblingFeature } = await import('../src/features/scrobbling/scrobbling.js');
+  const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
+  const playback = createFakePlayback();
+  const clock = createFakeClock();
+  const storage = createStorageAdapter(fakeStorage({ lampa_sync_scrobble_enabled: true }));
+  const cardContext = createCardContextAdapter();
+  const card = {
+    id: 321, source: 'tmdb', media_type: 'tv', title: 'Currently playing series',
+    first_air_date: '2024-01-01', ids: { tmdb: 321, tvdb: 654 }
+  };
+  cardContext.remember(card, { catalog: 'shows', source: 'tmdb' });
+  const calls = [];
+  const feature = createScrobblingFeature({
+    provider: {
+      isConnected: () => true,
+      request: async (method, path, body, options) => {
+        options?.onDispatch?.();
+        calls.push({ method, path, body });
+        return { action: 'scrobble_started' };
+      }
+    },
+    storage, playback, cardContext,
+    now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer
+  });
+  feature.start();
+
+  playback.emit({
+    type: 'player:start',
+    playdata: {
+      card,
+      fields: { season: 3, episode: 7, title: 'Episode title' }
+    },
+    activity: { movie: card, fields: { type: 'tv' } }
+  });
+  playback.emit({ type: 'video:play', details: { currentTime: 0, videoDuration: 1200, readyState: 3 } });
+  await clock.advance(3000);
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, '/scrobble/start?min_progress=80');
+  assert.deepEqual(calls[0].body.show.ids, { tmdb: 321, tvdb: 654 });
+  assert.deepEqual(calls[0].body.episode, { season: 3, number: 7, title: 'Episode title' });
+  feature.stop();
+});
+
+test('New series can be added to Watching when playback progress scrobbling is disabled', async () => {
+  const { createScrobblingFeature } = await import('../src/features/scrobbling/scrobbling.js');
+  const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
+  const playback = createFakePlayback();
+  const cardContext = createCardContextAdapter();
+  const card = {
+    id: 777, source: 'tmdb', media_type: 'tv', title: 'New series',
+    first_air_date: '2025-01-01', ids: { tmdb: 777 }
+  };
+  cardContext.remember(card, { catalog: 'shows', source: 'tmdb' });
+  const libraryCalls = [];
+  const providerCalls = [];
+  const storage = createStorageAdapter(fakeStorage({
+    lampa_sync_scrobble_enabled: false,
+    lampa_sync_auto_add_show_watching: true
+  }));
+  const feature = createScrobblingFeature({
+    provider: {
+      isConnected: () => true,
+      async request(method, path, body) {
+        providerCalls.push({ method, path, body });
+        return { added: { shows: 1 } };
+      }
+    },
+    library: {
+      async getCollections(collections) {
+        libraryCalls.push(collections);
+        return { shows: [], anime: [] };
+      },
+      invalidate() {}
+    },
+    storage, playback, cardContext
+  });
+  feature.start();
+  playback.emit({
+    type: 'player:start',
+    playdata: { card },
+    activity: { movie: card, fields: { type: 'tv' } }
+  });
+  playback.emit({ type: 'video:play', details: { currentTime: 0, videoDuration: 1200, readyState: 3 } });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(libraryCalls, [['shows', 'anime']]);
+  assert.equal(providerCalls.length, 1);
+  assert.equal(providerCalls[0].method, 'POST');
+  assert.equal(providerCalls[0].path, '/sync/add-to-list');
+  assert.deepEqual(providerCalls[0].body, { to: 'watching', shows: [{ ids: { tmdb: 777 } }] });
+  assert.equal(feature.getState().pendingCount, 0);
+  feature.stop();
+});
+
 test('Scrobbling does not duplicate Watching when an Anime series already exists in Simkl Anime', async () => {
   const { createScrobblingFeature } = await import('../src/features/scrobbling/scrobbling.js');
   const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
@@ -2334,8 +2467,8 @@ test('Lampa Sync settings entry includes the actual runtime version and an origi
   assert.match(SETTINGS_COMPONENT_ICON, /^<svg\b/);
   assert.match(SETTINGS_COMPONENT_ICON, /viewBox="0 0 24 24"/);
   const iconStrokeColors = [...SETTINGS_COMPONENT_ICON.matchAll(/stroke="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual([...new Set(iconStrokeColors)], ['#FFBF00']);
-  assert.doesNotMatch(SETTINGS_COMPONENT_ICON, /stroke="currentColor"/);
+  assert.deepEqual([...new Set(iconStrokeColors)], ['currentColor']);
+  assert.doesNotMatch(SETTINGS_COMPONENT_ICON, /#FFBF00|yellow/i);
   assert.doesNotMatch(SETTINGS_COMPONENT_ICON, /Simkl|<text/i);
 });
 
@@ -2370,7 +2503,9 @@ test('account subscription status explains connection, plan, verification date a
 
 test('Watchlist status icons follow Simkl status metaphors and keep remove distinct from Dropped', () => {
   assert.match(SIMKL_STATUS_ICONS.watching, /M2\.5 12s.*circle cx="12" cy="12"/s);
-  assert.match(SIMKL_STATUS_ICONS.plantowatch, /M6\.2 3\.25h11\.6v17\.5/);
+  assert.match(SIMKL_STATUS_ICONS.plantowatch, /<rect x="3\.6" y="4\.6"/);
+  assert.match(SIMKL_STATUS_ICONS.plantowatch, /circle cx="16\.6" cy="16\.2"/);
+  assert.doesNotMatch(SIMKL_STATUS_ICONS.plantowatch, /M6\.2 3\.25h11\.6v17\.5/);
   assert.match(SIMKL_STATUS_ICONS.completed, /circle cx="12" cy="12".*m7\.3 12\.2/s);
   assert.match(SIMKL_STATUS_ICONS.hold, /M9\.2 8\.2v7\.6m5\.6/);
   assert.match(SIMKL_STATUS_ICONS.dropped, /M17 14V2/);

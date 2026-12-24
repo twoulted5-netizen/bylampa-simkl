@@ -21,11 +21,11 @@ const ACCOUNT_TEXT = {
 
 export const SETTINGS_COMPONENT_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">' +
-    '<path d="M7.2 7.1A7 7 0 0 1 19 8.5l1.1 1.2" fill="none" stroke="#FFBF00" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
-    '<path d="M20.1 5.8v3.9h-3.8" fill="none" stroke="#FFBF00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
-    '<path d="M16.8 16.9A7 7 0 0 1 5 15.5l-1.1-1.2" fill="none" stroke="#FFBF00" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
-    '<path d="M3.9 18.2v-3.9h3.8" fill="none" stroke="#FFBF00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
-    '<path d="M8.7 11h6.6M8.7 13.5h4.2" fill="none" stroke="#FFBF00" stroke-width="1.6" stroke-linecap="round"/>' +
+    '<path d="M7.2 7.1A7 7 0 0 1 19 8.5l1.1 1.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M20.1 5.8v3.9h-3.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M16.8 16.9A7 7 0 0 1 5 15.5l-1.1-1.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M3.9 18.2v-3.9h3.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M8.7 11h6.6M8.7 13.5h4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>' +
   '</svg>';
 
 export function settingsComponentName(version, baseName = 'Lampa Sync') {

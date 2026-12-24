@@ -1,7 +1,7 @@
 /*
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
- * @version 0.1.0-alpha.2
+ * @version 0.1.0-alpha.3
  */
 (() => {
   // src/runtime/logger.js
@@ -256,7 +256,7 @@
   // package.json
   var package_default = {
     name: "lampa-sync",
-    version: "0.1.0-alpha.2",
+    version: "0.1.0-alpha.3",
     private: true,
     description: "Modular Lampa client with provider adapters and synchronization modules",
     type: "module",
@@ -986,7 +986,9 @@
       start: (data) => publish({
         type: "player:start",
         data: data || null,
-        playdata: readPlayData(Lampa),
+        // The Player listener carries the live start payload. Player.playdata()
+        // may still be stale when the start event fires.
+        playdata: data || readPlayData(Lampa),
         activity: readActivity(Lampa)
       }),
       ready: (data) => publish({
@@ -1430,30 +1432,96 @@
     const match = date.match(/^(\d{4})/);
     return match ? Number.parseInt(match[1], 10) : void 0;
   }
-  function buildSimklItem(session, cardContext) {
-    var _a, _b, _c, _d, _e, _f;
-    const activity = session.activity || {};
-    const card = activity.movie || activity.card || ((_a = session.playdata) == null ? void 0 : _a.card) || session.playdata;
-    if (!isObject4(card)) return null;
-    const title = card.title || card.name || "";
+  function buildPlaybackMetadata(session, cardContext) {
+    var _a;
+    const activity = isObject4(session == null ? void 0 : session.activity) ? session.activity : {};
+    const playdata = isObject4(session == null ? void 0 : session.playdata) ? session.playdata : {};
+    const candidates = [
+      activity.movie,
+      activity.card,
+      playdata.card,
+      playdata.movie,
+      playdata.object,
+      playdata.show,
+      playdata.series,
+      playdata
+    ];
+    const card = candidates.find(
+      (value) => isObject4(value) && Boolean(value.title || value.name)
+    );
+    if (!card) return null;
+    const title = String(card.title || card.name || "").trim();
     if (!title) return null;
     const context = cardContext.resolve(card);
     if (context.state === "ambiguous") return null;
     const catalog = context.state === "resolved" ? context.catalog : card.lampa_sync_catalog || card.catalog || "unknown";
     const ids = cardIds(card);
     const year = cardYear(card);
-    const fields = ((_b = session.playdata) == null ? void 0 : _b.fields) || ((_c = session.activity) == null ? void 0 : _c.fields) || {};
+    const fields = Object.assign(
+      {},
+      isObject4(activity.fields) ? activity.fields : {},
+      isObject4(activity.timeline) ? activity.timeline : {},
+      playdata,
+      isObject4(playdata.timeline) ? playdata.timeline : {},
+      isObject4(playdata.fields) ? playdata.fields : {}
+    );
+    const episodeField = fields.episode;
+    const nestedEpisode = isObject4(episodeField) ? episodeField : null;
     let season = parseInteger(fields.season);
-    let episode = parseInteger(fields.episode);
+    let episode = parseInteger(nestedEpisode ? nestedEpisode.number : episodeField);
+    if (season === null && nestedEpisode) season = parseInteger(nestedEpisode.season);
     if (season === null) season = parseInteger(card.season);
     if (episode === null) episode = parseInteger(card.episode);
     const mediaType = String(
-      card.media_type || fields.media_type || card.type || fields.type || ((_d = session.playdata) == null ? void 0 : _d.media_type) || ((_e = session.playdata) == null ? void 0 : _e.type) || ((_f = activity.fields) == null ? void 0 : _f.type) || ""
+      card.media_type || fields.media_type || card.type || fields.type || ((_a = activity.fields) == null ? void 0 : _a.type) || ""
     ).toLowerCase();
     const isAnime = catalog === "anime" || mediaType.includes("anime") || mediaType.includes("\u0430\u043D\u0438\u043C\u0435");
-    const hasAnimeNativeIds = ["mal", "anidb", "anilist", "kitsu", "anisearch", "animeplanet", "livechart"].some((key) => ids[key] !== null && typeof ids[key] !== "undefined" && ids[key] !== "");
+    const hasAnimeNativeIds = [
+      "mal",
+      "anidb",
+      "anilist",
+      "kitsu",
+      "animeplanet",
+      "anisearch",
+      "livechart"
+    ].some((key) => ids[key] !== null && typeof ids[key] !== "undefined" && ids[key] !== "");
+    const isSeries = /(^|[^a-z])(tv|show|series|scripted)([^a-z]|$)/.test(mediaType) || Boolean(card.first_air_date || card.number_of_seasons || card.number_of_episodes) || season !== null && season >= 0 || episode !== null && episode > 0;
+    let show = null;
+    if (isSeries) {
+      show = { title, ids };
+      if (year) show.year = year;
+    }
+    return {
+      card,
+      title,
+      ids,
+      year,
+      fields,
+      season,
+      episode,
+      mediaType,
+      isAnime,
+      hasAnimeNativeIds,
+      isSeries,
+      show
+    };
+  }
+  function buildSimklItem(session, cardContext, metadata = buildPlaybackMetadata(session, cardContext)) {
+    if (!metadata) return null;
+    const {
+      title,
+      ids,
+      year,
+      fields,
+      season,
+      episode,
+      mediaType,
+      isAnime,
+      hasAnimeNativeIds,
+      isSeries
+    } = metadata;
     if (episode !== null && episode > 0) {
-      const series = { title, ids };
+      const series = metadata.show || { title, ids };
       if (year) series.year = year;
       if (isAnime && season === null && hasAnimeNativeIds) {
         const result = { anime: series, episode: { number: episode } };
@@ -1472,7 +1540,7 @@
       if (year) movie2.year = year;
       return { movie: movie2 };
     }
-    if (mediaType.includes("scripted") || mediaType.includes("series") || mediaType === "tv" || mediaType === "show" || isAnime) return null;
+    if (isSeries || mediaType.includes("scripted") || mediaType.includes("series") || mediaType === "tv" || mediaType === "show" || isAnime) return null;
     const movie = { title, ids };
     if (year) movie.year = year;
     return { movie };
@@ -1556,7 +1624,8 @@
         metadataWarned: false,
         lastPlayEventAt: 0,
         lastAction: null,
-        showWatchingCheckStarted: false
+        showWatchingCheckStarted: false,
+        playbackStarted: false
       };
       const context = readSessionCardContext(currentSession);
       log("info", "session_started", {
@@ -1701,9 +1770,9 @@
       });
       scheduleDrain();
     }
-    async function ensureShowWatching(session) {
+    async function ensureShowWatching(session, showOverride = null) {
       var _a, _b, _c;
-      const show = (_a = session == null ? void 0 : session.simklItem) == null ? void 0 : _a.show;
+      const show = showOverride || (session == null ? void 0 : session.showIdentity) || ((_a = session == null ? void 0 : session.simklItem) == null ? void 0 : _a.show);
       if (!show || !hasExternalIds(show.ids)) return false;
       try {
         let items;
@@ -1740,6 +1809,15 @@
         return false;
       }
     }
+    function maybeAddShowToWatching(session) {
+      if (!session || !autoAddEnabled() || session.showWatchingCheckStarted) return;
+      const metadata = buildPlaybackMetadata(session, cardContext);
+      const show = metadata == null ? void 0 : metadata.show;
+      if (!show || !hasExternalIds(show.ids)) return;
+      session.showIdentity = show;
+      session.showWatchingCheckStarted = true;
+      void ensureShowWatching(session, show);
+    }
     function finalize(session, state, reason) {
       if (!session || session.scrobbleFinalized) return;
       session.scrobbleFinalized = true;
@@ -1760,12 +1838,20 @@
     }
     function handleVideoEvent(eventName, details) {
       const session = currentSession;
-      if (!session || !enabled() || session.scrobbleFinalized) return;
+      if (!session || session.scrobbleFinalized) return;
       if (typeof provider.isConnected === "function" && !provider.isConnected()) return;
+      if (eventName === "play") {
+        session.playbackStarted = true;
+        maybeAddShowToWatching(session);
+      }
+      if (!enabled()) return;
       const progress = progressFromState(session.latestVideoState);
       if (eventName === "play") {
         if (session.scrobbleActive) return;
-        if (!session.simklItem) session.simklItem = buildSimklItem(session, cardContext);
+        if (!session.simklItem) {
+          const metadata = buildPlaybackMetadata(session, cardContext);
+          session.simklItem = buildSimklItem(session, cardContext, metadata);
+        }
         if (!session.simklItem) {
           if (!session.metadataWarned) {
             session.metadataWarned = true;
@@ -1773,7 +1859,7 @@
             log("warn", "skipped_missing_metadata", {
               sessionId: session.id,
               catalog: context.catalog || "unknown",
-              reason: context.state === "ambiguous" ? "ambiguous_lampa_catalog_context" : "insufficient_media_metadata"
+              reason: context.state === "ambiguous" ? "ambiguous_lampa_catalog_context" : "insufficient_media_metadata_or_episode_coordinates"
             });
           }
           return;
@@ -1782,10 +1868,6 @@
         session.scrobbleActive = true;
         session.lastPlayEventAt = now();
         enqueue(session, "start", progress);
-        if (autoAddEnabled() && !session.showWatchingCheckStarted && session.simklItem.show) {
-          session.showWatchingCheckStarted = true;
-          ensureShowWatching(session);
-        }
         return;
       }
       if (eventName === "pause") {
@@ -1814,6 +1896,9 @@
           if (currentSession) {
             currentSession.playdata = event.playdata || currentSession.playdata;
             currentSession.activity = event.activity || currentSession.activity;
+            if (currentSession.playbackStarted) {
+              handleVideoEvent("play", currentSession.latestVideoState);
+            }
           }
           break;
         case "video:play":
@@ -3424,7 +3509,7 @@
   var SIMKL_STATUS_ICONS = Object.freeze({
     none: '<path d="M6 4.5h12v15l-6-3.4-6 3.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 8v6m-3-3h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
     watching: '<path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="2"/>',
-    plantowatch: '<path d="M6.2 3.25h11.6v17.5L12 17.2l-5.8 3.55V3.25Z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+    plantowatch: '<rect x="3.6" y="4.6" width="16.8" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.8 9.1h16.4M8 2.8v3.6m8-3.6v3.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="16.6" cy="16.2" r="4.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16.6 13.9v2.5l1.6 1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
     completed: '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="m7.3 12.2 3.1 3.1 6.4-6.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
     hold: '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.2 8.2v7.6m5.6-7.6v7.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
     dropped: '<path d="M17 14V2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20v12h-5.2a2 2 0 0 0-2 1.8c-.12 1.3-.4 2.55-.8 3.7-.3.8-1.3 1-1.8.4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
@@ -3800,7 +3885,7 @@
       unavailable: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u043B\u0443\u0447\u0438\u0442\u044C \u0441\u0442\u0430\u0442\u0443\u0441 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430 Simkl."
     }
   };
-  var SETTINGS_COMPONENT_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M7.2 7.1A7 7 0 0 1 19 8.5l1.1 1.2" fill="none" stroke="#FFBF00" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.1 5.8v3.9h-3.8" fill="none" stroke="#FFBF00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.8 16.9A7 7 0 0 1 5 15.5l-1.1-1.2" fill="none" stroke="#FFBF00" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.9 18.2v-3.9h3.8" fill="none" stroke="#FFBF00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.7 11h6.6M8.7 13.5h4.2" fill="none" stroke="#FFBF00" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  var SETTINGS_COMPONENT_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M7.2 7.1A7 7 0 0 1 19 8.5l1.1 1.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.1 5.8v3.9h-3.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.8 16.9A7 7 0 0 1 5 15.5l-1.1-1.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.9 18.2v-3.9h3.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.7 11h6.6M8.7 13.5h4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
   function settingsComponentName(version, baseName = "Lampa Sync") {
     const current = String(version || "").trim();
     return current ? `${baseName} \xB7 ${current}` : baseName;
