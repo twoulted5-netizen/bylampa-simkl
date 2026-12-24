@@ -84,6 +84,11 @@ assert.equal(context.simklIdsMatch({ simkl: 39956 }, { simkl_id: 39956 }, 'anime
     'A link stored with ids.simkl must match an Anime response using ids.simkl_id');
 assert.equal(context.simklIdsMatch({ simkl_id: 39956 }, { simkl: 39956 }, 'anime', 'anime'), true,
     'An Anime response using ids.simkl_id must match a link stored with ids.simkl');
+assert.equal(context.simklIdsMatch(
+    { simkl: 39956, tmdb: 14092, imdb: 'tt1260502' },
+    { simkl_id: 39957, tmdb: 14092, imdb: 'tt1260502' },
+    'movies', 'movies'
+), false, 'Different canonical Simkl IDs must not be merged through shared external IDs');
 assert.equal(context.simklItemKey({ anime: { ids: { simkl_id: 39956 } } }), '39956',
     'Delta/cache item keys must support ids.simkl_id');
 
@@ -134,6 +139,27 @@ assert.equal(context.simklEntryCollection(runtimeAnimeEntry), 'anime',
     'A Simkl Anime row with show plus anime_type must use the Anime namespace');
 assert.equal(context.simklStatusFromItems([runtimeAnimeEntry], animeStatusTarget), 'completed',
     'The resolver must read top-level status from the factual Anime row shape');
+
+const ghostOriginalCompleted = {
+    status: 'completed',
+    movie: { title: 'Ghost in the Shell', year: 2008, ids: { simkl: 39955, tmdb: '14092', imdb: 'tt1260502' } }
+};
+const ghost20PlanToWatch = {
+    status: 'plantowatch',
+    movie: { title: 'Ghost in the Shell 2.0', year: 2008, ids: { simkl: 39956, tmdb: '14092', imdb: 'tt1260502' } }
+};
+const ghost20Target = {
+    collection: 'movies',
+    item: { ids: { simkl: 39956, tmdb: '14092', imdb: 'tt1260502' }, title: 'Ghost in the Shell 2.0', year: 2008 },
+    alternateTitles: ['Ghost in the Shell 2.0', 'Ghost in the Shell']
+};
+assert.equal(context.simklWatchlistEntryMatches(ghostOriginalCompleted, ghost20Target), false,
+    'A different Simkl record must not match even when TMDB, IMDb, title/year aliases overlap');
+assert.equal(context.simklWatchlistEntryMatches(ghost20PlanToWatch, ghost20Target), true,
+    'The exact Ghost in the Shell 2.0 Simkl ID must match');
+assert.equal(context.simklStatusFromItems([ghostOriginalCompleted, ghost20PlanToWatch], ghost20Target), 'plantowatch',
+    'Ghost in the Shell 2.0 must use its own Plan to Watch status, not the original entry completed status');
+
 assert.equal(context.simklEntryCollection({
     show: { ids: { simkl: 39957, tmdb: '14092' }, title: 'The Alan Titchmarsh Show', year: 2007 },
     status: 'plantowatch'
