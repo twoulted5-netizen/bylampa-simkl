@@ -568,7 +568,7 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         'During playback the plugin must issue only the light activity request'
     );
     assert.equal(tmdbCalls.length, 0, 'TMDB resolution must not run during playback');
-    assert.equal(laterCards.length, idCollision || identityMismatch ? 1 : 0, 'Lampa Later must not be modified during playback');
+    assert.equal(laterCards.length, idCollision || identityMismatch || animeExistingMatch ? 1 : 0, 'Lampa Later must not be modified during playback');
 
     playerData = null;
     playerListener.send('destroy', {});
