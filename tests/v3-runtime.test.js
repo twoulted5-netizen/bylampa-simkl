@@ -2093,3 +2093,73 @@ test('Scrobbling does not duplicate Watching when an Anime series already exists
   assert.equal(providerCalls.some((call) => call.path === '/sync/add-to-list'), false);
   feature.stop();
 });
+
+
+test('Removing one Simkl cut does not erase a sibling link that shares the same Lampa/TMDB card ID', async () => {
+  const { createWatchlistService } = await import('../src/features/watchlist/watchlist-service.js');
+  const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
+  const cardContext = createCardContextAdapter();
+  const card = {
+    id: 14092, source: 'tmdb', media_type: 'movie', title: 'Ghost in the Shell',
+    year: 1995, ids: { tmdb: 14092, imdb: 'tt1260502' }
+  };
+  cardContext.remember(card, { catalog: 'anime', source: 'tmdb' });
+  const list = [card];
+  const original = {
+    status: 'completed',
+    anime_type: 'movie',
+    show: { title: 'Ghost in the Shell', year: 1995, ids: { simkl: 37585, tmdb: 14092, imdb: 'tt1260502' } }
+  };
+  const remote = [original];
+  const native = fakeStorage({
+    lampa_sync_watchlater_sync_v1: {
+      account_id: '101',
+      links: {
+        'anime:37585': {
+          collection: 'anime', ids: { simkl: 37585, tmdb: 14092, imdb: 'tt1260502' },
+          title: 'Ghost in the Shell', year: 1995, lampa_collection: 'movies', catalog: 'anime',
+          lampa_id: 14092, imported: false
+        },
+        'anime:39956': {
+          collection: 'anime', ids: { simkl: 39956, tmdb: 14092, imdb: 'tt1260502' },
+          title: 'Ghost in the Shell 2.0', year: 2008, lampa_collection: 'movies', catalog: 'anime',
+          lampa_id: 14092, imported: false
+        }
+      },
+      suppressed: [],
+      initial_sync_completed_at: ''
+    }
+  });
+  const service = createWatchlistService({
+    provider: {
+      getAccountId: () => '101',
+      async request(method, path) {
+        assert.equal(path, '/sync/history/remove');
+        remote.splice(0, 1);
+        return { removed: { anime: 1 } };
+      }
+    },
+    library: {
+      getAccountId: () => '101',
+      getCollections: async () => ({ movies: [], shows: [], anime: remote }),
+      getCachedCollections: () => ({ movies: [], shows: [], anime: remote }),
+      invalidate() {}
+    },
+    storage: createStorageAdapter(native),
+    favorites: {
+      get: () => list,
+      add(item) { list.push(item); },
+      remove(item) { const index = list.indexOf(item); if (index >= 0) list.splice(index, 1); },
+      on: () => () => {}
+    },
+    cardContext,
+    statusService: { assertAllowed: () => true }
+  });
+
+  const result = await service.removeFromSimkl(card);
+  assert.equal(result.state, 'not-found');
+  assert.equal(list.length, 0);
+  const links = service.getLocalState().links;
+  assert.equal(links['anime:37585'], undefined);
+  assert.ok(links['anime:39956']);
+});
