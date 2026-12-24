@@ -1,0 +1,427 @@
+const TEXT = {
+  en: {
+    component: 'Lampa Sync',
+    clientId: 'Simkl Client ID',
+    clientIdDesc: 'Public Client ID for Simkl AUTH V2.',
+    unset: 'Not set',
+    saveClient: 'Set / change Client ID',
+    connect: 'Connect Simkl',
+    connectDesc: 'Device Authorization (AUTH V2).',
+    remember: 'Remember authorization',
+    rememberDesc: 'Store the rotating refresh token locally. Access tokens stay in memory.',
+    disconnect: 'Disconnect Simkl',
+    account: 'Simkl account',
+    accountMissing: 'Not connected',
+    refreshAccount: 'Refresh account status',
+    scrobble: 'Playback scrobbling',
+    scrobbleDesc: 'Send playback start, pause and stop to Simkl.',
+    autoWatching: 'Add new shows to Watching',
+    autoWatchingDesc: 'When playback starts, add a show to Watching if it is not in the Simkl library.',
+    threshold: 'Completion threshold',
+    thresholdDesc: 'Simkl start/stop min_progress threshold.',
+    syncNow: 'Sync Watch Later now',
+    initialSync: 'Initial Watch Later synchronization',
+    initialSyncDesc: 'Compare current Lampa Watch Later with Simkl Plan to Watch. Conflicts are resolved explicitly.',
+    connecting: 'Requesting a device code…',
+    authIntro: 'Open the Simkl page and enter this code. Keep Lampa open until authorization completes.',
+    authWaiting: 'Waiting for authorization…',
+    copyCode: 'Copy code',
+    copyUrl: 'Copy link',
+    open: 'Open Simkl',
+    cancel: 'Cancel',
+    connected: 'Simkl connected.',
+    connectFailed: 'Simkl authorization failed: ',
+    copied: 'Copied.',
+    copyFailed: 'Could not copy.',
+    accountRefreshFailed: 'Could not refresh Simkl account: ',
+    syncComplete: 'Watchlist synchronization completed.',
+    syncFailed: 'Watchlist synchronization failed: ',
+    syncConflict: 'This Lampa item has a different Simkl status.',
+    useLampa: 'Use Lampa — set Simkl to Plan to Watch',
+    useSimkl: 'Use Simkl — remove from Lampa Watch Later',
+    unresolved: 'Some items could not be identified unambiguously.',
+    conflicts: 'Unresolved conflicts: ',
+    imported: 'Imported from Simkl: ',
+    uploaded: 'Uploaded to Simkl: ',
+    expired: 'The device code expired. Start again.',
+    denied: 'Authorization was denied.',
+    authCancelled: 'Authorization cancelled.',
+    accountFree: 'Free',
+    accountPro: 'PRO',
+    accountVip: 'VIP'
+  },
+  ru: {
+    component: 'Lampa Sync',
+    clientId: 'Simkl Client ID',
+    clientIdDesc: 'Публичный Client ID для Simkl AUTH V2.',
+    unset: 'Не задан',
+    saveClient: 'Указать / изменить Client ID',
+    connect: 'Подключить Simkl',
+    connectDesc: 'Device Authorization (AUTH V2).',
+    remember: 'Запоминать авторизацию',
+    rememberDesc: 'Хранить локально обновляемый refresh token. Access token остаётся в памяти.',
+    disconnect: 'Отключить Simkl',
+    account: 'Аккаунт Simkl',
+    accountMissing: 'Не подключён',
+    refreshAccount: 'Обновить статус аккаунта',
+    scrobble: 'Отправлять просмотр в Simkl',
+    scrobbleDesc: 'Передавать начало, паузу и завершение воспроизведения.',
+    autoWatching: 'Добавлять новые сериалы в Watching',
+    autoWatchingDesc: 'При начале просмотра добавлять сериал в Watching, если его ещё нет в библиотеке Simkl.',
+    threshold: 'Порог завершения',
+    thresholdDesc: 'Порог min_progress для start/stop запросов Simkl.',
+    syncNow: 'Синхронизировать Watch Later',
+    initialSync: 'Первичная синхронизация Watch Later',
+    initialSyncDesc: 'Сравнить Lampa Watch Later с Simkl Plan to Watch. Конфликты разрешаются явно.',
+    connecting: 'Запрашиваю код авторизации…',
+    authIntro: 'Открой страницу Simkl и введи этот код. Не закрывай Lampa до завершения авторизации.',
+    authWaiting: 'Ожидание подтверждения…',
+    copyCode: 'Скопировать код',
+    copyUrl: 'Скопировать ссылку',
+    open: 'Открыть Simkl',
+    cancel: 'Отмена',
+    connected: 'Simkl подключён.',
+    connectFailed: 'Ошибка авторизации Simkl: ',
+    copied: 'Скопировано.',
+    copyFailed: 'Не удалось скопировать.',
+    accountRefreshFailed: 'Не удалось обновить аккаунт Simkl: ',
+    syncComplete: 'Синхронизация списков завершена.',
+    syncFailed: 'Ошибка синхронизации Watchlist: ',
+    syncConflict: 'У этой карточки в Simkl уже другой статус.',
+    useLampa: 'Использовать Lampa — установить Plan to Watch в Simkl',
+    useSimkl: 'Использовать Simkl — убрать из Lampa Watch Later',
+    unresolved: 'Некоторые карточки не удалось однозначно сопоставить.',
+    conflicts: 'Неразрешённые конфликты: ',
+    imported: 'Импортировано из Simkl: ',
+    uploaded: 'Отправлено в Simkl: ',
+    expired: 'Срок действия кода истёк. Начни подключение заново.',
+    denied: 'Авторизация отклонена.',
+    authCancelled: 'Авторизация отменена.',
+    accountFree: 'Free',
+    accountPro: 'PRO',
+    accountVip: 'VIP'
+  }
+};
+
+const COMPONENT = 'lampa_sync_settings';
+const KEYS = {
+  remember: 'lampa_sync_remember_auth',
+  scrobble: 'lampa_sync_scrobble_enabled',
+  autoWatching: 'lampa_sync_auto_add_show_watching',
+  threshold: 'lampa_sync_scrobble_completion_percent'
+};
+
+export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ? window : null, storage, getRuntime, logger = null } = {}) {
+  if (!Lampa?.SettingsApi || !storage || typeof getRuntime !== 'function') {
+    return Object.freeze({ id: 'settings-ui', start() {}, stop() {}, available: false });
+  }
+
+  const $ = root.jQuery || root.$;
+  let started = false;
+  let clientIdValue = null;
+  let accountValue = null;
+  let authCancelled = false;
+  let authModalOpen = false;
+  let activeModalContent = null;
+
+  function t(key) {
+    let language = 'en';
+    try {
+      language = String(Lampa.Storage?.get?.('language', 'en') || 'en').toLowerCase().split(/[-_]/)[0];
+    } catch {}
+    return (TEXT[language === 'ru' ? 'ru' : 'en'][key] || TEXT.en[key] || key);
+  }
+
+  function notify(message) {
+    try {
+      if (typeof Lampa.Noty?.show === 'function') Lampa.Noty.show(message);
+      else if (typeof Lampa.Notice?.show === 'function') Lampa.Notice.show(message);
+      else root.console?.info?.('[Lampa Sync]', message);
+    } catch {}
+  }
+
+  function log(level, event, details = {}) {
+    logger?.[level]?.('settings.' + event, details);
+  }
+
+  function displayPlan(account) {
+    if (!account) return t('accountMissing');
+    const plan = String(account.plan || '').toLowerCase();
+    if (plan === 'pro') return t('accountPro');
+    if (plan === 'vip') return t('accountVip');
+    if (plan === 'free') return t('accountFree');
+    return plan || t('accountMissing');
+  }
+
+  function renderClientId(item) {
+    if (!$ || !item?.append) return;
+    clientIdValue = $('<div class="settings-param__value"></div>');
+    clientIdValue.text(getRuntime()?.getSettings()?.clientId || t('unset'));
+    item.append(clientIdValue);
+  }
+
+  function updateClientId() {
+    clientIdValue?.text?.(getRuntime()?.getSettings()?.clientId || t('unset'));
+  }
+
+  function renderAccount(item) {
+    if (!$ || !item?.append) return;
+    accountValue = $('<div class="settings-param__value"></div>');
+    const state = getRuntime()?.getState();
+    accountValue.text(displayPlan(state?.accountStatus));
+    item.append(accountValue);
+  }
+
+  function updateAccount() {
+    accountValue?.text?.(displayPlan(getRuntime()?.getState()?.accountStatus));
+  }
+
+  function editClientId() {
+    if (!Lampa.Input?.edit) {
+      notify(t('copyFailed'));
+      return;
+    }
+    Lampa.Input.edit({
+      title: t('clientId'),
+      value: getRuntime()?.getSettings()?.clientId || '',
+      free: true,
+      nosave: true,
+      nomic: true,
+      confirmOnly: true
+    }, (value) => {
+      try {
+        getRuntime().setClientId(String(value || '').trim());
+        updateClientId();
+        updateAccount();
+      } catch (error) {
+        notify(String(error?.message || error));
+      }
+    });
+  }
+
+  async function copyValue(value) {
+    try {
+      if (Lampa.Utils?.copyTextToClipboard) {
+        Lampa.Utils.copyTextToClipboard(value, () => notify(t('copied')), () => notify(t('copyFailed')));
+        return;
+      }
+      await root.navigator.clipboard.writeText(value);
+      notify(t('copied'));
+    } catch {
+      notify(t('copyFailed'));
+    }
+  }
+
+  function closeAuthModal() {
+    authModalOpen = false;
+    activeModalContent = null;
+    try { Lampa.Modal?.close?.(); } catch {}
+  }
+
+  function cancelAuthorization() {
+    authCancelled = true;
+    getRuntime()?.cancelDeviceAuthorization?.();
+    closeAuthModal();
+    notify(t('authCancelled'));
+  }
+
+  function showDeviceCode(device) {
+    if (!Lampa.Modal?.open || !$) throw new Error('Lampa Modal is unavailable');
+    const url = String(device.verification_uri_complete || device.verification_uri || 'https://simkl.com/pin');
+    const content = $('<div style="text-align:center;padding:.5em .2em"></div>');
+    content.append($('<div style="line-height:1.5;margin-bottom:.8em"></div>').text(t('authIntro')));
+    content.append($('<div style="overflow-wrap:anywhere;margin:.5em 0 1em"></div>').text(url));
+    content.append($('<div style="font-size:.9em;opacity:.75;margin-bottom:.35em"></div>').text('Code'));
+    content.append($('<div style="font-size:2em;font-weight:bold;letter-spacing:.18em;line-height:1.5;padding:.35em .5em;background:rgba(128,128,128,.18);border-radius:.35em;user-select:text"></div>').text(device.user_code));
+    content.append($('<div style="font-size:.9em;opacity:.7;line-height:1.5;margin-top:.9em"></div>').text(t('authWaiting')));
+    activeModalContent = content;
+    authModalOpen = true;
+    Lampa.Modal.open({
+      title: t('connect'),
+      html: content,
+      size: 'medium',
+      mask: true,
+      buttons: [
+        { name: t('copyCode'), onSelect: () => copyValue(String(device.user_code)) },
+        { name: t('copyUrl'), onSelect: () => copyValue(url) },
+        { name: t('open'), onSelect: () => {
+          try { root.open(url, '_blank'); } catch { notify(t('copyFailed')); }
+        } },
+        { name: t('cancel'), onSelect: cancelAuthorization }
+      ],
+      onBack: cancelAuthorization
+    });
+  }
+
+  async function connect() {
+    const runtime = getRuntime();
+    if (!runtime) return;
+    authCancelled = false;
+    notify(t('connecting'));
+    try {
+      const device = await runtime.requestDeviceCode();
+      if (!device?.device_code || !device?.user_code) throw new Error('Simkl did not return a valid device code');
+      showDeviceCode(device);
+      await runtime.pollDeviceAuthorization(device, {
+        isCancelled: () => authCancelled,
+        onPending: ({ slowDown }) => {
+          if (slowDown && activeModalContent) {
+            activeModalContent.find('div').last().text(t('authWaiting'));
+          }
+        }
+      });
+      if (authCancelled) return;
+      closeAuthModal();
+      await runtime.refreshAccountStatus();
+      updateAccount();
+      notify(t('connected'));
+      await runtime.retryWatchlistSync();
+    } catch (error) {
+      closeAuthModal();
+      if (error?.code === 'AUTH_CANCELLED') return;
+      if (error?.code === 'EXPIRED_TOKEN') notify(t('expired'));
+      else if (error?.apiCode === 'access_denied') notify(t('denied'));
+      else notify(t('connectFailed') + String(error?.message || error).slice(0, 180));
+      log('warn', 'connect_failed', {
+        status: Number(error?.status) || 0,
+        code: String(error?.apiCode || error?.code || ''),
+        message: String(error?.message || 'unknown').slice(0, 180)
+      });
+    }
+  }
+
+  async function refreshAccount() {
+    try {
+      await getRuntime().refreshAccountStatus();
+      updateAccount();
+    } catch (error) {
+      notify(t('accountRefreshFailed') + String(error?.message || error).slice(0, 180));
+    }
+  }
+
+  async function manualSync() {
+    try {
+      const result = await getRuntime().retryWatchlistSync();
+      if (result.state === 'complete') {
+        notify(t('syncComplete') + ' ' + t('imported') + result.imported + '.');
+      } else notify(t('syncFailed') + String(result.message || result.state));
+    } catch (error) {
+      notify(t('syncFailed') + String(error?.message || error).slice(0, 180));
+    }
+  }
+
+  function resolveConflicts(result, decisions = {}) {
+    if (!result || result.state !== 'incomplete') return Promise.resolve(result);
+    if (result.conflicts?.length) {
+      const conflict = result.conflicts[0];
+      const title = conflict.title || conflict.card?.title || conflict.card?.name || t('syncConflict');
+      return new Promise((resolve) => {
+        Lampa.Select.show({
+          title: t('syncConflict') + '\n' + title,
+          items: [
+            { title: t('useLampa'), onSelect: async () => {
+              decisions[conflict.key] = 'lampa';
+              const next = await getRuntime().runInitialWatchLaterSync({ decisions });
+              resolve(resolveConflicts(next, decisions));
+            } },
+            { title: t('useSimkl'), onSelect: async () => {
+              decisions[conflict.key] = 'simkl';
+              const next = await getRuntime().runInitialWatchLaterSync({ decisions });
+              resolve(resolveConflicts(next, decisions));
+            } }
+          ]
+        });
+      });
+    }
+    return Promise.resolve(result);
+  }
+
+  async function initialSync() {
+    try {
+      let result = await getRuntime().runInitialWatchLaterSync();
+      result = await resolveConflicts(result);
+      if (result?.state === 'complete') notify(t('syncComplete') + ' ' + t('uploaded') + result.uploaded + '.');
+      else {
+        const count = result?.conflicts?.length || result?.unresolved?.length || result?.failures?.length || 0;
+        notify(t('unresolved') + ' ' + t('conflicts') + count);
+      }
+    } catch (error) {
+      notify(t('syncFailed') + String(error?.message || error).slice(0, 180));
+    }
+  }
+
+  function addParam(name, type, title, description, onChange = null, extra = {}) {
+    Lampa.SettingsApi.addParam({
+      component: COMPONENT,
+      param: { name, type, ...extra },
+      field: { name: title, description: description || '' },
+      ...(onChange ? { onChange } : {})
+    });
+  }
+
+  function start() {
+    if (started) return;
+    started = true;
+    const settings = Lampa.SettingsApi;
+    try {
+      settings.removeComponent?.(COMPONENT);
+      settings.addComponent({ component: COMPONENT, name: t('component'), icon: '' });
+
+      settings.addParam({
+        component: COMPONENT,
+        param: { name: 'lampa_sync_client_id', type: 'button' },
+        field: { name: t('clientId'), description: t('clientIdDesc') },
+        onRender: renderClientId,
+        onChange: editClientId
+      });
+      addParam('lampa_sync_connect', 'button', t('connect'), t('connectDesc'), connect);
+      settings.addParam({
+        component: COMPONENT,
+        param: { name: 'lampa_sync_account_status', type: 'static', default: false },
+        field: { name: t('account'), description: ' ' },
+        onRender: renderAccount
+      });
+      addParam('lampa_sync_refresh_account', 'button', t('refreshAccount'), '', refreshAccount);
+      addParam(KEYS.remember, 'trigger', t('remember'), t('rememberDesc'), (value) => {
+        const enabled = value === true || value === 'true';
+        getRuntime().setRememberAuthorization(enabled);
+      }, { default: false });
+      addParam('lampa_sync_disconnect', 'button', t('disconnect'), '', () => {
+        getRuntime().disconnect();
+        updateAccount();
+        notify(t('accountMissing'));
+      });
+      addParam(KEYS.scrobble, 'trigger', t('scrobble'), t('scrobbleDesc'), (value) => {
+        const enabled = value === true || value === 'true';
+        if (enabled && !getRuntime().getState().connected) {
+          storage.set(KEYS.scrobble, false);
+          notify(t('connect'));
+          return;
+        }
+        storage.set(KEYS.scrobble, enabled);
+      }, { default: false });
+      addParam(KEYS.autoWatching, 'trigger', t('autoWatching'), t('autoWatchingDesc'), (value) => {
+        storage.set(KEYS.autoWatching, value === true || value === 'true');
+      }, { default: true });
+      addParam(KEYS.threshold, 'select', t('threshold'), t('thresholdDesc'), null, {
+        values: { 50: '50%', 60: '60%', 70: '70%', 80: '80%', 85: '85%', 90: '90%', 95: '95%', 100: '100%' },
+        default: 80
+      });
+      addParam('lampa_sync_watchlist_now', 'button', t('syncNow'), '', manualSync);
+      addParam('lampa_sync_initial_watchlater', 'button', t('initialSync'), t('initialSyncDesc'), initialSync);
+    } catch (error) {
+      started = false;
+      log('error', 'registration_failed', { message: String(error?.message || error).slice(0, 180) });
+      throw error;
+    }
+  }
+
+  function stop() {
+    if (!started) return;
+    if (authModalOpen) cancelAuthorization();
+    try { Lampa.SettingsApi.removeComponent?.(COMPONENT); } catch {}
+    started = false;
+  }
+
+  return Object.freeze({ id: 'settings-ui', start, stop, available: true });
+}

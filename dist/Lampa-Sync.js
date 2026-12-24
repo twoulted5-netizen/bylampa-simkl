@@ -1,0 +1,4545 @@
+/*!
+ * @name Lampa Sync
+ * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
+ * @version 3.0.0-alpha.1
+ */
+(() => {
+  // src/runtime/logger.js
+  var LEVELS = ["debug", "info", "warn", "error"];
+  function createLogger({ sink = null, debug = false } = {}) {
+    function write(level, event, details = {}) {
+      if (!LEVELS.includes(level)) return;
+      if (level === "debug" && !debug) return;
+      const entry = { at: (/* @__PURE__ */ new Date()).toISOString(), level, event: String(event || "event"), details };
+      if (typeof sink === "function") {
+        sink(entry);
+        return;
+      }
+      const method = level === "debug" ? "log" : level;
+      if (typeof console !== "undefined" && typeof console[method] === "function") {
+        console[method]("[Lampa Sync]", entry);
+      }
+    }
+    return Object.freeze({
+      debug: (event, details) => write("debug", event, details),
+      info: (event, details) => write("info", event, details),
+      warn: (event, details) => write("warn", event, details),
+      error: (event, details) => write("error", event, details)
+    });
+  }
+
+  // src/runtime/legacy-migrations.js
+  var STORAGE_MIGRATION_VERSION = 1;
+  var STORAGE_MIGRATION_MARKER = "lampa_sync_storage_migration_v1";
+  var isNonEmptyString = (value) => typeof value === "string" && value.trim().length > 0;
+  var isBoolean = (value) => typeof value === "boolean";
+  var isNumber = (value) => Number.isFinite(value);
+  var isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  var isArray = Array.isArray;
+  var LEGACY_STORAGE_MIGRATIONS = [
+    { id: "simkl-client-id", from: "bylampa_simkl_client_id", to: "lampa_sync_simkl_client_id", validate: isNonEmptyString },
+    { id: "simkl-auth-v2", from: "bylampa_simkl_auth_v2", to: "lampa_sync_simkl_auth_v2", validate: (v) => isObject(v) && isNonEmptyString(v.client_id) && isNonEmptyString(v.access_token) && isNonEmptyString(v.refresh_token) },
+    { id: "remember-auth", from: "bylampa_simkl_remember_auth", to: "lampa_sync_remember_auth", validate: isBoolean },
+    { id: "simkl-refresh-token", from: "bylampa_simkl_remembered_refresh_v1", to: "lampa_sync_simkl_refresh_token_v1", validate: (v) => isObject(v) && isNonEmptyString(v.client_id) && isNonEmptyString(v.refresh_token) },
+    { id: "scrobble-enabled", from: "bylampa_simkl_scrobble_enabled", to: "lampa_sync_scrobble_enabled", validate: isBoolean },
+    { id: "auto-add-watching", from: "bylampa_simkl_auto_add_show_watching", to: "lampa_sync_auto_add_show_watching", validate: isBoolean },
+    { id: "completion-threshold", from: "bylampa_simkl_min_progress", to: "lampa_sync_scrobble_completion_percent", validate: (v) => isNumber(v) && v >= 50 && v <= 100 },
+    { id: "provider-account-status", from: "bylampa_simkl_account_status", to: "lampa_sync_provider_account_status", validate: isObject },
+    { id: "main-diagnostics", from: "bylampa_simkl_diag_logs", to: "lampa_sync_diagnostics_logs", validate: isArray, optional: true },
+    { id: "debug-enabled", from: "bylampa_simkl_debug_enabled", to: "lampa_sync_debug_enabled", validate: isBoolean, optional: true },
+    { id: "watchlist-cache", from: "bylampa_simkl_watchlist_cache_v1", to: "lampa_sync_watchlist_cache_v1", validate: (v) => isObject(v) && (isNonEmptyString(String(v.account_id || "")) || Number(v.account_id) > 0) },
+    { id: "watchlater-sync", from: "bylampa_simkl_favorites_sync_v1", to: "lampa_sync_watchlater_sync_v1", validate: (v) => isObject(v) && (isNonEmptyString(String(v.account_id || "")) || Number(v.account_id) > 0) },
+    { id: "watchlist-diagnostics", from: "bylampa_simkl_watchlist_diagnostics_v1", to: "lampa_sync_watchlist_diagnostics_v1", validate: isArray, optional: true }
+  ];
+  var LEGACY_WATCHLIST_CACHE_DONOR = {
+    from: "bylampa_simkl_remote_watchlist_sync_v1",
+    mergeInto: "lampa_sync_watchlist_cache_v1"
+  };
+
+  // src/runtime/storage.js
+  var MISSING = /* @__PURE__ */ Symbol("lampa-sync-storage-missing");
+  var isMissing = (value) => value === MISSING || value === null || typeof value === "undefined";
+  function stableSerialize(value) {
+    if (value === null || typeof value !== "object") return JSON.stringify(value);
+    if (Array.isArray(value)) return "[" + value.map(stableSerialize).join(",") + "]";
+    return "{" + Object.keys(value).sort().map((key) => JSON.stringify(key) + ":" + stableSerialize(value[key])).join(",") + "}";
+  }
+  function sameValue(left, right) {
+    try {
+      return stableSerialize(left) === stableSerialize(right);
+    } catch {
+      return false;
+    }
+  }
+  function createStorageAdapter(nativeStorage) {
+    if (!nativeStorage || typeof nativeStorage.get !== "function" || typeof nativeStorage.set !== "function") {
+      throw new TypeError("Lampa.Storage.get and Lampa.Storage.set are required");
+    }
+    return {
+      get(key, fallback = null) {
+        const value = nativeStorage.get(key, fallback);
+        return typeof value === "undefined" ? fallback : value;
+      },
+      has(key) {
+        return !isMissing(nativeStorage.get(key, MISSING));
+      },
+      set(key, value) {
+        nativeStorage.set(key, value);
+        return value;
+      },
+      remove(key) {
+        if (typeof nativeStorage.remove !== "function") return false;
+        nativeStorage.remove(key);
+        return isMissing(nativeStorage.get(key, MISSING));
+      }
+    };
+  }
+  function readMarker(storage) {
+    const stored = storage.get(STORAGE_MIGRATION_MARKER, null);
+    const marker = stored || { version: STORAGE_MIGRATION_VERSION, completed: {} };
+    if (marker.version !== STORAGE_MIGRATION_VERSION || !marker.completed || typeof marker.completed !== "object") {
+      throw new Error("Unsupported Lampa Sync storage migration marker");
+    }
+    return marker;
+  }
+  function writeMarker(storage, marker) {
+    storage.set(STORAGE_MIGRATION_MARKER, marker);
+    const saved = storage.get(STORAGE_MIGRATION_MARKER, null);
+    if (!saved || !sameValue(saved, marker)) throw new Error("Storage migration marker verification failed");
+  }
+  function migrateLegacyStorage({ storage, logger = null, migrations = LEGACY_STORAGE_MIGRATIONS } = {}) {
+    var _a, _b, _c;
+    if (!storage) throw new TypeError("Storage adapter is required");
+    const marker = readMarker(storage);
+    const report = { migrated: [], alreadyPresent: [], absent: [], conflicts: [], invalid: [], removalPending: [], failed: [] };
+    for (const migration of migrations) {
+      try {
+        const state = marker.completed[migration.id];
+        const legacy = storage.get(migration.from, MISSING);
+        const current = storage.get(migration.to, MISSING);
+        if (state && state.verified) {
+          if (!isMissing(legacy) && !state.oldRemoved) {
+            const removed2 = storage.remove(migration.from);
+            state.oldRemoved = removed2;
+            writeMarker(storage, marker);
+            if (!removed2) report.removalPending.push(migration.id);
+          }
+          report.alreadyPresent.push(migration.id);
+          continue;
+        }
+        if (isMissing(legacy)) {
+          marker.completed[migration.id] = { verified: true, source: "absent", oldRemoved: true };
+          writeMarker(storage, marker);
+          report.absent.push(migration.id);
+          continue;
+        }
+        if (!migration.validate(legacy)) {
+          report.invalid.push(migration.id);
+          (_a = logger == null ? void 0 : logger.warn) == null ? void 0 : _a.call(logger, "storage_migration_invalid", { id: migration.id });
+          continue;
+        }
+        if (!isMissing(current) && !sameValue(current, legacy)) {
+          report.conflicts.push(migration.id);
+          (_b = logger == null ? void 0 : logger.warn) == null ? void 0 : _b.call(logger, "storage_migration_conflict", { id: migration.id });
+          continue;
+        }
+        if (isMissing(current)) storage.set(migration.to, legacy);
+        const verified = storage.get(migration.to, MISSING);
+        if (isMissing(verified) || !sameValue(verified, legacy)) throw new Error("New storage value verification failed");
+        marker.completed[migration.id] = { verified: true, source: isMissing(current) ? "legacy" : "new-equal", oldRemoved: false };
+        writeMarker(storage, marker);
+        const removed = storage.remove(migration.from);
+        marker.completed[migration.id].oldRemoved = removed;
+        writeMarker(storage, marker);
+        report.migrated.push(migration.id);
+        if (!removed) report.removalPending.push(migration.id);
+      } catch (error) {
+        report.failed.push(migration.id);
+        (_c = logger == null ? void 0 : logger.error) == null ? void 0 : _c.call(logger, "storage_migration_failed", {
+          id: migration.id,
+          error: error && error.message ? error.message : "unknown"
+        });
+      }
+    }
+    return report;
+  }
+  function migrateLegacyWatchlistCacheDonor({ storage, logger = null } = {}) {
+    var _a, _b;
+    if (!storage) throw new TypeError("Storage adapter is required");
+    const marker = readMarker(storage);
+    const id = "watchlist-cache-donor";
+    const state = marker.completed[id];
+    const legacy = storage.get(LEGACY_WATCHLIST_CACHE_DONOR.from, null);
+    if (state == null ? void 0 : state.verified) {
+      if (!isMissing(legacy) && !state.oldRemoved) {
+        const removed2 = storage.remove(LEGACY_WATCHLIST_CACHE_DONOR.from);
+        state.oldRemoved = removed2;
+        writeMarker(storage, marker);
+        return { state: removed2 ? "already-migrated" : "removal-pending" };
+      }
+      return { state: "already-migrated" };
+    }
+    if (isMissing(legacy)) {
+      marker.completed[id] = { verified: true, source: "absent", oldRemoved: true };
+      writeMarker(storage, marker);
+      return { state: "absent" };
+    }
+    if (typeof legacy !== "object" || Array.isArray(legacy) || !legacy.account_id) {
+      (_a = logger == null ? void 0 : logger.warn) == null ? void 0 : _a.call(logger, "storage_migration_invalid", { id });
+      return { state: "invalid" };
+    }
+    const current = storage.get(LEGACY_WATCHLIST_CACHE_DONOR.mergeInto, null);
+    if (!isMissing(current) && String(current.account_id || "") !== String(legacy.account_id)) {
+      (_b = logger == null ? void 0 : logger.warn) == null ? void 0 : _b.call(logger, "storage_migration_account_conflict", { id });
+      return { state: "account-conflict" };
+    }
+    const merged = !isMissing(current) && typeof current === "object" && !Array.isArray(current) ? { ...current } : { account_id: legacy.account_id };
+    for (const collection of ["shows", "movies", "anime"]) {
+      if (!Array.isArray(merged[collection]) && Array.isArray(legacy[collection])) {
+        merged[collection] = legacy[collection];
+      }
+      const snapshotKey = collection === "shows" ? "activity_tv_shows" : "activity_" + collection;
+      if ((!merged[snapshotKey] || typeof merged[snapshotKey] !== "object") && legacy[snapshotKey] && typeof legacy[snapshotKey] === "object") {
+        merged[snapshotKey] = legacy[snapshotKey];
+      }
+    }
+    if ((!merged.remote_activity_snapshot || typeof merged.remote_activity_snapshot !== "object") && legacy.remote_activity_snapshot && typeof legacy.remote_activity_snapshot === "object") {
+      merged.remote_activity_snapshot = legacy.remote_activity_snapshot;
+    }
+    storage.set(LEGACY_WATCHLIST_CACHE_DONOR.mergeInto, merged);
+    const verified = storage.get(LEGACY_WATCHLIST_CACHE_DONOR.mergeInto, null);
+    if (isMissing(verified) || !sameValue(verified, merged)) throw new Error("Merged Watchlist cache verification failed");
+    marker.completed[id] = { verified: true, source: "legacy-donor", oldRemoved: false, accountId: String(legacy.account_id) };
+    writeMarker(storage, marker);
+    const removed = storage.remove(LEGACY_WATCHLIST_CACHE_DONOR.from);
+    marker.completed[id].oldRemoved = removed;
+    writeMarker(storage, marker);
+    return { state: "merged", oldRemoved: removed };
+  }
+
+  // src/infrastructure/http-transport.js
+  function parseRetryAfter(response) {
+    var _a, _b;
+    const header = (_b = (_a = response.headers) == null ? void 0 : _a.get) == null ? void 0 : _b.call(_a, "retry-after");
+    if (!header) return null;
+    const seconds = Number(header);
+    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1e3;
+    const at = Date.parse(header);
+    return Number.isFinite(at) && at > Date.now() ? at - Date.now() : null;
+  }
+  async function readResponse(response) {
+    var _a, _b;
+    const text = await response.text();
+    let data = {};
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = { message: text.slice(0, 300) };
+      }
+    }
+    if (!response.ok) {
+      const error = new Error(String(data.message || data.error_description || data.error || "HTTP " + response.status).slice(0, 300));
+      error.status = response.status;
+      error.apiCode = data.error || data.code || "";
+      error.retryAfterMs = parseRetryAfter(response);
+      const reset = (_b = (_a = response.headers) == null ? void 0 : _a.get) == null ? void 0 : _b.call(_a, "x-ratelimit-reset");
+      if (reset && Number.isFinite(Number(reset))) error.resetAt = Number(reset) * 1e3;
+      throw error;
+    }
+    return data;
+  }
+  function createHttpTransport({
+    baseUrl = "https://api.simkl.com",
+    fetchImpl = globalThis.fetch,
+    timeoutMs = 15e3
+  } = {}) {
+    if (typeof fetchImpl !== "function") throw new TypeError("Fetch API is required");
+    async function send(url, options) {
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timeout = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+      try {
+        const response = await fetchImpl(url, {
+          ...options,
+          signal: controller ? controller.signal : void 0
+        });
+        return await readResponse(response);
+      } finally {
+        if (timeout !== null) clearTimeout(timeout);
+      }
+    }
+    function apiRequest({ method, path, body = null, accessToken, clientId, appName = "lampa-sync", appVersion = "3.0.0-alpha.1" }) {
+      if (!clientId) throw new Error("Simkl AUTH V2 Client ID is not configured");
+      if (!accessToken) throw new Error("Simkl access token is unavailable");
+      const url = new URL(String(path || ""), baseUrl.replace(/\/$/, "") + "/");
+      url.searchParams.set("client_id", clientId);
+      url.searchParams.set("app-name", appName);
+      url.searchParams.set("app-version", appVersion);
+      const headers = { Authorization: "Bearer " + accessToken };
+      const options = { method: String(method || "GET").toUpperCase(), headers };
+      if (body !== null && typeof body !== "undefined") {
+        headers["Content-Type"] = "application/json";
+        options.body = JSON.stringify(body);
+      }
+      return send(url.toString(), options);
+    }
+    function oauthPost(path, values) {
+      const url = new URL(String(path || ""), baseUrl.replace(/\/$/, "") + "/");
+      const body = Object.keys(values || {}).map(
+        (key) => encodeURIComponent(key) + "=" + encodeURIComponent(String(values[key]))
+      ).join("&");
+      return send(url.toString(), {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body
+      });
+    }
+    return Object.freeze({ request: apiRequest, oauthPost });
+  }
+
+  // src/infrastructure/request-governor.js
+  var ProviderQueueOverflowError = class extends Error {
+    constructor(scope, limit) {
+      super("Provider request queue is full");
+      this.name = "ProviderQueueOverflowError";
+      this.code = "PROVIDER_QUEUE_FULL";
+      this.scope = scope;
+      this.limit = limit;
+    }
+  };
+  function isScrobbleLock(error) {
+    const code = String((error == null ? void 0 : error.apiCode) || (error == null ? void 0 : error.code) || "");
+    return Number(error == null ? void 0 : error.status) === 400 && /rate.?limit/i.test(code + " " + String((error == null ? void 0 : error.message) || ""));
+  }
+  function isRateLimit(error) {
+    return Number(error == null ? void 0 : error.status) === 429 || (error == null ? void 0 : error.apiCode) === "user_limit_exceeded" || (error == null ? void 0 : error.code) === "user_limit_exceeded" || isScrobbleLock(error);
+  }
+  function rateLimitDelay(error, defaultCooldownMs, scrobbleCooldownMs, now) {
+    if (Number.isFinite(error == null ? void 0 : error.retryAfterMs) && error.retryAfterMs > 0) return error.retryAfterMs;
+    if (Number.isFinite(error == null ? void 0 : error.resetAt) && error.resetAt > now) return error.resetAt - now;
+    if (isScrobbleLock(error)) return scrobbleCooldownMs;
+    return defaultCooldownMs;
+  }
+  function isTransient(error) {
+    const status = Number((error == null ? void 0 : error.status) || 0);
+    return status === 0 || status >= 500;
+  }
+  function createRequestGovernor({
+    now = () => Date.now(),
+    setTimer = setTimeout,
+    clearTimer = clearTimeout,
+    defaultCooldownMs = 6e4,
+    scrobbleCooldownMs = 2e4,
+    maxConcurrent = 1,
+    maxQueued = 100,
+    getIntervalMs = 100,
+    postIntervalMs = 1e3,
+    otherIntervalMs = 1e3
+  } = {}) {
+    if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) throw new TypeError("maxConcurrent must be >= 1");
+    if (!Number.isInteger(maxQueued) || maxQueued < 0) throw new TypeError("maxQueued must be >= 0");
+    const cooldowns = /* @__PURE__ */ new Map();
+    const inflight = /* @__PURE__ */ new Map();
+    const cache = /* @__PURE__ */ new Map();
+    const queues = /* @__PURE__ */ new Map();
+    function scopeKey(providerId, accountId) {
+      return String(providerId) + ":" + String(accountId || "anonymous");
+    }
+    function intervalFor(method) {
+      if (method === "GET") return Math.max(0, getIntervalMs);
+      if (method === "POST") return Math.max(0, postIntervalMs);
+      return Math.max(0, otherIntervalMs);
+    }
+    function scheduleDrain(scope, delay) {
+      const scheduler = queues.get(scope);
+      if (!scheduler || scheduler.timer !== null) return;
+      scheduler.timer = setTimer(() => {
+        scheduler.timer = null;
+        drain(scope);
+      }, Math.max(0, delay));
+    }
+    function drain(scope) {
+      var _a;
+      const scheduler = queues.get(scope);
+      if (!scheduler || scheduler.active >= maxConcurrent || !scheduler.queue.length) return;
+      const retryAt = cooldowns.get(scope) || 0;
+      if (retryAt > now()) {
+        scheduleDrain(scope, retryAt - now());
+        return;
+      }
+      if (retryAt) cooldowns.delete(scope);
+      const job = scheduler.queue[0];
+      const interval = intervalFor(job.method);
+      const lastDispatchAt = (_a = scheduler.lastDispatchAt[job.method]) != null ? _a : -Infinity;
+      const nextDispatchAt = lastDispatchAt + interval;
+      if (nextDispatchAt > now()) {
+        scheduleDrain(scope, nextDispatchAt - now());
+        return;
+      }
+      scheduler.queue.shift();
+      scheduler.active += 1;
+      scheduler.lastDispatchAt[job.method] = now();
+      Promise.resolve().then(job.run).then(job.resolve, job.reject).finally(() => {
+        scheduler.active -= 1;
+        drain(scope);
+      });
+    }
+    function enqueue(scope, method, run) {
+      const scheduler = queues.get(scope) || {
+        active: 0,
+        queue: [],
+        timer: null,
+        lastDispatchAt: {}
+      };
+      queues.set(scope, scheduler);
+      if (scheduler.queue.length >= maxQueued) {
+        return Promise.reject(new ProviderQueueOverflowError(scope, maxQueued));
+      }
+      const promise = new Promise((resolve, reject) => {
+        scheduler.queue.push({ method, run, resolve, reject });
+      });
+      drain(scope);
+      return promise;
+    }
+    function execute({
+      providerId,
+      accountId,
+      operation,
+      method = String(operation || "").trim().split(/\s+/, 1)[0].toUpperCase(),
+      run,
+      cacheKey = null,
+      cacheTtlMs = 0,
+      deduplicate = true,
+      retryReadOnce = false
+    }) {
+      if (!providerId || typeof run !== "function") throw new TypeError("providerId and run() are required");
+      const scope = scopeKey(providerId, accountId);
+      const normalizedMethod = String(method || "GET").toUpperCase();
+      const timestamp = now();
+      const requestKey = cacheKey ? scope + ":cache:" + cacheKey : null;
+      if (requestKey && cacheTtlMs > 0) {
+        const cached = cache.get(requestKey);
+        if (cached && cached.expiresAt > timestamp) return Promise.resolve(cached.value);
+      }
+      if (requestKey && deduplicate && inflight.has(requestKey)) return inflight.get(requestKey);
+      const runWithPolicy = async () => {
+        let attempt = 0;
+        while (true) {
+          try {
+            const value = await run();
+            if (requestKey && cacheTtlMs > 0) cache.set(requestKey, { value, expiresAt: now() + cacheTtlMs });
+            return value;
+          } catch (error) {
+            if (isRateLimit(error)) {
+              const proposedRetryAt = now() + rateLimitDelay(error, defaultCooldownMs, scrobbleCooldownMs, now());
+              const existingRetryAt = cooldowns.get(scope) || 0;
+              cooldowns.set(scope, Math.max(existingRetryAt, proposedRetryAt));
+              throw error;
+            }
+            if (!retryReadOnce || attempt >= 1 || !isTransient(error)) throw error;
+            attempt += 1;
+          }
+        }
+      };
+      const task = enqueue(scope, normalizedMethod, runWithPolicy);
+      if (requestKey && deduplicate) {
+        inflight.set(requestKey, task);
+        task.finally(() => {
+          if (inflight.get(requestKey) === task) inflight.delete(requestKey);
+        }).catch(() => {
+        });
+      }
+      return task;
+    }
+    function invalidate({ providerId, accountId, cacheKey = null }) {
+      const scope = scopeKey(providerId, accountId);
+      if (cacheKey) cache.delete(scope + ":cache:" + cacheKey);
+      else for (const key of cache.keys()) if (key.startsWith(scope + ":cache:")) cache.delete(key);
+    }
+    function getCooldown(providerId, accountId) {
+      const scope = scopeKey(providerId, accountId);
+      const retryAt = cooldowns.get(scope) || 0;
+      return retryAt > now() ? retryAt : 0;
+    }
+    function getQueueState(providerId, accountId) {
+      const scheduler = queues.get(scopeKey(providerId, accountId)) || { active: 0, queue: [], timer: null };
+      return {
+        active: scheduler.active,
+        queued: scheduler.queue.length,
+        cooldownUntil: cooldowns.get(scopeKey(providerId, accountId)) || 0
+      };
+    }
+    return Object.freeze({ execute, invalidate, getCooldown, getQueueState });
+  }
+
+  // src/providers/simkl/auth.js
+  var CLIENT_ID_KEY = "lampa_sync_simkl_client_id";
+  var AUTH_KEY = "lampa_sync_simkl_auth_v2";
+  var REMEMBER_KEY = "lampa_sync_remember_auth";
+  var REFRESH_KEY = "lampa_sync_simkl_refresh_token_v1";
+  var ACCOUNT_STATUS_KEY = "lampa_sync_provider_account_status";
+  var REFRESH_LIFETIME_MS = 180 * 24 * 60 * 60 * 1e3;
+  function isObject2(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+  function nowIso(now) {
+    return new Date(now()).toISOString();
+  }
+  function createSimklAuthAdapter({ storage, http, now = () => Date.now() } = {}) {
+    if (!storage || !http || typeof http.oauthPost !== "function") {
+      throw new TypeError("Storage and Simkl OAuth transport are required");
+    }
+    let auth = null;
+    let refreshPromise = null;
+    let devicePollId = 0;
+    let accountStatus = storage.get(ACCOUNT_STATUS_KEY, null);
+    function getClientId() {
+      return String(storage.get(CLIENT_ID_KEY, "") || "").trim();
+    }
+    function rememberEnabled() {
+      const value = storage.get(REMEMBER_KEY, false);
+      return value === true || value === "true" || value === 1;
+    }
+    function clearRememberedRefresh() {
+      storage.set(REFRESH_KEY, null);
+    }
+    function clearAuth() {
+      auth = null;
+      storage.set(AUTH_KEY, null);
+      clearRememberedRefresh();
+      storage.set(ACCOUNT_STATUS_KEY, null);
+      accountStatus = null;
+    }
+    function persistRefreshToken(value) {
+      if (!rememberEnabled() || !(value == null ? void 0 : value.client_id) || !(value == null ? void 0 : value.refresh_token)) return false;
+      const saved = {
+        client_id: String(value.client_id),
+        refresh_token: String(value.refresh_token),
+        refresh_expires_at: now() + REFRESH_LIFETIME_MS,
+        saved_at: nowIso(now)
+      };
+      storage.set(REFRESH_KEY, saved);
+      const check = storage.get(REFRESH_KEY, null);
+      return isObject2(check) && check.client_id === saved.client_id && check.refresh_token === saved.refresh_token;
+    }
+    function acceptTokenResponse(tokenData, clientId, { resetAccount = false } = {}) {
+      if (!isObject2(tokenData) || !tokenData.access_token || !tokenData.refresh_token) {
+        throw new Error("Simkl OAuth token response is incomplete");
+      }
+      const scope = String(tokenData.scope || "");
+      if (!scope.split(/\s+/).includes("media:write")) {
+        throw new Error("Simkl AUTH V2 did not grant media:write");
+      }
+      if (resetAccount) {
+        accountStatus = null;
+        storage.set(ACCOUNT_STATUS_KEY, null);
+      }
+      auth = {
+        client_id: String(clientId),
+        access_token: String(tokenData.access_token),
+        refresh_token: String(tokenData.refresh_token),
+        expires_at: now() + (Number(tokenData.expires_in) || 604800) * 1e3,
+        scope,
+        connected_at: nowIso(now)
+      };
+      if (rememberEnabled() && !persistRefreshToken(auth)) {
+        throw new Error("Could not persist the Simkl refresh token");
+      }
+      storage.set(AUTH_KEY, null);
+      return auth;
+    }
+    async function refreshAccessToken() {
+      if (refreshPromise) return refreshPromise;
+      if (!(auth == null ? void 0 : auth.refresh_token)) throw new Error("Simkl is not connected");
+      const current = auth;
+      refreshPromise = http.oauthPost("/oauth2/token", {
+        grant_type: "refresh_token",
+        client_id: current.client_id,
+        refresh_token: current.refresh_token
+      }).then((data) => acceptTokenResponse(data, current.client_id)).then((value) => value.access_token).catch((error) => {
+        if (Number(error.status) === 400 || Number(error.status) === 401) clearAuth();
+        throw error;
+      }).finally(() => {
+        refreshPromise = null;
+      });
+      return refreshPromise;
+    }
+    async function restore() {
+      const clientId = getClientId();
+      if (!clientId) return { state: "client-id-missing" };
+      const legacySession = storage.get(AUTH_KEY, null);
+      if (isObject2(legacySession) && legacySession.client_id !== clientId) storage.set(AUTH_KEY, null);
+      if (isObject2(legacySession) && legacySession.client_id === clientId && legacySession.access_token && legacySession.refresh_token) {
+        auth = {
+          ...legacySession,
+          expires_at: Number(legacySession.expires_at) || 0
+        };
+        storage.set(AUTH_KEY, null);
+        if (rememberEnabled()) persistRefreshToken(auth);
+        return { state: "session-restored" };
+      }
+      if (!rememberEnabled()) {
+        clearRememberedRefresh();
+        return { state: "not-remembering" };
+      }
+      const saved = storage.get(REFRESH_KEY, null);
+      if (!isObject2(saved) || !saved.refresh_token) return { state: "not-connected" };
+      if (saved.client_id !== clientId) {
+        clearRememberedRefresh();
+        return { state: "client-id-mismatch" };
+      }
+      if (Number(saved.refresh_expires_at) <= now()) {
+        clearRememberedRefresh();
+        return { state: "refresh-expired" };
+      }
+      auth = {
+        client_id: clientId,
+        access_token: "",
+        refresh_token: String(saved.refresh_token),
+        expires_at: 0,
+        scope: "media:read media:write",
+        connected_at: saved.saved_at || nowIso(now)
+      };
+      await refreshAccessToken();
+      return { state: "restored" };
+    }
+    function setClientId(value) {
+      const next = String(value || "").trim();
+      if (!next) throw new TypeError("Simkl Client ID cannot be empty");
+      if (getClientId() !== next) clearAuth();
+      storage.set(CLIENT_ID_KEY, next);
+      return next;
+    }
+    function setRememberEnabled(enabled) {
+      storage.set(REMEMBER_KEY, Boolean(enabled));
+      if (!enabled) clearRememberedRefresh();
+      else if (auth) persistRefreshToken(auth);
+    }
+    async function requestDeviceCode() {
+      const clientId = getClientId();
+      if (!clientId) throw new Error("Simkl AUTH V2 Client ID is not configured");
+      return http.oauthPost("/oauth2/device", {
+        client_id: clientId,
+        scope: "media:read media:write"
+      });
+    }
+    async function exchangeDeviceCode(deviceCode) {
+      const clientId = getClientId();
+      if (!deviceCode) throw new TypeError("Device code is required");
+      const tokenData = await http.oauthPost("/oauth2/token", {
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        client_id: clientId,
+        device_code: deviceCode
+      });
+      return acceptTokenResponse(tokenData, clientId, { resetAccount: true });
+    }
+    function cancelDeviceAuthorization() {
+      devicePollId += 1;
+    }
+    async function pollDeviceAuthorization(device, {
+      onPending = null,
+      isCancelled = () => false,
+      sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+    } = {}) {
+      if (!isObject2(device) || !device.device_code) throw new TypeError("Simkl device authorization response is invalid");
+      const clientId = getClientId();
+      const pollId = ++devicePollId;
+      const expiresAt = now() + Math.max(1, Number(device.expires_in) || 900) * 1e3;
+      let intervalMs = Math.max(5, Number(device.interval) || 5) * 1e3;
+      while (now() < expiresAt) {
+        if (pollId !== devicePollId || isCancelled()) {
+          const error2 = new Error("Simkl device authorization was cancelled");
+          error2.code = "AUTH_CANCELLED";
+          throw error2;
+        }
+        await sleep(Math.min(intervalMs, Math.max(0, expiresAt - now())));
+        if (pollId !== devicePollId || isCancelled()) {
+          const error2 = new Error("Simkl device authorization was cancelled");
+          error2.code = "AUTH_CANCELLED";
+          throw error2;
+        }
+        if (now() >= expiresAt) break;
+        try {
+          const tokenData = await http.oauthPost("/oauth2/token", {
+            grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+            client_id: clientId,
+            device_code: String(device.device_code)
+          });
+          if (pollId !== devicePollId || isCancelled()) {
+            const error2 = new Error("Simkl device authorization was cancelled");
+            error2.code = "AUTH_CANCELLED";
+            throw error2;
+          }
+          return acceptTokenResponse(tokenData, clientId, { resetAccount: true });
+        } catch (error2) {
+          const code = String((error2 == null ? void 0 : error2.apiCode) || (error2 == null ? void 0 : error2.code) || "").toLowerCase();
+          if (code === "authorization_pending") {
+            onPending == null ? void 0 : onPending({ intervalMs, expiresAt });
+            continue;
+          }
+          if (code === "slow_down") {
+            intervalMs += 5e3;
+            onPending == null ? void 0 : onPending({ intervalMs, expiresAt, slowDown: true });
+            continue;
+          }
+          if (code === "access_denied" || code === "expired_token" || code === "AUTH_CANCELLED") throw error2;
+          throw error2;
+        }
+      }
+      const error = new Error("Simkl device authorization code expired");
+      error.code = "EXPIRED_TOKEN";
+      throw error;
+    }
+    async function getAccessToken() {
+      if (!(auth == null ? void 0 : auth.refresh_token)) throw new Error("Simkl is not connected");
+      if (auth.access_token && Number(auth.expires_at) > now() + 6e4) return auth.access_token;
+      return refreshAccessToken();
+    }
+    function setAccountStatus(status) {
+      if (!isObject2(status) || !Number.isFinite(Number(status.account_id)) || Number(status.account_id) <= 0) {
+        throw new TypeError("Invalid Simkl account status");
+      }
+      accountStatus = {
+        client_id: getClientId(),
+        account_id: Number(status.account_id),
+        plan: String(status.plan || "unknown"),
+        checked_at: String(status.checked_at || nowIso(now))
+      };
+      storage.set(ACCOUNT_STATUS_KEY, accountStatus);
+      return accountStatus;
+    }
+    function getAccountId() {
+      if (!isObject2(accountStatus) || accountStatus.client_id !== getClientId()) return "";
+      return Number(accountStatus.account_id) > 0 ? String(accountStatus.account_id) : "";
+    }
+    function isConnected() {
+      return Boolean((auth == null ? void 0 : auth.client_id) === getClientId() && (auth == null ? void 0 : auth.refresh_token));
+    }
+    function disconnect() {
+      clearAuth();
+    }
+    return Object.freeze({
+      getClientId,
+      setClientId,
+      rememberEnabled,
+      setRememberEnabled,
+      restore,
+      requestDeviceCode,
+      exchangeDeviceCode,
+      pollDeviceAuthorization,
+      cancelDeviceAuthorization,
+      getAccessToken,
+      refreshAccessToken,
+      isConnected,
+      getAccountId,
+      getAccountStatus: () => (accountStatus == null ? void 0 : accountStatus.client_id) === getClientId() ? accountStatus : null,
+      setAccountStatus,
+      disconnect
+    });
+  }
+
+  // src/providers/simkl/capabilities.js
+  var SIMKL_CAPABILITIES = Object.freeze({
+    collections: Object.freeze(["movies", "shows", "anime"]),
+    statuses: Object.freeze({
+      movies: Object.freeze(["plantowatch", "completed", "dropped"]),
+      shows: Object.freeze(["watching", "plantowatch", "hold", "completed", "dropped"]),
+      anime: Object.freeze(["watching", "plantowatch", "hold", "completed", "dropped"])
+    }),
+    features: Object.freeze({
+      scrobbling: true,
+      watchlist: true,
+      history: true,
+      ratings: true,
+      removeFromLibrary: true
+    })
+  });
+
+  // src/providers/contracts.js
+  var ITEM_COLLECTIONS = Object.freeze(["movies", "shows", "anime"]);
+  var SIMKL_STATUSES = Object.freeze(["watching", "plantowatch", "hold", "completed", "dropped"]);
+  function assertProvider(provider) {
+    if (!provider || typeof provider.id !== "string" || !provider.id) throw new TypeError("Provider id is required");
+    if (!provider.capabilities || typeof provider.request !== "function") {
+      throw new TypeError("Provider must expose capabilities and request()");
+    }
+    return provider;
+  }
+  function supportsStatus(provider, collection, status) {
+    var _a;
+    const allowed = ((_a = provider.capabilities.statuses) == null ? void 0 : _a[collection]) || [];
+    return allowed.includes(status);
+  }
+
+  // src/providers/simkl/adapter.js
+  function createSimklProviderAdapter({ http, auth, governor }) {
+    if (!http || typeof http.request !== "function") throw new TypeError("Simkl HTTP transport is required");
+    if (!auth || typeof auth.getAccountId !== "function") throw new TypeError("Simkl AUTH V2 adapter is required");
+    if (!governor || typeof governor.execute !== "function") throw new TypeError("Shared request governor is required");
+    const provider = {
+      id: "simkl",
+      capabilities: SIMKL_CAPABILITIES,
+      isConnected: () => auth.isConnected(),
+      getAccountId: () => auth.getAccountId(),
+      invalidateCache(cacheKey = null) {
+        governor.invalidate({ providerId: "simkl", accountId: auth.getAccountId(), cacheKey });
+      },
+      request(method, path, body = null, options = {}) {
+        const accountId = auth.getAccountId();
+        const normalizedMethod = String(method).toUpperCase();
+        const request = governor.execute({
+          providerId: "simkl",
+          accountId,
+          operation: normalizedMethod + " " + path,
+          method: normalizedMethod,
+          cacheKey: options.cacheKey || null,
+          cacheTtlMs: options.cacheTtlMs || 0,
+          deduplicate: options.deduplicate !== false,
+          retryReadOnce: options.retryReadOnce === true && normalizedMethod === "GET",
+          run: async () => {
+            const requestClientId = auth.getClientId();
+            const send = async () => {
+              const accessToken = await auth.getAccessToken();
+              if (auth.getClientId() !== requestClientId || accountId && auth.getAccountId() !== accountId) {
+                const contextError = new Error("Simkl account changed before request dispatch");
+                contextError.code = "ACCOUNT_CONTEXT_CHANGED";
+                throw contextError;
+              }
+              return http.request({ method: normalizedMethod, path, body, accessToken, clientId: requestClientId });
+            };
+            try {
+              return await send();
+            } catch (error) {
+              if (Number(error.status) !== 401 || error.apiCode === "user_token_required") throw error;
+              await auth.refreshAccessToken();
+              return send();
+            }
+          }
+        });
+        if (normalizedMethod === "GET") return request;
+        return request.then((result) => {
+          governor.invalidate({ providerId: "simkl", accountId });
+          return result;
+        });
+      },
+      async getAllItems(collection, options = {}) {
+        if (!SIMKL_CAPABILITIES.collections.includes(collection)) throw new TypeError("Unknown Simkl collection");
+        return provider.request("GET", "/sync/all-items/" + collection, null, {
+          cacheKey: options.cacheKey || "all-items:" + collection,
+          cacheTtlMs: options.cacheTtlMs || 0,
+          retryReadOnce: true
+        });
+      }
+    };
+    return assertProvider(provider);
+  }
+
+  // src/lampa/favorites-adapter.js
+  function createFavoritesAdapter(Lampa) {
+    const favorite = Lampa == null ? void 0 : Lampa.Favorite;
+    function requireMethod(name) {
+      if (!favorite || typeof favorite[name] !== "function") {
+        throw new Error("Lampa Favorite." + name + " is unavailable");
+      }
+      return favorite[name].bind(favorite);
+    }
+    return Object.freeze({
+      get(type = "wath") {
+        const result = requireMethod("get")({ type });
+        return Array.isArray(result) ? result : [];
+      },
+      add(card, type = "wath") {
+        return requireMethod("add")(type, card);
+      },
+      remove(card, type = "wath") {
+        return requireMethod("remove")(type, card);
+      },
+      find(predicate, type = "wath") {
+        return this.get(type).filter(predicate);
+      },
+      on(type, listener) {
+        const source = favorite == null ? void 0 : favorite.listener;
+        if (!(source == null ? void 0 : source.follow) || typeof listener !== "function") return () => {
+        };
+        const events = String(type).split(",").map((value) => value.trim()).filter(Boolean);
+        events.forEach((eventName) => source.follow(eventName, listener));
+        return () => events.forEach((eventName) => {
+          var _a;
+          return (_a = source.remove) == null ? void 0 : _a.call(source, eventName, listener);
+        });
+      }
+    });
+  }
+
+  // src/lampa/playback-adapter.js
+  function safeVideoState(Lampa, event) {
+    var _a, _b;
+    const state = {};
+    if (event && typeof event === "object") {
+      for (const key of ["current", "duration", "percent", "down", "width", "height", "fatal"]) {
+        const value = event[key];
+        if (typeof value === "number" || typeof value === "boolean") state[key] = value;
+      }
+      if (event.error) state.error = String(event.error).slice(0, 300);
+      if (event.code) state.errorCode = String(event.code).slice(0, 80);
+    }
+    const video = (_b = (_a = Lampa == null ? void 0 : Lampa.PlayerVideo) == null ? void 0 : _a.video) == null ? void 0 : _b.call(_a);
+    if (video) {
+      for (const key of ["currentTime", "duration", "paused", "ended", "seeking", "readyState", "networkState"]) {
+        const value = video[key];
+        if (typeof value === "number" && Number.isFinite(value)) state[key === "duration" ? "videoDuration" : key] = value;
+        else if (typeof value === "boolean") state[key] = value;
+      }
+    }
+    return state;
+  }
+  function readActivity(Lampa) {
+    var _a, _b;
+    try {
+      const active = (_b = (_a = Lampa == null ? void 0 : Lampa.Activity) == null ? void 0 : _a.active) == null ? void 0 : _b.call(_a);
+      if (!active || typeof active !== "object") return null;
+      return {
+        fields: {
+          component: active.component,
+          title: active.title,
+          method: active.method,
+          id: active.id,
+          source: active.source,
+          type: active.type
+        },
+        movie: active.movie || null,
+        card: active.card || null
+      };
+    } catch {
+      return null;
+    }
+  }
+  function readPlayData(Lampa) {
+    var _a, _b;
+    try {
+      return ((_b = (_a = Lampa == null ? void 0 : Lampa.Player) == null ? void 0 : _a.playdata) == null ? void 0 : _b.call(_a)) || null;
+    } catch {
+      return null;
+    }
+  }
+  function subscribeLampaPlayback(Lampa, publish) {
+    var _a, _b;
+    const removers = [];
+    const playerEvents = {
+      start: (data) => publish({
+        type: "player:start",
+        data: data || null,
+        playdata: readPlayData(Lampa),
+        activity: readActivity(Lampa)
+      }),
+      ready: (data) => publish({
+        type: "player:ready",
+        data: data || null,
+        playdata: data || readPlayData(Lampa),
+        activity: readActivity(Lampa)
+      }),
+      destroy: () => publish({
+        type: "player:destroy",
+        playdata: readPlayData(Lampa),
+        activity: readActivity(Lampa),
+        videoState: safeVideoState(Lampa, null)
+      }),
+      close: (event) => publish({
+        type: "player:close",
+        data: (event == null ? void 0 : event.data) || null,
+        playdata: (event == null ? void 0 : event.data) || null,
+        activity: readActivity(Lampa)
+      }),
+      external: (data) => publish({
+        type: "player:external",
+        data: data || null,
+        playdata: data || readPlayData(Lampa),
+        activity: readActivity(Lampa)
+      })
+    };
+    const videoEvents = ["play", "pause", "timeupdate", "seeking", "seeked", "ended", "error", "loadeddata", "canplay"];
+    const playerListener = (_a = Lampa == null ? void 0 : Lampa.Player) == null ? void 0 : _a.listener;
+    const videoListener = (_b = Lampa == null ? void 0 : Lampa.PlayerVideo) == null ? void 0 : _b.listener;
+    if (playerListener == null ? void 0 : playerListener.follow) {
+      for (const [name, handler] of Object.entries(playerEvents)) {
+        playerListener.follow(name, handler);
+        if (playerListener.remove) removers.push(() => playerListener.remove(name, handler));
+      }
+    }
+    if (videoListener == null ? void 0 : videoListener.follow) {
+      for (const name of videoEvents) {
+        const handler = (event) => publish({
+          type: "video:" + name,
+          details: safeVideoState(Lampa, event),
+          activity: readActivity(Lampa)
+        });
+        videoListener.follow(name, handler);
+        if (videoListener.remove) removers.push(() => videoListener.remove(name, handler));
+      }
+    }
+    return () => {
+      for (const remove of removers.splice(0)) {
+        try {
+          remove();
+        } catch {
+        }
+      }
+    };
+  }
+  function createPlaybackAdapter({ Lampa = null, subscribe = null } = {}) {
+    const listeners = /* @__PURE__ */ new Set();
+    let unsubscribeSource = null;
+    function publish(event) {
+      for (const listener of [...listeners]) {
+        try {
+          listener(Object.freeze({ ...event }));
+        } catch (error) {
+          console.error("[Lampa Sync] Playback listener failed", error);
+        }
+      }
+    }
+    return Object.freeze({
+      start() {
+        if (unsubscribeSource) return;
+        const subscribeFn = subscribe || (Lampa ? (listener) => subscribeLampaPlayback(Lampa, listener) : null);
+        if (typeof subscribeFn === "function") unsubscribeSource = subscribeFn(publish) || null;
+      },
+      stop() {
+        if (typeof unsubscribeSource === "function") unsubscribeSource();
+        unsubscribeSource = null;
+      },
+      onEvent(listener) {
+        if (typeof listener !== "function") throw new TypeError("Playback listener must be a function");
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      publish
+    });
+  }
+
+  // src/lampa/media-resolver.js
+  function isObject3(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+  function normalizeTitle(value) {
+    return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  }
+  function yearOf(value) {
+    var _a, _b, _c, _d;
+    const year = Number.parseInt((value == null ? void 0 : value.year) || ((_b = (_a = value == null ? void 0 : value.release_date) == null ? void 0 : _a.slice) == null ? void 0 : _b.call(_a, 0, 4)) || ((_d = (_c = value == null ? void 0 : value.first_air_date) == null ? void 0 : _c.slice) == null ? void 0 : _d.call(_c, 0, 4)), 10);
+    return Number.isInteger(year) && year > 1800 ? year : null;
+  }
+  function titleAliases(value) {
+    return [value == null ? void 0 : value.title, value == null ? void 0 : value.name, value == null ? void 0 : value.original_title, value == null ? void 0 : value.original_name].map(normalizeTitle).filter(Boolean);
+  }
+  function titleYearMatch(expected, actual) {
+    const expectedTitles = titleAliases(expected);
+    const actualTitles = titleAliases(actual);
+    if (!expectedTitles.some((title) => actualTitles.includes(title))) return false;
+    const expectedYear = yearOf(expected);
+    const actualYear = yearOf(actual);
+    return !(expectedYear && actualYear && expectedYear !== actualYear);
+  }
+  function externalIdMatches(ids, card) {
+    var _a, _b, _c, _d;
+    if (!isObject3(ids) || !isObject3(card)) return false;
+    const expected = {
+      imdb: ids.imdb || ids.imdb_id,
+      tvdb: ids.tvdb || ids.tvdb_id
+    };
+    const actual = {
+      imdb: card.imdb_id || ((_a = card.external_ids) == null ? void 0 : _a.imdb_id) || ((_b = card.ids) == null ? void 0 : _b.imdb),
+      tvdb: card.tvdb_id || ((_c = card.external_ids) == null ? void 0 : _c.tvdb_id) || ((_d = card.ids) == null ? void 0 : _d.tvdb)
+    };
+    return ["imdb", "tvdb"].some((key) => expected[key] && actual[key] && String(expected[key]).toLowerCase() === String(actual[key]).toLowerCase());
+  }
+  function createLampaMediaResolver({ Lampa, cardContext, logger = null } = {}) {
+    var _a, _b;
+    if (!(cardContext == null ? void 0 : cardContext.remember)) throw new TypeError("Lampa card context adapter is required");
+    const tmdb = ((_b = (_a = Lampa == null ? void 0 : Lampa.Api) == null ? void 0 : _a.sources) == null ? void 0 : _b.tmdb) || null;
+    function request(method) {
+      if (!tmdb || typeof tmdb.get !== "function") {
+        return Promise.reject(new Error("Lampa TMDB source is unavailable"));
+      }
+      return new Promise((resolve2, reject) => {
+        try {
+          tmdb.get(method, {}, (data) => {
+            if (isObject3(data)) resolve2(data);
+            else reject(new Error("TMDB returned an incomplete response"));
+          }, () => reject(new Error("TMDB request failed")), { life: 10080 });
+        } catch (error) {
+          reject(error);
+        }
+      });
+    }
+    function mediaFormat(collection, entry) {
+      if (collection === "movies") return "movie";
+      if (collection === "shows") return "tv";
+      const animeType = String((entry == null ? void 0 : entry.anime_type) || "").toLowerCase();
+      return animeType === "movie" ? "movie" : "tv";
+    }
+    function expectedMethods(collection, format) {
+      if (collection === "anime") return [format];
+      return [format];
+    }
+    function withSimklIdentity(card, media, collection, format) {
+      const resolved = {
+        ...card,
+        title: card.title || card.name || media.title || media.name || "",
+        year: yearOf(card) || yearOf(media) || void 0,
+        media_type: format,
+        lampa_sync_catalog: collection,
+        ids: { ...card.ids || {}, ...media.ids || {}, tmdb: card.id }
+      };
+      cardContext.remember(resolved, {
+        catalog: collection,
+        source: "tmdb",
+        mediaFormat: format
+      });
+      return resolved;
+    }
+    function validateCandidate(card, media) {
+      if (!(card == null ? void 0 : card.id)) return { valid: false, reason: "missing-tmdb-id" };
+      const externalMatch = externalIdMatches(media.ids || {}, card);
+      const titleMatch = titleYearMatch(media, card);
+      const expectedTitles = titleAliases(media);
+      const actualTitles = titleAliases(card);
+      const expectedYear = yearOf(media);
+      const actualYear = yearOf(card);
+      const titleContradiction = expectedTitles.length > 0 && actualTitles.length > 0 && !expectedTitles.some((title) => actualTitles.includes(title));
+      const yearContradiction = Boolean(expectedYear && actualYear && expectedYear !== actualYear);
+      if (titleContradiction || yearContradiction) {
+        return { valid: false, reason: titleContradiction ? "title-mismatch" : "year-mismatch", externalMatch };
+      }
+      return externalMatch || titleMatch ? { valid: true, externalMatch, titleMatch } : { valid: false, reason: "identity-mismatch" };
+    }
+    async function loadCandidate(id, method, media, collection, format) {
+      const card = await request(method + "/" + encodeURIComponent(String(id)));
+      const validation = validateCandidate(card, media);
+      if (!validation.valid) return { state: "mismatch", method, card };
+      return {
+        state: "resolved",
+        method,
+        card: withSimklIdentity(card, media, collection, method),
+        externalMatch: validation.externalMatch,
+        titleMatch: validation.titleMatch
+      };
+    }
+    function selectCandidates(results) {
+      const matches = results.filter((result) => (result == null ? void 0 : result.state) === "resolved");
+      const externalMatches = matches.filter((result) => result.externalMatch);
+      if (externalMatches.length === 1) return externalMatches[0].card;
+      if (externalMatches.length > 1) {
+        const error2 = new Error("TMDB external identifier matched multiple cards");
+        error2.code = "AMBIGUOUS_TMDB_MATCH";
+        throw error2;
+      }
+      if (matches.length === 1) return matches[0].card;
+      if (matches.length > 1) {
+        const error2 = new Error("TMDB returned multiple title/year matches");
+        error2.code = "AMBIGUOUS_TMDB_MATCH";
+        throw error2;
+      }
+      const error = new Error("TMDB could not confirm the Simkl identity");
+      error.code = "TMDB_IDENTITY_NOT_FOUND";
+      throw error;
+    }
+    async function resolve(entry, collection) {
+      if (!isObject3(entry) || !["movies", "shows", "anime"].includes(collection)) {
+        throw new TypeError("A Simkl entry and collection are required");
+      }
+      const media = entry.movie || entry.show || entry.anime;
+      if (!isObject3(media)) throw new Error("Simkl media data is missing");
+      const ids = media.ids || {};
+      const format = mediaFormat(collection, entry);
+      const methods = expectedMethods(collection, format);
+      const tmdbId = ids.tmdb || ids.tmdb_id;
+      const externalId = ids.imdb || ids.imdb_id || ids.tvdb || ids.tvdb_id;
+      const externalSource = ids.imdb || ids.imdb_id ? "imdb_id" : "tvdb_id";
+      if (tmdbId) {
+        const results = await Promise.all(methods.map((method) => loadCandidate(tmdbId, method, media, collection, format).catch((error) => ({ state: "error", error, method }))));
+        try {
+          return selectCandidates(results);
+        } catch (error) {
+          if (!externalId) throw error;
+          log("warn", "tmdb_id_identity_mismatch", {
+            collection,
+            simklId: ids.simkl || ids.simkl_id || null,
+            tmdbId: String(tmdbId),
+            reason: error.code || "TMDB_IDENTITY_NOT_FOUND"
+          });
+        }
+      }
+      if (externalId) {
+        const found = await request("find/" + encodeURIComponent(String(externalId)) + "?external_source=" + externalSource);
+        const candidates = [];
+        for (const method of methods) {
+          const rows = found == null ? void 0 : found[method + "_results"];
+          for (const item of Array.isArray(rows) ? rows : []) {
+            if (item == null ? void 0 : item.id) candidates.push({ id: item.id, method });
+          }
+        }
+        if (!candidates.length) {
+          const error = new Error("TMDB external-ID search returned no matching candidates");
+          error.code = "TMDB_IDENTITY_NOT_FOUND";
+          throw error;
+        }
+        const results = await Promise.all(candidates.map(({ id, method }) => loadCandidate(id, method, media, collection, format).catch((error) => ({ state: "error", error, method }))));
+        return selectCandidates(results);
+      }
+      throw new Error("Simkl item has no usable TMDB, IMDb or TVDB identifier");
+    }
+    function log(level, event, details) {
+      var _a2;
+      (_a2 = logger == null ? void 0 : logger[level]) == null ? void 0 : _a2.call(logger, "media_resolver." + event, details);
+    }
+    return Object.freeze({ resolve });
+  }
+
+  // src/lampa/card-context.js
+  var ALLOWED_CATALOGS = /* @__PURE__ */ new Set(["anime", "movies", "shows", "unknown"]);
+  function normalizeCatalog(value) {
+    const normalized = String(value || "").toLowerCase();
+    if (normalized === "movie") return "movies";
+    if (normalized === "tv" || normalized === "show") return "shows";
+    return ALLOWED_CATALOGS.has(normalized) ? normalized : "unknown";
+  }
+  function normalizeIds(ids = {}) {
+    const result = {};
+    for (const [namespace, value] of Object.entries(ids || {})) {
+      if (value === null || typeof value === "undefined" || value === "") continue;
+      result[String(namespace).toLowerCase()] = String(value);
+    }
+    return result;
+  }
+  function cardIdentityKeys(card) {
+    const mediaFormat = String(card.media_type || card.type || "unknown").toLowerCase();
+    const ids = normalizeIds(card.ids || {});
+    const keys = Object.keys(ids).sort().map((namespace) => "external:" + namespace + ":" + ids[namespace] + ":" + mediaFormat);
+    if (card.id !== null && typeof card.id !== "undefined") {
+      keys.push("lampa-id:" + String(card.id) + ":" + mediaFormat);
+    }
+    return keys;
+  }
+  function normalizeLampaCard(card, context = {}) {
+    if (!card || typeof card !== "object") throw new TypeError("Lampa card must be an object");
+    const mediaFormat = String(card.media_type || card.type || context.mediaFormat || "unknown").toLowerCase();
+    const catalog = normalizeCatalog(context.catalog || card.lampa_sync_catalog || card.catalog);
+    const source = String(context.source || card.source || card._source || "unknown");
+    return Object.freeze({
+      title: String(card.title || card.name || "").trim(),
+      year: Number.parseInt(card.year || (card.release_date || card.first_air_date || "").slice(0, 4), 10) || null,
+      source,
+      catalog,
+      mediaFormat,
+      ids: normalizeIds(card.ids || {
+        tmdb: card.id && source === "tmdb" ? card.id : void 0,
+        imdb: card.id && source === "imdb" ? card.id : void 0,
+        tvdb: card.id && source === "tvdb" ? card.id : void 0
+      }),
+      lampaId: card.id === null || typeof card.id === "undefined" ? null : String(card.id),
+      raw: card
+    });
+  }
+  function createCardContextAdapter() {
+    const byObject = /* @__PURE__ */ new WeakMap();
+    const byToken = /* @__PURE__ */ new Map();
+    const byIdentity = /* @__PURE__ */ new Map();
+    let sequence = 0;
+    function remember(card, context = {}) {
+      if (!card || typeof card !== "object") throw new TypeError("Lampa card must be an object");
+      const normalized = Object.freeze({
+        catalog: normalizeCatalog(context.catalog),
+        source: String(context.source || card.source || card._source || "unknown"),
+        mediaFormat: String(context.mediaFormat || card.media_type || card.type || "unknown").toLowerCase()
+      });
+      const token = "ctx-" + ++sequence;
+      byObject.set(card, normalized);
+      byToken.set(token, normalized);
+      for (const identity of cardIdentityKeys(card)) {
+        const contexts = byIdentity.get(identity) || [];
+        if (!contexts.some((entry) => entry.catalog === normalized.catalog && entry.source === normalized.source)) {
+          contexts.push(normalized);
+        }
+        byIdentity.set(identity, contexts);
+      }
+      try {
+        Object.defineProperty(card, "lampa_sync_context_token", {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: token
+        });
+        Object.defineProperty(card, "lampa_sync_catalog", {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: normalized.catalog
+        });
+      } catch {
+        card.lampa_sync_context_token = token;
+        card.lampa_sync_catalog = normalized.catalog;
+      }
+      return card;
+    }
+    function resolve(card) {
+      if (!card || typeof card !== "object") return { state: "unknown", catalog: "unknown" };
+      const direct = byObject.get(card);
+      if (direct) return { state: "resolved", ...direct };
+      const token = card.lampa_sync_context_token;
+      if (token && byToken.has(token)) return { state: "resolved", ...byToken.get(token) };
+      const matches = cardIdentityKeys(card).flatMap((key) => byIdentity.get(key) || []);
+      const unique = [...new Map(matches.map((entry) => [entry.source + ":" + entry.catalog, entry])).values()];
+      if (unique.length === 1) return { state: "resolved", ...unique[0] };
+      if (unique.length > 1) return { state: "ambiguous", catalog: "unknown" };
+      return { state: "unknown", catalog: "unknown" };
+    }
+    return Object.freeze({ remember, resolve });
+  }
+
+  // src/features/watchlist/status-service.js
+  function createStatusService(provider) {
+    return Object.freeze({
+      listAvailable(identity) {
+        var _a, _b;
+        const collection = (_a = identity == null ? void 0 : identity.provider) == null ? void 0 : _a.collection;
+        return [...((_b = provider.capabilities.statuses) == null ? void 0 : _b[collection]) || []];
+      },
+      assertAllowed(identity, status) {
+        var _a;
+        const collection = (_a = identity == null ? void 0 : identity.provider) == null ? void 0 : _a.collection;
+        if (!collection) throw new Error("Provider collection is unresolved");
+        if (!supportsStatus(provider, collection, status)) {
+          const error = new Error("Status is not supported by the active provider collection");
+          error.code = "UNSUPPORTED_STATUS";
+          error.collection = collection;
+          error.status = status;
+          throw error;
+        }
+        return true;
+      }
+    });
+  }
+
+  // src/features/scrobbling/scrobbling.js
+  var SCROBBLE_MIN_INTERVAL_MS = 21e3;
+  var START_SETTLE_MS = 3e3;
+  var STARTUP_PAUSE_IGNORE_MS = 3e3;
+  var VIDEO_EVENT_MIN_READY_STATE = 2;
+  function isObject4(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+  function parseInteger(value) {
+    const number = Number.parseInt(value, 10);
+    return Number.isFinite(number) ? number : null;
+  }
+  function cardIds(card) {
+    const result = {};
+    if (!isObject4(card)) return result;
+    const allowed = [
+      "simkl",
+      "imdb",
+      "tmdb",
+      "tvdb",
+      "anidb",
+      "mal",
+      "anilist",
+      "kitsu",
+      "animeplanet",
+      "anisearch"
+    ];
+    const ids = isObject4(card.ids) ? card.ids : {};
+    for (const key of allowed) {
+      if (ids[key] !== null && typeof ids[key] !== "undefined" && ids[key] !== "") {
+        result[key] = ids[key];
+      }
+    }
+    const direct = isObject4(card.direct_ids) ? card.direct_ids : {};
+    if (direct.tmdb_id && !result.tmdb) result.tmdb = direct.tmdb_id;
+    if (direct.imdb_id && !result.imdb) result.imdb = direct.imdb_id;
+    if (direct.tvdb_id && !result.tvdb) result.tvdb = direct.tvdb_id;
+    const source = String(card.source || "").toLowerCase();
+    if (card.id !== null && typeof card.id !== "undefined") {
+      if (source === "tmdb" && !result.tmdb) result.tmdb = card.id;
+      else if (source === "imdb" && !result.imdb) result.imdb = String(card.id);
+      else if (source === "tvdb" && !result.tvdb) result.tvdb = card.id;
+    }
+    return result;
+  }
+  function cardYear(card) {
+    const year = parseInteger(card == null ? void 0 : card.year);
+    if (year) return year;
+    const date = String((card == null ? void 0 : card.first_air_date) || (card == null ? void 0 : card.release_date) || "");
+    const match = date.match(/^(\d{4})/);
+    return match ? Number.parseInt(match[1], 10) : void 0;
+  }
+  function buildSimklItem(session, cardContext) {
+    var _a, _b, _c, _d, _e, _f;
+    const activity = session.activity || {};
+    const card = activity.movie || activity.card || ((_a = session.playdata) == null ? void 0 : _a.card) || session.playdata;
+    if (!isObject4(card)) return null;
+    const title = card.title || card.name || "";
+    if (!title) return null;
+    const context = cardContext.resolve(card);
+    if (context.state === "ambiguous") return null;
+    const catalog = context.state === "resolved" ? context.catalog : card.lampa_sync_catalog || card.catalog || "unknown";
+    const ids = cardIds(card);
+    const year = cardYear(card);
+    const fields = ((_b = session.playdata) == null ? void 0 : _b.fields) || ((_c = session.activity) == null ? void 0 : _c.fields) || {};
+    let season = parseInteger(fields.season);
+    let episode = parseInteger(fields.episode);
+    if (season === null) season = parseInteger(card.season);
+    if (episode === null) episode = parseInteger(card.episode);
+    const mediaType = String(
+      card.media_type || fields.media_type || card.type || fields.type || ((_d = session.playdata) == null ? void 0 : _d.media_type) || ((_e = session.playdata) == null ? void 0 : _e.type) || ((_f = activity.fields) == null ? void 0 : _f.type) || ""
+    ).toLowerCase();
+    const isAnime = catalog === "anime" || mediaType.includes("anime") || mediaType.includes("\u0430\u043D\u0438\u043C\u0435");
+    const hasAnimeNativeIds = ["mal", "anidb", "anilist", "kitsu", "anisearch", "animeplanet", "livechart"].some((key) => ids[key] !== null && typeof ids[key] !== "undefined" && ids[key] !== "");
+    if (episode !== null && episode > 0) {
+      const series = { title, ids };
+      if (year) series.year = year;
+      if (isAnime && season === null && hasAnimeNativeIds) {
+        const result = { anime: series, episode: { number: episode } };
+        if (fields.title && fields.title !== title) result.episode.title = fields.title;
+        return result;
+      }
+      if (season !== null && season >= 0) {
+        const result = { show: series, episode: { season, number: episode } };
+        if (fields.title && fields.title !== title) result.episode.title = fields.title;
+        return result;
+      }
+      return null;
+    }
+    if (isAnime && (mediaType === "movie" || mediaType === "film")) {
+      const movie2 = { title, ids };
+      if (year) movie2.year = year;
+      return { movie: movie2 };
+    }
+    if (mediaType.includes("scripted") || mediaType.includes("series") || mediaType === "tv" || mediaType === "show" || isAnime) return null;
+    const movie = { title, ids };
+    if (year) movie.year = year;
+    return { movie };
+  }
+  function progressFromState(state) {
+    if (!isObject4(state) || typeof state.videoDuration !== "number" || !Number.isFinite(state.videoDuration) || state.videoDuration <= 0 || typeof state.currentTime !== "number" || !Number.isFinite(state.currentTime) || state.currentTime < 0) return 0;
+    if (state.ended === true) return 100;
+    const progress = state.currentTime / state.videoDuration * 100;
+    return Math.max(0, Math.min(100, Math.round(progress * 100) / 100));
+  }
+  function hasExternalIds(ids) {
+    return isObject4(ids) && Object.values(ids).some(
+      (value) => value !== null && typeof value !== "undefined" && value !== ""
+    );
+  }
+  function showIdsMatch(left, right) {
+    if (!isObject4(left) || !isObject4(right)) return false;
+    const keys = ["simkl", "imdb", "tmdb", "tvdb", "mal", "anidb", "anilist", "kitsu"];
+    return keys.some((key) => left[key] !== null && typeof left[key] !== "undefined" && left[key] !== "" && right[key] !== null && typeof right[key] !== "undefined" && right[key] !== "" && String(left[key]).toLowerCase() === String(right[key]).toLowerCase());
+  }
+  function createScrobblingFeature({
+    Lampa,
+    provider,
+    library = null,
+    storage,
+    cardContext,
+    playback = null,
+    logger = null,
+    now = () => Date.now(),
+    setTimer = setTimeout,
+    clearTimer = clearTimeout
+  } = {}) {
+    if (!provider || typeof provider.request !== "function") throw new TypeError("Provider adapter is required");
+    if (!storage || typeof storage.get !== "function") throw new TypeError("Storage adapter is required");
+    if (!cardContext || typeof cardContext.resolve !== "function") throw new TypeError("Card context adapter is required");
+    const events = playback || createPlaybackAdapter({ Lampa });
+    let currentSession = null;
+    let pending = [];
+    let inFlight = null;
+    let drainTimer = null;
+    let lastRequestAt = 0;
+    let unsubscribe = null;
+    let started = false;
+    function setting(key, fallback) {
+      return storage.get(key, fallback);
+    }
+    function enabled() {
+      const value = setting("lampa_sync_scrobble_enabled", false);
+      return value === true || value === "true";
+    }
+    function completionPercent() {
+      const value = parseInteger(setting("lampa_sync_scrobble_completion_percent", 80));
+      return value !== null && value >= 50 && value <= 100 ? value : 80;
+    }
+    function autoAddEnabled() {
+      const value = setting("lampa_sync_auto_add_show_watching", true);
+      return value !== false && value !== "false";
+    }
+    function log(level, event, details = {}) {
+      var _a;
+      const method = level === "error" ? "error" : level === "warn" ? "warn" : "info";
+      (_a = logger == null ? void 0 : logger[method]) == null ? void 0 : _a.call(logger, "scrobbling." + event, details);
+    }
+    function readSessionCardContext(session) {
+      var _a, _b, _c;
+      const card = ((_a = session == null ? void 0 : session.activity) == null ? void 0 : _a.movie) || ((_b = session == null ? void 0 : session.activity) == null ? void 0 : _b.card) || ((_c = session == null ? void 0 : session.playdata) == null ? void 0 : _c.card) || (session == null ? void 0 : session.playdata);
+      return card ? cardContext.resolve(card) : { state: "unknown", catalog: "unknown" };
+    }
+    function createSession(event) {
+      var _a, _b, _c, _d, _e, _f, _g, _h;
+      currentSession = {
+        id: "p" + now().toString(36) + Math.random().toString(36).slice(2, 7),
+        startedAt: now(),
+        playdata: event.playdata || event.data || null,
+        activity: event.activity || null,
+        latestVideoState: null,
+        simklItem: null,
+        scrobbleStarted: false,
+        scrobbleActive: false,
+        scrobbleFinalized: false,
+        metadataWarned: false,
+        lastPlayEventAt: 0,
+        lastAction: null,
+        showWatchingCheckStarted: false
+      };
+      const context = readSessionCardContext(currentSession);
+      log("info", "session_started", {
+        sessionId: currentSession.id,
+        catalog: context.catalog || "unknown",
+        mediaFormat: String(
+          ((_d = ((_a = currentSession.activity) == null ? void 0 : _a.movie) || ((_b = currentSession.activity) == null ? void 0 : _b.card) || ((_c = currentSession.playdata) == null ? void 0 : _c.card) || currentSession.playdata) == null ? void 0 : _d.media_type) || ((_h = ((_e = currentSession.activity) == null ? void 0 : _e.movie) || ((_f = currentSession.activity) == null ? void 0 : _f.card) || ((_g = currentSession.playdata) == null ? void 0 : _g.card) || currentSession.playdata) == null ? void 0 : _h.type) || "unknown"
+        )
+      });
+    }
+    function rememberVideoState(eventName, details) {
+      if (!currentSession || !isObject4(details)) return;
+      const currentTime = details.currentTime;
+      const duration = details.videoDuration;
+      const readyState = details.readyState;
+      if (typeof currentTime !== "number" || !Number.isFinite(currentTime) || currentTime < 0 || typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0 || typeof readyState !== "number" || readyState < VIDEO_EVENT_MIN_READY_STATE) return;
+      const state = {
+        event: eventName,
+        observedAt: now(),
+        currentTime,
+        videoDuration: duration,
+        percent: Math.round(currentTime / duration * 1e4) / 100
+      };
+      for (const key of ["paused", "ended", "seeking", "readyState", "networkState"]) {
+        if (typeof details[key] === "boolean" || typeof details[key] === "number") state[key] = details[key];
+      }
+      currentSession.latestVideoState = state;
+    }
+    function findPending(sessionId) {
+      return pending.find((item) => item.session.id === sessionId) || null;
+    }
+    function hasQueued(sessionId) {
+      return Boolean(findPending(sessionId) || inFlight && inFlight.session.id === sessionId);
+    }
+    function scheduleDrain() {
+      if (inFlight || !pending.length) return;
+      if (drainTimer !== null) clearTimer(drainTimer);
+      drainTimer = null;
+      let nextAllowedAt = lastRequestAt ? lastRequestAt + SCROBBLE_MIN_INTERVAL_MS : now();
+      const item = pending[0];
+      if (item.action === "start") {
+        nextAllowedAt = Math.max(nextAllowedAt, item.queuedAt + START_SETTLE_MS);
+      }
+      drainTimer = setTimer(() => {
+        drainTimer = null;
+        drain();
+      }, Math.max(0, nextAllowedAt - now()));
+    }
+    function upsertPending(item, front = false) {
+      const existing = findPending(item.session.id);
+      if (existing) {
+        existing.action = item.action;
+        existing.progress = item.progress;
+        existing.queuedAt = now();
+        existing.retryCount = item.retryCount;
+        return existing;
+      }
+      if (front) pending.unshift(item);
+      else pending.push(item);
+      return item;
+    }
+    async function drain() {
+      if (inFlight || !pending.length) return;
+      const item = pending.shift();
+      inFlight = item;
+      const body = JSON.parse(JSON.stringify(item.session.simklItem));
+      body.progress = Math.max(0, Math.min(100, Math.round(item.progress * 100) / 100));
+      const minProgress = item.action === "pause" ? "" : "?min_progress=" + completionPercent();
+      const path = "/scrobble/" + item.action + minProgress;
+      try {
+        const response = await provider.request("POST", path, body, {
+          deduplicate: false,
+          onDispatch: () => {
+            lastRequestAt = now();
+          }
+        });
+        item.session.lastAction = item.action;
+        log("info", item.action, {
+          sessionId: item.session.id,
+          progress: body.progress,
+          responseAction: (response == null ? void 0 : response.action) || item.action,
+          responseId: response == null ? void 0 : response.id
+        });
+      } catch (error) {
+        if (item.action === "stop" && Number(error.status) === 409) {
+          item.session.lastAction = "stop";
+          log("info", "already_finalized", { sessionId: item.session.id, progress: body.progress });
+        } else {
+          const rateLimited = Number(error.status) === 400 && /rate.?limit/i.test(String(error.apiCode || error.message || ""));
+          if (rateLimited && item.retryCount < 1) {
+            const latest = item.followUp || item;
+            latest.followUp = null;
+            latest.retryCount = item.retryCount + 1;
+            upsertPending(latest, true);
+            log("warn", "rate_limited_retry_queued", { sessionId: latest.session.id, action: latest.action });
+          } else {
+            log("warn", "failed", {
+              sessionId: item.session.id,
+              action: item.action,
+              progress: item.progress,
+              status: Number(error.status) || 0,
+              code: String(error.apiCode || error.code || ""),
+              message: String(error.message || "unknown").slice(0, 180)
+            });
+          }
+        }
+      } finally {
+        if (item.followUp) upsertPending(item.followUp, false);
+        inFlight = null;
+        scheduleDrain();
+      }
+    }
+    function enqueue(session, action, progress) {
+      if (!(session == null ? void 0 : session.simklItem)) return;
+      const item = {
+        session,
+        action,
+        progress: Math.max(0, Math.min(100, Math.round(progress * 100) / 100)),
+        queuedAt: now(),
+        retryCount: 0
+      };
+      const queued = findPending(session.id);
+      if (queued) {
+        queued.action = item.action;
+        queued.progress = item.progress;
+        queued.queuedAt = item.queuedAt;
+      } else if (inFlight && inFlight.session.id === session.id) {
+        if (!inFlight.followUp) inFlight.followUp = item;
+        else {
+          inFlight.followUp.action = item.action;
+          inFlight.followUp.progress = item.progress;
+          inFlight.followUp.queuedAt = item.queuedAt;
+        }
+      } else {
+        pending.push(item);
+      }
+      log("debug", "queued", {
+        sessionId: session.id,
+        action,
+        progress: item.progress,
+        pendingCount: pending.length
+      });
+      scheduleDrain();
+    }
+    async function ensureShowWatching(session) {
+      var _a, _b, _c;
+      const show = (_a = session == null ? void 0 : session.simklItem) == null ? void 0 : _a.show;
+      if (!show || !hasExternalIds(show.ids)) return false;
+      try {
+        let items;
+        if (library && typeof library.getCollections === "function") {
+          const collections = await library.getCollections(["shows", "anime"]);
+          items = [...collections.shows || [], ...collections.anime || []];
+        } else {
+          const data = await provider.getAllItems("shows", { cacheTtlMs: 2e4 });
+          items = data === null ? [] : data == null ? void 0 : data.shows;
+        }
+        if (!Array.isArray(items)) throw new Error("Simkl returned an invalid shows/anime library response");
+        const exists = items.some((entry) => {
+          const media = (entry == null ? void 0 : entry.show) || (entry == null ? void 0 : entry.anime) || (entry == null ? void 0 : entry.movie);
+          return isObject4(media) && showIdsMatch(show.ids, media.ids || entry.ids);
+        });
+        if (exists) {
+          log("info", "auto_add_show_already_in_library", { sessionId: session.id });
+          return false;
+        }
+        const result = await provider.request("POST", "/sync/add-to-list", {
+          to: "watching",
+          shows: [{ ids: show.ids }]
+        }, { deduplicate: false });
+        (_b = library == null ? void 0 : library.invalidate) == null ? void 0 : _b.call(library);
+        log("info", "auto_add_show_added", { sessionId: session.id, added: Boolean((_c = result == null ? void 0 : result.added) == null ? void 0 : _c.shows) });
+        return true;
+      } catch (error) {
+        log("warn", "auto_add_show_failed", {
+          sessionId: session.id,
+          status: Number(error.status) || 0,
+          code: String(error.apiCode || error.code || ""),
+          message: String(error.message || "unknown").slice(0, 180)
+        });
+        return false;
+      }
+    }
+    function finalize(session, state, reason) {
+      if (!session || session.scrobbleFinalized) return;
+      session.scrobbleFinalized = true;
+      session.scrobbleActive = false;
+      if (!session.scrobbleStarted || !session.simklItem) return;
+      let progress = progressFromState(state || session.latestVideoState);
+      if ((state == null ? void 0 : state.ended) === true) progress = 100;
+      if (session.lastAction === "pause" && progress < completionPercent() && !hasQueued(session.id)) {
+        log("info", "finalize_already_paused", {
+          sessionId: session.id,
+          progress,
+          reason: reason || "player.destroy"
+        });
+        return;
+      }
+      enqueue(session, "stop", progress);
+      log("info", "finalize_queued", { sessionId: session.id, progress, reason });
+    }
+    function handleVideoEvent(eventName, details) {
+      const session = currentSession;
+      if (!session || !enabled() || session.scrobbleFinalized) return;
+      if (typeof provider.isConnected === "function" && !provider.isConnected()) return;
+      const progress = progressFromState(session.latestVideoState);
+      if (eventName === "play") {
+        if (session.scrobbleActive) return;
+        if (!session.simklItem) session.simklItem = buildSimklItem(session, cardContext);
+        if (!session.simklItem) {
+          if (!session.metadataWarned) {
+            session.metadataWarned = true;
+            const context = readSessionCardContext(session);
+            log("warn", "skipped_missing_metadata", {
+              sessionId: session.id,
+              catalog: context.catalog || "unknown",
+              reason: context.state === "ambiguous" ? "ambiguous_lampa_catalog_context" : "insufficient_media_metadata"
+            });
+          }
+          return;
+        }
+        session.scrobbleStarted = true;
+        session.scrobbleActive = true;
+        session.lastPlayEventAt = now();
+        enqueue(session, "start", progress);
+        if (autoAddEnabled() && !session.showWatchingCheckStarted && session.simklItem.show) {
+          session.showWatchingCheckStarted = true;
+          ensureShowWatching(session);
+        }
+        return;
+      }
+      if (eventName === "pause") {
+        if (!session.scrobbleStarted || !session.scrobbleActive) return;
+        if (now() - session.lastPlayEventAt < STARTUP_PAUSE_IGNORE_MS && progress < 1) {
+          session.scrobbleActive = false;
+          log("debug", "startup_pause_ignored", { sessionId: session.id, progress });
+          return;
+        }
+        session.scrobbleActive = false;
+        enqueue(session, "pause", progress);
+        return;
+      }
+      if (eventName === "ended") {
+        const validEnd = isObject4(details) && typeof details.readyState === "number" && details.readyState >= VIDEO_EVENT_MIN_READY_STATE && typeof details.videoDuration === "number" && details.videoDuration > 0 && (details.ended === true || progress >= 99.9);
+        if (validEnd) finalize(session, { ended: true }, "video.ended");
+      }
+    }
+    function onPlaybackEvent(event) {
+      switch (event.type) {
+        case "player:start":
+          if (currentSession) finalize(currentSession, currentSession.latestVideoState, "player.replaced");
+          createSession(event);
+          break;
+        case "player:ready":
+          if (currentSession) {
+            currentSession.playdata = event.playdata || currentSession.playdata;
+            currentSession.activity = event.activity || currentSession.activity;
+          }
+          break;
+        case "video:play":
+        case "video:pause":
+        case "video:timeupdate":
+        case "video:seeking":
+        case "video:seeked":
+        case "video:ended":
+        case "video:error":
+        case "video:loadeddata":
+        case "video:canplay": {
+          const name = event.type.slice("video:".length);
+          rememberVideoState(name, event.details);
+          handleVideoEvent(name, event.details);
+          break;
+        }
+        case "player:destroy":
+          if (currentSession) finalize(currentSession, currentSession.latestVideoState, "player.destroy");
+          currentSession = null;
+          break;
+        case "player:close":
+          if (currentSession) finalize(currentSession, currentSession.latestVideoState, "player.close");
+          currentSession = null;
+          break;
+        case "player:external":
+          if (currentSession) finalize(currentSession, currentSession.latestVideoState, "player.external");
+          currentSession = null;
+          break;
+      }
+    }
+    function start() {
+      if (started) return;
+      started = true;
+      unsubscribe = events.onEvent(onPlaybackEvent);
+      events.start();
+      log("info", "feature_started", {
+        completionPercent: completionPercent(),
+        autoAddShowToWatching: autoAddEnabled()
+      });
+    }
+    function stop() {
+      if (!started) return;
+      if (currentSession) finalize(currentSession, currentSession.latestVideoState, "runtime.stop");
+      currentSession = null;
+      events.stop();
+      if (unsubscribe) unsubscribe();
+      unsubscribe = null;
+      started = false;
+      if (drainTimer !== null) clearTimer(drainTimer);
+      drainTimer = null;
+    }
+    function cancelPending() {
+      if (drainTimer !== null) clearTimer(drainTimer);
+      drainTimer = null;
+      pending = [];
+    }
+    return Object.freeze({
+      id: "scrobbling",
+      start,
+      stop,
+      cancelPending,
+      getState: () => ({
+        started,
+        hasCurrentSession: Boolean(currentSession),
+        pendingCount: pending.length,
+        requestInFlight: Boolean(inFlight),
+        lastRequestAt
+      })
+    });
+  }
+
+  // src/providers/simkl/identity.js
+  function simklEntryIdentity(entry, collection) {
+    var _a, _b;
+    const media = collection === "movies" ? entry == null ? void 0 : entry.movie : (entry == null ? void 0 : entry.show) || (entry == null ? void 0 : entry.anime) || (entry == null ? void 0 : entry.movie);
+    const ids = (media == null ? void 0 : media.ids) || (entry == null ? void 0 : entry.ids) || {};
+    const simklId = (_b = (_a = ids.simkl) != null ? _a : ids.simkl_id) != null ? _b : null;
+    return {
+      provider: { id: simklId === null ? null : String(simklId), collection },
+      externalIds: Object.fromEntries(
+        Object.entries(ids).filter(([key, value]) => key !== "simkl" && key !== "simkl_id" && value !== null && typeof value !== "undefined").map(([key, value]) => [key.toLowerCase(), String(value)])
+      ),
+      title: (media == null ? void 0 : media.title) || (media == null ? void 0 : media.name) || "",
+      year: Number.parseInt(media == null ? void 0 : media.year, 10) || null,
+      animeType: collection === "anime" ? (entry == null ? void 0 : entry.anime_type) || null : null,
+      status: (entry == null ? void 0 : entry.status) || null
+    };
+  }
+
+  // src/providers/simkl/library-repository.js
+  var COLLECTIONS = ["shows", "movies", "anime"];
+  var STATUS_BUCKETS = ["watching", "plantowatch", "hold", "completed", "dropped"];
+  function isObject5(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+  function snapshotBlock(collection) {
+    return collection === "shows" ? "tv_shows" : collection;
+  }
+  function simklEntryCollection(entry) {
+    if (!isObject5(entry)) return "";
+    if (entry.movie) return "movies";
+    if (entry.show && entry.anime_type) return "anime";
+    if (entry.show) return "shows";
+    if (entry.anime) return "anime";
+    return "";
+  }
+  function mergeBySimklId(previous, delta, collectionHint = "") {
+    const rows = /* @__PURE__ */ new Map();
+    for (const entry of Array.isArray(previous) ? previous : []) {
+      const collection = collectionHint || simklEntryCollection(entry);
+      const id = simklEntryIdentity(entry, collection).provider.id;
+      if (id) rows.set(id, entry);
+    }
+    for (const entry of Array.isArray(delta) ? delta : []) {
+      const collection = collectionHint || simklEntryCollection(entry);
+      const id = simklEntryIdentity(entry, collection).provider.id;
+      if (id) rows.set(id, entry);
+    }
+    return [...rows.values()];
+  }
+  function activityChanged(current, previous, keys) {
+    return keys.some((key) => ((current == null ? void 0 : current[key]) || null) !== ((previous == null ? void 0 : previous[key]) || null));
+  }
+  function normalizeRows(response, collection) {
+    const value = response === null ? null : response == null ? void 0 : response[collection];
+    if (value === null || typeof value === "undefined") return [];
+    if (!Array.isArray(value)) throw new Error("Simkl returned an invalid " + collection + " library response");
+    return value;
+  }
+  function normalizeSnapshot(activities, collection) {
+    const value = activities == null ? void 0 : activities[snapshotBlock(collection)];
+    return isObject5(value) ? value : {};
+  }
+  function createSimklLibraryRepository({
+    provider,
+    storage,
+    now = () => Date.now(),
+    activitiesTtlMs = 2e4
+  } = {}) {
+    if (!provider || typeof provider.request !== "function" || typeof provider.getAccountId !== "function") {
+      throw new TypeError("Simkl provider adapter is required");
+    }
+    if (!storage || typeof storage.get !== "function" || typeof storage.set !== "function") {
+      throw new TypeError("Storage adapter is required");
+    }
+    const cacheKey = "lampa_sync_watchlist_cache_v1";
+    const inFlight = /* @__PURE__ */ new Map();
+    const activitiesByAccount = /* @__PURE__ */ new Map();
+    const activitiesInFlight = /* @__PURE__ */ new Map();
+    function accountId() {
+      const value = String(provider.getAccountId() || "");
+      if (!value) throw new Error("Simkl account is not available");
+      return value;
+    }
+    function assertAccount(expected) {
+      if (accountId() !== expected) {
+        const error = new Error("Simkl account changed while a library request was in flight");
+        error.code = "ACCOUNT_CONTEXT_CHANGED";
+        throw error;
+      }
+    }
+    function readCache() {
+      const id = accountId();
+      const raw = storage.get(cacheKey, {});
+      if (isObject5(raw) && String(raw.account_id || "") === id) {
+        for (const collection of COLLECTIONS) {
+          if (!Array.isArray(raw[collection])) raw[collection] = [];
+        }
+        return raw;
+      }
+      return { account_id: id, movies: [], shows: [], anime: [], activity_all: null };
+    }
+    function writeCache(cache) {
+      assertAccount(String(cache.account_id));
+      storage.set(cacheKey, cache);
+    }
+    async function getActivities(force = false) {
+      const id = accountId();
+      const cached = activitiesByAccount.get(id);
+      if (!force && cached && now() - cached.readAt < activitiesTtlMs) return cached.value;
+      if (activitiesInFlight.has(id)) return activitiesInFlight.get(id);
+      const task = provider.request("GET", "/sync/activities", null, {
+        cacheKey: "activities",
+        cacheTtlMs: force ? 0 : activitiesTtlMs,
+        retryReadOnce: true
+      }).then((value) => {
+        if (!isObject5(value)) throw new Error("Simkl returned an invalid activities response");
+        assertAccount(id);
+        activitiesByAccount.set(id, { value, readAt: now() });
+        return value;
+      }).finally(() => {
+        if (activitiesInFlight.get(id) === task) activitiesInFlight.delete(id);
+      });
+      activitiesInFlight.set(id, task);
+      return task;
+    }
+    function applySnapshot(cache, activities, collection) {
+      cache[snapshotKey(collection)] = normalizeSnapshot(activities, collection);
+      cache.activity_all = (activities == null ? void 0 : activities.all) || cache.activity_all || null;
+    }
+    function snapshotKey(collection) {
+      return collection === "shows" ? "activity_tv_shows" : "activity_" + collection;
+    }
+    async function loadFullCollection(collection, cache, activities, expectedAccountId = accountId()) {
+      const response = await provider.getAllItems(collection);
+      assertAccount(expectedAccountId);
+      cache[collection] = normalizeRows(response, collection);
+      applySnapshot(cache, activities, collection);
+      writeCache(cache);
+      return cache[collection];
+    }
+    async function loadFullCollections(collections, cache, activities, expectedAccountId) {
+      const response = await provider.request("GET", "/sync/all-items", null, {
+        cacheKey: null,
+        retryReadOnce: true
+      });
+      assertAccount(expectedAccountId);
+      for (const collection of collections) {
+        cache[collection] = normalizeRows(response, collection);
+        applySnapshot(cache, activities, collection);
+      }
+      cache.activity_all = (activities == null ? void 0 : activities.all) || cache.activity_all || null;
+      writeCache(cache);
+      return Object.fromEntries(collections.map((collection) => [collection, cache[collection]]));
+    }
+    function oldestKnownActivity(cache, collections) {
+      const timestamps = collections.map((collection) => {
+        var _a;
+        return (_a = cache[snapshotKey(collection)]) == null ? void 0 : _a.all;
+      }).filter((value) => typeof value === "string" && value.length > 0);
+      if (!timestamps.length) return null;
+      return timestamps.sort((left, right) => {
+        const a = Date.parse(left);
+        const b = Date.parse(right);
+        if (Number.isFinite(a) && Number.isFinite(b)) return a - b;
+        return left.localeCompare(right);
+      })[0];
+    }
+    async function loadDeltaCollections(collections, cache, activities, expectedAccountId) {
+      let statusChanged = false;
+      let removedChanged = false;
+      for (const collection of collections) {
+        const current = normalizeSnapshot(activities, collection);
+        const previous = cache[snapshotKey(collection)];
+        if (!isObject5(previous)) {
+          return loadFullCollections(collections, cache, activities, expectedAccountId);
+        }
+        if (activityChanged(current, previous, STATUS_BUCKETS)) statusChanged = true;
+        if ((current.removed_from_list || null) !== (previous.removed_from_list || null)) removedChanged = true;
+      }
+      if (statusChanged) {
+        const previousAll = cache.activity_all || oldestKnownActivity(cache, collections);
+        const basePath = collections.length === 1 ? "/sync/all-items/" + collections[0] : "/sync/all-items";
+        const path = basePath + (previousAll ? "?date_from=" + encodeURIComponent(previousAll) : "");
+        const response = await provider.request("GET", path, null, {
+          cacheKey: null,
+          retryReadOnce: true
+        });
+        assertAccount(expectedAccountId);
+        for (const collection of collections) {
+          cache[collection] = mergeBySimklId(cache[collection], normalizeRows(response, collection), collection);
+        }
+      }
+      if (removedChanged) {
+        const basePath = collections.length === 1 ? "/sync/all-items/" + collections[0] : "/sync/all-items";
+        const response = await provider.request("GET", basePath + "?extended=simkl_ids_only", null, {
+          cacheKey: null,
+          retryReadOnce: true
+        });
+        assertAccount(expectedAccountId);
+        for (const collection of collections) {
+          const ids = new Set(normalizeRows(response, collection).map((entry) => simklEntryIdentity(entry, collection).provider.id).filter(Boolean));
+          cache[collection] = cache[collection].filter((entry) => ids.has(simklEntryIdentity(entry, collection).provider.id));
+        }
+      }
+      for (const collection of collections) applySnapshot(cache, activities, collection);
+      cache.activity_all = (activities == null ? void 0 : activities.all) || cache.activity_all || null;
+      writeCache(cache);
+      return Object.fromEntries(collections.map((collection) => [collection, cache[collection]]));
+    }
+    async function getCollection(collection, { forceFull = false, activitiesSnapshot = null } = {}) {
+      if (!COLLECTIONS.includes(collection)) throw new TypeError("Unknown Simkl collection");
+      const id = accountId();
+      const key = id + ":" + collection;
+      if (inFlight.has(key)) return inFlight.get(key);
+      const task = (async () => {
+        const cache = readCache();
+        const activities = activitiesSnapshot || await getActivities(forceFull);
+        assertAccount(id);
+        if (forceFull || !isObject5(cache[snapshotKey(collection)])) {
+          return loadFullCollection(collection, cache, activities, id);
+        }
+        const result = await loadDeltaCollections([collection], cache, activities, id);
+        return result[collection];
+      })();
+      inFlight.set(key, task);
+      try {
+        return await task;
+      } finally {
+        if (inFlight.get(key) === task) inFlight.delete(key);
+      }
+    }
+    async function getCollections(collections = COLLECTIONS, options = {}) {
+      const unique = [...new Set(collections)];
+      if (!unique.length) return {};
+      if (unique.some((collection) => !COLLECTIONS.includes(collection))) throw new TypeError("Unknown Simkl collection");
+      if (unique.length === 1) {
+        return { [unique[0]]: await getCollection(unique[0], options) };
+      }
+      const id = accountId();
+      const key = id + ":bulk:" + unique.slice().sort().join(",");
+      if (inFlight.has(key)) return inFlight.get(key);
+      const task = (async () => {
+        const cache = readCache();
+        const activities = options.activitiesSnapshot || await getActivities(Boolean(options.forceFull));
+        assertAccount(id);
+        const needsFull = Boolean(options.forceFull) || unique.some((collection) => !isObject5(cache[snapshotKey(collection)]) || !Array.isArray(cache[collection]));
+        if (needsFull) {
+          return loadFullCollections(unique, cache, activities, id);
+        }
+        return loadDeltaCollections(unique, cache, activities, id);
+      })();
+      inFlight.set(key, task);
+      try {
+        return await task;
+      } finally {
+        if (inFlight.get(key) === task) inFlight.delete(key);
+      }
+    }
+    function getCachedCollections() {
+      const cache = readCache();
+      return { movies: cache.movies, shows: cache.shows, anime: cache.anime };
+    }
+    function invalidate(collection = null) {
+      var _a, _b;
+      if (collection && !COLLECTIONS.includes(collection)) throw new TypeError("Unknown Simkl collection");
+      const id = accountId();
+      activitiesByAccount.delete(id);
+      (_a = provider.invalidateCache) == null ? void 0 : _a.call(provider, collection ? "all-items:" + collection : null);
+      (_b = provider.invalidateCache) == null ? void 0 : _b.call(provider, "activities");
+      const cache = readCache();
+      cache.activity_all = null;
+      if (collection) {
+        cache[collection] = [];
+        delete cache[snapshotKey(collection)];
+      } else {
+        for (const type of COLLECTIONS) {
+          cache[type] = [];
+          delete cache[snapshotKey(type)];
+        }
+      }
+      writeCache(cache);
+    }
+    return Object.freeze({
+      collections: Object.freeze(COLLECTIONS.slice()),
+      getCollection,
+      getCollections,
+      getActivities,
+      getCachedCollections,
+      invalidate,
+      getAccountId: accountId
+    });
+  }
+
+  // src/sync/identity-resolver.js
+  function canonicalId(item) {
+    var _a, _b;
+    return ((_a = item == null ? void 0 : item.provider) == null ? void 0 : _a.id) === null || typeof ((_b = item == null ? void 0 : item.provider) == null ? void 0 : _b.id) === "undefined" ? null : String(item.provider.id);
+  }
+  function sameCollection(left, right) {
+    var _a, _b;
+    return Boolean(((_a = left == null ? void 0 : left.provider) == null ? void 0 : _a.collection) && ((_b = right == null ? void 0 : right.provider) == null ? void 0 : _b.collection)) && left.provider.collection === right.provider.collection;
+  }
+  function externalIdMatch(left, right) {
+    const leftIds = (left == null ? void 0 : left.externalIds) || {};
+    const rightIds = (right == null ? void 0 : right.externalIds) || {};
+    return Object.entries(leftIds).some(([namespace, value]) => value && rightIds[namespace] && String(value) === String(rightIds[namespace]));
+  }
+  function normalizedTitle(value) {
+    return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  }
+  function yearCompatible(candidate, target) {
+    return !(Number.isInteger(target.year) && Number.isInteger(candidate.year) && candidate.year !== target.year);
+  }
+  function titleMatches(candidate, target) {
+    const targetTitle = normalizedTitle(target.title);
+    const candidateTitle = normalizedTitle(candidate.title);
+    return Boolean(targetTitle && candidateTitle && targetTitle === candidateTitle);
+  }
+  function resolveUnique(candidates, method) {
+    if (candidates.length === 1) return { state: "resolved", candidate: candidates[0], method };
+    return candidates.length > 1 ? { state: "ambiguous", candidates, method } : { state: "not-found", method };
+  }
+  function resolveProviderIdentity(target, candidates) {
+    if (!target || !Array.isArray(candidates)) throw new TypeError("target and candidates are required");
+    const targetId = canonicalId(target);
+    if (targetId) {
+      const exact = candidates.filter((candidate) => canonicalId(candidate) === targetId && sameCollection(candidate, target));
+      return resolveUnique(exact, "canonical-provider-id");
+    }
+    const exactExternal = candidates.filter((candidate) => sameCollection(candidate, target) && externalIdMatch(target, candidate));
+    if (exactExternal.length === 1) {
+      const candidate = exactExternal[0];
+      if (!yearCompatible(candidate, target)) {
+        return { state: "not-found", method: "external-id-year-mismatch" };
+      }
+      if (target.title && candidate.title && !titleMatches(candidate, target)) {
+        return { state: "ambiguous", candidates: [candidate], method: "external-id-title-mismatch" };
+      }
+      return { state: "resolved", candidate, method: "namespaced-external-id" };
+    }
+    if (exactExternal.length > 1) {
+      let refined = exactExternal.filter((candidate) => yearCompatible(candidate, target));
+      if (target.title) {
+        const byTitle2 = refined.filter((candidate) => titleMatches(candidate, target));
+        if (byTitle2.length) refined = byTitle2;
+      }
+      return resolveUnique(refined, "external-id-title-year");
+    }
+    const byTitle = candidates.filter((candidate) => sameCollection(candidate, target) && yearCompatible(candidate, target) && titleMatches(candidate, target) && Number.isInteger(target.year));
+    return resolveUnique(byTitle, "unique-title-year");
+  }
+
+  // src/features/watchlist/watchlist-service.js
+  var COLLECTION_BY_CATALOG = Object.freeze({ anime: "anime", movies: "movies", shows: "shows" });
+  var COLLECTIONS2 = ["movies", "shows", "anime"];
+  function isObject6(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+  function canonicalSimklId(ids) {
+    var _a, _b;
+    const value = (_b = (_a = ids == null ? void 0 : ids.simkl) != null ? _a : ids == null ? void 0 : ids.simkl_id) != null ? _b : null;
+    return value === null || typeof value === "undefined" || value === "" ? "" : String(value);
+  }
+  function mediaFromEntry(entry) {
+    return (entry == null ? void 0 : entry.movie) || (entry == null ? void 0 : entry.show) || (entry == null ? void 0 : entry.anime) || null;
+  }
+  function externalKey(ids) {
+    return Object.keys(ids || {}).sort().filter((key) => ids[key] !== null && typeof ids[key] !== "undefined" && ids[key] !== "").map((key) => key + ":" + String(ids[key])).join("|");
+  }
+  function normalizedTitle2(value) {
+    return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  }
+  function titleAndYearMatch(left, right) {
+    var _a, _b, _c, _d, _e, _f, _g, _h;
+    const leftTitles = [left == null ? void 0 : left.title, left == null ? void 0 : left.name, left == null ? void 0 : left.original_title, left == null ? void 0 : left.original_name].map(normalizedTitle2).filter(Boolean);
+    const rightTitles = [right == null ? void 0 : right.title, right == null ? void 0 : right.name, right == null ? void 0 : right.original_title, right == null ? void 0 : right.original_name].map(normalizedTitle2).filter(Boolean);
+    if (!leftTitles.some((title) => rightTitles.includes(title))) return false;
+    const leftYear = Number.parseInt((left == null ? void 0 : left.year) || ((_b = (_a = left == null ? void 0 : left.release_date) == null ? void 0 : _a.slice) == null ? void 0 : _b.call(_a, 0, 4)) || ((_d = (_c = left == null ? void 0 : left.first_air_date) == null ? void 0 : _c.slice) == null ? void 0 : _d.call(_c, 0, 4)), 10) || null;
+    const rightYear = Number.parseInt((right == null ? void 0 : right.year) || ((_f = (_e = right == null ? void 0 : right.release_date) == null ? void 0 : _e.slice) == null ? void 0 : _f.call(_e, 0, 4)) || ((_h = (_g = right == null ? void 0 : right.first_air_date) == null ? void 0 : _g.slice) == null ? void 0 : _h.call(_g, 0, 4)), 10) || null;
+    return !(leftYear && rightYear && leftYear !== rightYear);
+  }
+  function externalIdsMatch(left, right) {
+    const a = left || {};
+    const b = right || {};
+    return Object.entries(a).some(
+      ([namespace, value]) => namespace !== "simkl" && namespace !== "simkl_id" && value !== null && typeof value !== "undefined" && value !== "" && b[namespace] !== null && typeof b[namespace] !== "undefined" && b[namespace] !== "" && String(value).toLowerCase() === String(b[namespace]).toLowerCase()
+    );
+  }
+  function lampaFavoriteCollection(card) {
+    const format = String(card.mediaFormat || "").toLowerCase();
+    if (format === "movie" || format === "film") return "movies";
+    if (format === "tv" || format === "show" || format === "series") return "shows";
+    return "unknown";
+  }
+  function candidateIdentity(entry, collection) {
+    const media = mediaFromEntry(entry);
+    if (!media) return null;
+    return {
+      provider: { id: canonicalSimklId(media.ids || {}) || null, collection },
+      externalIds: Object.fromEntries(Object.entries(media.ids || {}).filter(([key, value]) => key !== "simkl" && key !== "simkl_id" && value !== null && typeof value !== "undefined" && value !== "").map(([key, value]) => [key.toLowerCase(), String(value)])),
+      title: media.title || media.name || "",
+      year: Number.parseInt(media.year, 10) || null,
+      status: entry.status || null
+    };
+  }
+  function normalizedTarget(normalized, collection) {
+    return {
+      provider: { id: canonicalSimklId(normalized.ids) || null, collection },
+      externalIds: Object.fromEntries(Object.entries(normalized.ids || {}).filter(([key, value]) => key !== "simkl" && key !== "simkl_id" && value !== null && typeof value !== "undefined" && value !== "").map(([key, value]) => [key.toLowerCase(), String(value)])),
+      title: normalized.title,
+      year: normalized.year || null
+    };
+  }
+  function createWatchlistService({
+    provider,
+    library,
+    storage,
+    favorites,
+    cardContext,
+    statusService,
+    logger = null
+  } = {}) {
+    if (!provider || typeof provider.request !== "function") throw new TypeError("Provider adapter is required");
+    if (!library || typeof library.getCollections !== "function") throw new TypeError("Simkl library repository is required");
+    if (!storage || typeof storage.get !== "function" || typeof storage.set !== "function") throw new TypeError("Storage adapter is required");
+    if (!favorites || typeof favorites.get !== "function") throw new TypeError("Lampa Favorites adapter is required");
+    if (!cardContext || typeof cardContext.resolve !== "function") throw new TypeError("Card context adapter is required");
+    if (!statusService) throw new TypeError("Status service is required");
+    const stateKey = "lampa_sync_watchlater_sync_v1";
+    let mutationDepth = 0;
+    const expectedLocalMutations = /* @__PURE__ */ new Map();
+    let unsubscribeAdd = null;
+    let unsubscribeRemove = null;
+    function localMutationKey(method, card) {
+      var _a;
+      return method + ":" + String((_a = card == null ? void 0 : card.id) != null ? _a : "") + ":" + String(lampaFavoriteCollection({ mediaFormat: (card == null ? void 0 : card.media_type) || (card == null ? void 0 : card.type) }));
+    }
+    function markLocalMutation(method, card) {
+      const now = Date.now();
+      for (const [key, expiresAt] of expectedLocalMutations) if (expiresAt <= now) expectedLocalMutations.delete(key);
+      expectedLocalMutations.set(localMutationKey(method, card), now + 2500);
+    }
+    function consumeLocalMutation(method, card) {
+      const key = localMutationKey(method, card);
+      const expiresAt = expectedLocalMutations.get(key) || 0;
+      expectedLocalMutations.delete(key);
+      return expiresAt > Date.now();
+    }
+    function log(level, event, details = {}) {
+      var _a;
+      (_a = logger == null ? void 0 : logger[level]) == null ? void 0 : _a.call(logger, "watchlist." + event, details);
+    }
+    function getState() {
+      const accountId = library.getAccountId();
+      const value = storage.get(stateKey, null);
+      if (isObject6(value) && String(value.account_id || "") === accountId) {
+        if (!isObject6(value.links)) value.links = {};
+        if (!Array.isArray(value.suppressed)) value.suppressed = [];
+        if (typeof value.initial_sync_completed_at !== "string") value.initial_sync_completed_at = "";
+        return value;
+      }
+      return { account_id: accountId, links: {}, suppressed: [], initial_sync_completed_at: "" };
+    }
+    function saveState(state) {
+      state.account_id = library.getAccountId();
+      storage.set(stateKey, state);
+      const verify = storage.get(stateKey, null);
+      if (!isObject6(verify) || String(verify.account_id || "") !== state.account_id) {
+        throw new Error("Watch Later state verification failed");
+      }
+      return state;
+    }
+    function normalizeCard(card) {
+      if (!isObject6(card)) throw new TypeError("Lampa card is missing");
+      const context = cardContext.resolve(card);
+      let normalized = normalizeLampaCard(card, context.state === "resolved" ? context : {});
+      const localCollection = lampaFavoriteCollection(normalized);
+      let linked = null;
+      try {
+        if (provider.getAccountId() && card.id !== null && typeof card.id !== "undefined") {
+          const matchingLinks = Object.values(getState().links).filter((link) => link && String(link.lampa_id) === String(card.id) && (!link.lampa_collection || localCollection === "unknown" || link.lampa_collection === localCollection));
+          linked = matchingLinks.length === 1 ? matchingLinks[0] : null;
+        }
+      } catch {
+      }
+      let catalog = context.state === "resolved" ? context.catalog : normalized.catalog;
+      let collection = COLLECTION_BY_CATALOG[catalog] || null;
+      if (linked) {
+        catalog = linked.catalog || catalog;
+        collection = linked.collection || collection;
+        normalized = {
+          ...normalized,
+          catalog,
+          ids: { ...normalized.ids || {}, ...linked.ids || {} },
+          year: normalized.year || linked.year || null,
+          title: normalized.title || linked.title || ""
+        };
+      } else if (!collection) {
+        const ids = normalized.ids || {};
+        if (ids.mal || ids.anidb || ids.anilist || ids.kitsu || ids.animeplanet || ids.anisearch) {
+          collection = "anime";
+          normalized.catalog = "anime";
+        }
+      }
+      return { normalized, context, collection, linked };
+    }
+    function resolveCandidate(target, collection, rows) {
+      const candidates = [];
+      for (const entry of Array.isArray(rows) ? rows : []) {
+        const identity = candidateIdentity(entry, collection);
+        if (identity) candidates.push({ identity, entry });
+      }
+      const result = resolveProviderIdentity(target, candidates.map((item) => item.identity));
+      if (result.state === "resolved") {
+        const found = candidates.find((item) => item.identity === result.candidate);
+        return { state: "resolved", collection, identity: found.identity, entry: found.entry };
+      }
+      return result;
+    }
+    async function resolveCard(card, { load = true } = {}) {
+      const { normalized, context, collection: hint } = normalizeCard(card);
+      const collections = hint ? [hint] : COLLECTIONS2;
+      const itemsByCollection = load ? await library.getCollections(collections) : library.getCachedCollections();
+      const matches = [];
+      const ambiguous = [];
+      for (const collection of collections) {
+        const target = normalizedTarget(normalized, collection);
+        const result = resolveCandidate(target, collection, itemsByCollection[collection]);
+        if (result.state === "resolved") matches.push(result);
+        else if (result.state === "ambiguous") ambiguous.push({ collection, candidates: result.candidates || [] });
+      }
+      if (matches.length === 1 && ambiguous.length === 0) {
+        const match = matches[0];
+        const media = mediaFromEntry(match.entry);
+        const resolvedTarget = {
+          state: "resolved",
+          collection: match.collection,
+          status: match.entry.status || null,
+          entry: match.entry,
+          identity: match.identity,
+          item: {
+            ids: media.ids || {},
+            title: media.title || media.name || normalized.title,
+            year: Number.parseInt(media.year, 10) || normalized.year || void 0
+          },
+          card,
+          normalized: { ...normalized, catalog: match.collection },
+          context: { ...context, state: "resolved", catalog: match.collection }
+        };
+        if (card && typeof card === "object") {
+          cardContext.remember(card, {
+            catalog: match.collection,
+            source: normalized.source || card.source || "lampa",
+            mediaFormat: normalized.mediaFormat || card.media_type || card.type || "unknown"
+          });
+        }
+        return resolvedTarget;
+      }
+      if (matches.length > 1 || ambiguous.length > 0) {
+        return { state: "ambiguous", reason: "multiple_provider_records", candidates: matches.concat(ambiguous), normalized, context };
+      }
+      if (!hint) {
+        return { state: "unresolved", reason: "lampa_catalog_context_missing", normalized, context };
+      }
+      return {
+        state: "not-found",
+        collection: hint,
+        status: null,
+        identity: normalizedTarget(normalized, hint),
+        item: { ids: normalized.ids, title: normalized.title, year: normalized.year || void 0 },
+        card,
+        normalized,
+        context
+      };
+    }
+    function linkKey(target) {
+      var _a, _b;
+      const ids = ((_a = target.item) == null ? void 0 : _a.ids) || ((_b = target.identity) == null ? void 0 : _b.externalIds) || {};
+      const key = canonicalSimklId(ids) || externalKey(ids);
+      return key ? target.collection + ":" + key : "";
+    }
+    function findLaterCard(target) {
+      var _a, _b, _c, _d, _e, _f;
+      const cards = favorites.get("wath");
+      const wantedId = (_a = target.card) == null ? void 0 : _a.id;
+      const expectedCollection = lampaFavoriteCollection(target.normalized || {});
+      const sameCollection2 = (item) => {
+        const actual = lampaFavoriteCollection(normalizeLampaCard(item, cardContext.resolve(item)));
+        return !expectedCollection || expectedCollection === "unknown" || !actual || actual === "unknown" || actual === expectedCollection;
+      };
+      if (wantedId !== null && typeof wantedId !== "undefined") {
+        const exact = cards.filter((item) => {
+          var _a2;
+          return String(item.id) === String(wantedId) && sameCollection2(item) && (!((_a2 = target.item) == null ? void 0 : _a2.title) || titleAndYearMatch({ title: target.item.title, year: target.item.year }, item));
+        });
+        if (exact.length === 1) return exact[0];
+        if (exact.length > 1) return null;
+      }
+      const wantedIds = ((_b = target.item) == null ? void 0 : _b.ids) || {};
+      const wantedYear = Number.parseInt((_c = target.item) == null ? void 0 : _c.year, 10) || null;
+      const wantedTitles = [(_d = target.item) == null ? void 0 : _d.title, (_e = target.card) == null ? void 0 : _e.title, (_f = target.card) == null ? void 0 : _f.name].map((value) => String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()).filter(Boolean);
+      const matches = cards.filter((item) => {
+        var _a2, _b2, _c2;
+        if (!sameCollection2(item)) return false;
+        const ids = (item == null ? void 0 : item.ids) || {};
+        const idMatch = externalIdsMatch(wantedIds, ids);
+        const titleMatch = titleAndYearMatch({ title: ((_a2 = target.item) == null ? void 0 : _a2.title) || ((_b2 = target.card) == null ? void 0 : _b2.title), year: wantedYear }, item);
+        if (idMatch) return !((_c2 = target.item) == null ? void 0 : _c2.title) || titleMatch;
+        return titleMatch;
+      });
+      return matches.length === 1 ? matches[0] : null;
+    }
+    function saveLink(target, imported = false) {
+      var _a, _b, _c, _d, _e, _f, _g, _h;
+      const key = linkKey(target);
+      if (!key || ((_a = target.card) == null ? void 0 : _a.id) === null || typeof ((_b = target.card) == null ? void 0 : _b.id) === "undefined") return false;
+      const state = getState();
+      const ids = { ...((_c = target.item) == null ? void 0 : _c.ids) || {} };
+      const existingLink = state.links[key];
+      state.links[key] = {
+        collection: target.collection,
+        ids,
+        title: ((_d = target.item) == null ? void 0 : _d.title) || ((_e = target.normalized) == null ? void 0 : _e.title) || "",
+        year: ((_f = target.item) == null ? void 0 : _f.year) || ((_g = target.normalized) == null ? void 0 : _g.year) || null,
+        lampa_collection: lampaFavoriteCollection(target.normalized || {}),
+        catalog: ((_h = target.normalized) == null ? void 0 : _h.catalog) || "unknown",
+        lampa_id: target.card.id,
+        imported: Boolean(imported || (existingLink == null ? void 0 : existingLink.imported))
+      };
+      state.suppressed = state.suppressed.filter((entry) => {
+        var _a2, _b2;
+        if (!entry || entry.collection !== target.collection) return true;
+        if (canonicalSimklId(entry.ids) && canonicalSimklId(ids)) return canonicalSimklId(entry.ids) !== canonicalSimklId(ids);
+        return !externalIdsMatch(entry.ids, ids) || !titleAndYearMatch({ title: (_a2 = target.item) == null ? void 0 : _a2.title, year: (_b2 = target.item) == null ? void 0 : _b2.year }, entry);
+      });
+      saveState(state);
+      return true;
+    }
+    function removeLink(target, card = null) {
+      const state = getState();
+      const key = linkKey(target);
+      if (key) delete state.links[key];
+      Object.keys(state.links).forEach((entryKey) => {
+        var _a;
+        const link = state.links[entryKey];
+        if (!link || link.collection !== target.collection) return;
+        const targetSimklId = canonicalSimklId(((_a = target.item) == null ? void 0 : _a.ids) || {});
+        const linkSimklId = canonicalSimklId(link.ids || {});
+        const sameSimklId = targetSimklId && linkSimklId && linkSimklId === targetSimklId;
+        const sameCard = !targetSimklId && card && String(link.lampa_id) === String(card.id);
+        if (sameCard || sameSimklId) delete state.links[entryKey];
+      });
+      saveState(state);
+    }
+    async function updateLater(target, status) {
+      if (!target.card) return { changed: false, reason: "no-local-card" };
+      const existing = findLaterCard(target);
+      if (status === "plantowatch") {
+        if (!existing) {
+          markLocalMutation("add", target.card);
+          mutationDepth += 1;
+          try {
+            favorites.add(target.card, "wath");
+          } catch (error) {
+            consumeLocalMutation("add", target.card);
+            throw error;
+          } finally {
+            mutationDepth -= 1;
+          }
+        }
+        const confirmed = findLaterCard(target);
+        if (!confirmed) throw new Error("Lampa did not confirm Watch Later insertion");
+        saveLink(target, false);
+        return { changed: !existing, card: confirmed };
+      }
+      if (existing) {
+        markLocalMutation("remove", existing);
+        mutationDepth += 1;
+        try {
+          favorites.remove(existing, "wath");
+        } catch (error) {
+          consumeLocalMutation("remove", existing);
+          throw error;
+        } finally {
+          mutationDepth -= 1;
+        }
+        const remains = findLaterCard(target);
+        if (remains) throw new Error("Lampa did not confirm Watch Later removal");
+      }
+      removeLink(target, existing);
+      return { changed: Boolean(existing) };
+    }
+    function targetFromProviderEntry(entry, collection, card = null) {
+      const media = mediaFromEntry(entry);
+      if (!media) throw new Error("Simkl entry media is missing");
+      const animeType = String((entry == null ? void 0 : entry.anime_type) || (media == null ? void 0 : media.anime_type) || "").toLowerCase();
+      const mediaFormat = collection === "movies" || collection === "anime" && animeType === "movie" ? "movie" : "tv";
+      const catalog = collection === "anime" ? "anime" : collection;
+      const normalized = card ? normalizeLampaCard(card, cardContext.resolve(card)) : { title: media.title || media.name || "", year: Number.parseInt(media.year, 10) || null, ids: media.ids || {}, mediaFormat, catalog, source: "simkl" };
+      normalized.catalog = catalog;
+      normalized.mediaFormat = normalized.mediaFormat || mediaFormat;
+      return {
+        collection,
+        item: { ids: media.ids || {}, title: media.title || media.name || "", year: Number.parseInt(media.year, 10) || void 0 },
+        identity: candidateIdentity(entry, collection),
+        normalized,
+        card,
+        entry
+      };
+    }
+    function findLinkForProviderEntry(entry, collection) {
+      const media = mediaFromEntry(entry);
+      if (!media) return null;
+      const targetSimklId = canonicalSimklId(media.ids || {});
+      const state = getState();
+      const matches = Object.entries(state.links).filter(([key, link]) => {
+        if (!link || link.collection !== collection) return false;
+        const linkSimklId = canonicalSimklId(link.ids || {});
+        if (targetSimklId && linkSimklId) return targetSimklId === linkSimklId;
+        return externalIdsMatch(link.ids || {}, media.ids || {}) && titleAndYearMatch({ title: link.title, year: link.year }, media);
+      });
+      return matches.length === 1 ? { key: matches[0][0], link: matches[0][1] } : null;
+    }
+    function isSuppressed(collection, entry) {
+      const media = mediaFromEntry(entry);
+      if (!media) return false;
+      const targetSimklId = canonicalSimklId(media.ids || {});
+      return getState().suppressed.some((suppression) => {
+        if (!suppression || suppression.collection !== collection) return false;
+        const suppressedSimklId = canonicalSimklId(suppression.ids || {});
+        if (targetSimklId && suppressedSimklId) return targetSimklId === suppressedSimklId;
+        return externalIdsMatch(suppression.ids || {}, media.ids || {}) && (!suppression.title || titleAndYearMatch(suppression, media));
+      });
+    }
+    function cardIdCollision(card) {
+      if (!card || card.id === null || typeof card.id === "undefined") return null;
+      const expectedCollection = lampaFavoriteCollection(normalizeLampaCard(card, cardContext.resolve(card)));
+      return favorites.get("wath").find((existing) => {
+        if (!existing || String(existing.id) !== String(card.id)) return false;
+        const existingCollection = lampaFavoriteCollection(normalizeLampaCard(existing, cardContext.resolve(existing)));
+        if (expectedCollection !== "unknown" && existingCollection !== "unknown" && expectedCollection !== existingCollection) return true;
+        return !titleAndYearMatch(card, existing);
+      }) || null;
+    }
+    async function waitForLaterCard(target, shouldExist, timeoutMs = 5e3) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() <= deadline) {
+        const card = findLaterCard(target);
+        if (shouldExist && card) return card;
+        if (!shouldExist && !card) return null;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error(shouldExist ? "Lampa did not confirm Watch Later insertion" : "Lampa did not confirm Watch Later removal");
+    }
+    async function importFromProvider(entry, collection, cardOrResolver, { imported = true } = {}) {
+      var _a;
+      if (isSuppressed(collection, entry)) return { state: "suppressed" };
+      const linked = findLinkForProviderEntry(entry, collection);
+      const target = targetFromProviderEntry(entry, collection);
+      if (linked) {
+        const linkedTarget = {
+          ...target,
+          card: { id: linked.link.lampa_id, media_type: linked.link.lampa_collection === "shows" ? "tv" : "movie" },
+          normalized: { ...target.normalized, mediaFormat: linked.link.lampa_collection === "shows" ? "tv" : "movie", catalog: linked.link.catalog || target.normalized.catalog }
+        };
+        const linkedCard = findLaterCard(linkedTarget);
+        if (linkedCard) return { state: "already-linked", card: linkedCard, link: linked.link };
+      }
+      const existing = findLaterCard(target);
+      if (existing) {
+        saveLink({ ...target, card: existing }, ((_a = linked == null ? void 0 : linked.link) == null ? void 0 : _a.imported) === true);
+        return { state: "already-present", card: existing };
+      }
+      const card = typeof cardOrResolver === "function" ? await cardOrResolver() : cardOrResolver;
+      if (!card || !isObject6(card)) return { state: "unresolved" };
+      const resolvedTarget = targetFromProviderEntry(entry, collection, card);
+      const collision = cardIdCollision(card);
+      if (collision) return { state: "collision", existing: collision, incoming: card };
+      markLocalMutation("add", card);
+      mutationDepth += 1;
+      try {
+        favorites.add(card, "wath");
+      } catch (error) {
+        consumeLocalMutation("add", card);
+        throw error;
+      } finally {
+        mutationDepth -= 1;
+      }
+      const confirmed = await waitForLaterCard(resolvedTarget, true);
+      saveLink({ ...resolvedTarget, card: confirmed }, imported);
+      return { state: "imported", card: confirmed };
+    }
+    async function removeFromLater(card) {
+      const { normalized, collection } = normalizeCard(card);
+      const target = {
+        collection,
+        item: { ids: normalized.ids || {}, title: normalized.title, year: normalized.year },
+        normalized,
+        card
+      };
+      const existing = findLaterCard(target);
+      if (!existing) return { state: "already-absent" };
+      markLocalMutation("remove", existing);
+      mutationDepth += 1;
+      try {
+        favorites.remove(existing, "wath");
+      } catch (error) {
+        consumeLocalMutation("remove", existing);
+        throw error;
+      } finally {
+        mutationDepth -= 1;
+      }
+      await waitForLaterCard(target, false);
+      const state = getState();
+      const suppressedIds = normalized.ids || {};
+      state.suppressed.push({
+        collection: collection || "unknown",
+        ids: suppressedIds,
+        title: normalized.title || "",
+        year: normalized.year || null
+      });
+      Object.keys(state.links).forEach((key) => {
+        var _a;
+        if (String((_a = state.links[key]) == null ? void 0 : _a.lampa_id) === String(card.id)) delete state.links[key];
+      });
+      saveState(state);
+      return { state: "removed", card: existing };
+    }
+    async function removeFromProvider(entry, collection, { onlyImported = false } = {}) {
+      const linked = findLinkForProviderEntry(entry, collection);
+      if (!linked) return { state: "unlinked" };
+      if (onlyImported && linked.link.imported !== true) return { state: "user-owned" };
+      const target = targetFromProviderEntry(entry, collection);
+      target.item = { ids: linked.link.ids || target.item.ids, title: linked.link.title || target.item.title, year: linked.link.year || target.item.year };
+      target.card = { id: linked.link.lampa_id, media_type: linked.link.lampa_collection === "shows" ? "tv" : "movie" };
+      target.normalized.mediaFormat = linked.link.lampa_collection === "shows" ? "tv" : "movie";
+      target.normalized.catalog = linked.link.catalog || (collection === "anime" ? "anime" : collection);
+      const card = findLaterCard(target);
+      if (!card) {
+        const collision = favorites.get("wath").some((item) => item && String(item.id) === String(linked.link.lampa_id));
+        if (collision) return { state: "collision" };
+        const state2 = getState();
+        delete state2.links[linked.key];
+        saveState(state2);
+        return { state: "already-absent" };
+      }
+      markLocalMutation("remove", card);
+      mutationDepth += 1;
+      try {
+        favorites.remove(card, "wath");
+      } catch (error) {
+        consumeLocalMutation("remove", card);
+        throw error;
+      } finally {
+        mutationDepth -= 1;
+      }
+      await waitForLaterCard(target, false);
+      const state = getState();
+      delete state.links[linked.key];
+      saveState(state);
+      return { state: "removed", card };
+    }
+    async function removeMissingLink(linkKeyValue) {
+      const state = getState();
+      const link = state.links[linkKeyValue];
+      if (!link) return { state: "already-unlinked" };
+      if (link.imported !== true) {
+        delete state.links[linkKeyValue];
+        saveState(state);
+        return { state: "user-owned" };
+      }
+      const target = {
+        collection: link.collection,
+        item: { ids: link.ids || {}, title: link.title || "", year: link.year || null },
+        normalized: {
+          ids: link.ids || {},
+          title: link.title || "",
+          year: link.year || null,
+          mediaFormat: link.lampa_collection === "shows" ? "tv" : "movie",
+          catalog: link.catalog || (link.collection === "anime" ? "anime" : link.collection)
+        },
+        card: { id: link.lampa_id, media_type: link.lampa_collection === "shows" ? "tv" : "movie" }
+      };
+      const card = findLaterCard(target);
+      if (!card) {
+        const collision = favorites.get("wath").some((item) => item && String(item.id) === String(link.lampa_id));
+        if (collision) return { state: "collision" };
+        delete state.links[linkKeyValue];
+        saveState(state);
+        return { state: "already-absent" };
+      }
+      markLocalMutation("remove", card);
+      mutationDepth += 1;
+      try {
+        favorites.remove(card, "wath");
+      } catch (error) {
+        consumeLocalMutation("remove", card);
+        throw error;
+      } finally {
+        mutationDepth -= 1;
+      }
+      await waitForLaterCard(target, false);
+      const updated = getState();
+      delete updated.links[linkKeyValue];
+      saveState(updated);
+      return { state: "removed", card };
+    }
+    async function getStatus(card) {
+      const target = await resolveCard(card);
+      if (target.state === "ambiguous" || target.state === "unresolved") return target;
+      if (target.state === "resolved" && target.card) saveLink(target, false);
+      return target;
+    }
+    async function setStatus(card, status) {
+      const target = await resolveCard(card);
+      if (target.state === "ambiguous") {
+        const error = new Error("The Lampa card matches multiple Simkl records; status change was not applied");
+        error.code = "AMBIGUOUS_IDENTITY";
+        throw error;
+      }
+      if (target.state === "unresolved") {
+        const error = new Error("The Lampa catalog is unknown; select Anime, Movies, or TV context first");
+        error.code = "UNKNOWN_COLLECTION";
+        throw error;
+      }
+      statusService.assertAllowed({ provider: { collection: target.collection } }, status);
+      const response = await provider.request("POST", "/sync/add-to-list", {
+        to: status,
+        [target.collection]: [{ ...target.item }]
+      }, { deduplicate: false });
+      library.invalidate(target.collection);
+      await library.getCollections([target.collection], { forceFull: true });
+      const refreshed = await resolveCard(card);
+      if (refreshed.state !== "resolved" || refreshed.status !== status) {
+        const error = new Error("Simkl did not confirm the requested status after the write");
+        error.code = "PROVIDER_STATUS_NOT_CONFIRMED";
+        throw error;
+      }
+      const local = await updateLater(refreshed, status);
+      log("info", "status_changed", {
+        collection: target.collection,
+        status,
+        simklId: canonicalSimklId(refreshed.item.ids) || null,
+        laterChanged: local.changed
+      });
+      return { ...refreshed, response, local };
+    }
+    async function setStatuses(cards, status = "plantowatch", { force = false } = {}) {
+      var _a, _b, _c, _d;
+      if (!Array.isArray(cards)) throw new TypeError("cards must be an array");
+      const report = { uploaded: 0, unchanged: 0, conflicts: [], unresolved: [], failed: [] };
+      const groups = { movies: [], shows: [], anime: [] };
+      for (const card of cards) {
+        try {
+          const target = await resolveCard(card);
+          if (target.state === "ambiguous" || target.state === "unresolved") {
+            report.unresolved.push({ card, state: target.state, reason: target.reason || "identity-unresolved" });
+            continue;
+          }
+          if (target.state === "resolved") {
+            if (target.status === status) {
+              report.unchanged += 1;
+              continue;
+            }
+            if (!force) {
+              report.conflicts.push({ card, target });
+              continue;
+            }
+          }
+          if (!groups[target.collection]) {
+            report.unresolved.push({ card, state: "unresolved", reason: "unsupported-collection" });
+            continue;
+          }
+          statusService.assertAllowed({ provider: { collection: target.collection } }, status);
+          if (!Object.keys(((_a = target.item) == null ? void 0 : _a.ids) || {}).some((key) => target.item.ids[key] !== null && typeof target.item.ids[key] !== "undefined" && target.item.ids[key] !== "")) {
+            report.unresolved.push({ card, state: "unresolved", reason: "provider-identifiers-missing" });
+            continue;
+          }
+          groups[target.collection].push(target);
+        } catch (error) {
+          report.failed.push({ card, message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180) });
+        }
+      }
+      const submitted = [];
+      for (const collection of COLLECTIONS2) {
+        const targets = groups[collection];
+        if (!targets.length) continue;
+        try {
+          const payload = { to: status, [collection]: targets.map((target) => ({ ...target.item })) };
+          const response = await provider.request("POST", "/sync/add-to-list", payload, { deduplicate: false });
+          library.invalidate(collection);
+          submitted.push({ collection, targets, response });
+          log("info", "status_batch_submitted", {
+            collection,
+            status,
+            count: targets.length,
+            added: (_c = (_b = response == null ? void 0 : response.added) == null ? void 0 : _b[collection]) != null ? _c : null,
+            notFound: Array.isArray((_d = response == null ? void 0 : response.not_found) == null ? void 0 : _d[collection]) ? response.not_found[collection].length : 0
+          });
+        } catch (error) {
+          for (const target of targets) {
+            report.failed.push({ card: target.card, collection, message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180) });
+          }
+        }
+      }
+      if (submitted.length) {
+        try {
+          await library.getCollections(submitted.map((group) => group.collection), { forceFull: true });
+        } catch (error) {
+          for (const group of submitted) {
+            for (const target of group.targets) {
+              report.failed.push({ card: target.card, collection: group.collection, message: String((error == null ? void 0 : error.message) || "library verification failed").slice(0, 180) });
+            }
+          }
+          return report;
+        }
+        for (const group of submitted) {
+          for (const target of group.targets) {
+            try {
+              const refreshed = await resolveCard(target.card);
+              if (refreshed.state !== "resolved" || refreshed.status !== status) {
+                report.unresolved.push({
+                  card: target.card,
+                  state: refreshed.state,
+                  reason: refreshed.state === "resolved" ? "provider-status-mismatch" : "provider-did-not-confirm-write"
+                });
+                continue;
+              }
+              const local = await updateLater(refreshed, status);
+              report.uploaded += 1;
+              log("info", "status_changed_batch", {
+                collection: group.collection,
+                status,
+                simklId: canonicalSimklId(refreshed.item.ids) || null,
+                laterChanged: local.changed
+              });
+            } catch (error) {
+              report.failed.push({ card: target.card, message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180) });
+            }
+          }
+        }
+      }
+      return report;
+    }
+    async function removeFromSimkl(card) {
+      const target = await resolveCard(card);
+      if (target.state !== "resolved") {
+        const error = new Error(target.state === "ambiguous" ? "The Lampa card matches multiple Simkl records" : "No Simkl library entry was resolved");
+        error.code = target.state === "ambiguous" ? "AMBIGUOUS_IDENTITY" : "NOT_IN_LIBRARY";
+        throw error;
+      }
+      const response = await provider.request("POST", "/sync/history/remove", {
+        [target.collection]: [target.item]
+      }, { deduplicate: false });
+      library.invalidate(target.collection);
+      await library.getCollections([target.collection], { forceFull: true });
+      const refreshed = await resolveCard(card);
+      if (refreshed.state === "resolved") {
+        const error = new Error("Simkl still returns the item after the remove request");
+        error.code = "PROVIDER_REMOVE_NOT_CONFIRMED";
+        throw error;
+      }
+      const local = await updateLater(target, null);
+      return { state: "not-found", status: null, response, local };
+    }
+    async function onFavoriteAdded(event) {
+      if (!event || event.where !== "wath") return;
+      const card = event.card || event.data || null;
+      const ownMutation = consumeLocalMutation("add", card);
+      if (ownMutation || mutationDepth) return;
+      if (!card || !provider.getAccountId()) return;
+      try {
+        await setStatus(card, "plantowatch");
+      } catch (error) {
+        log("warn", "favorite_added_to_simkl_failed", {
+          code: error.code || "",
+          message: String(error.message || "unknown").slice(0, 180)
+        });
+      }
+    }
+    function onFavoriteRemoved(event) {
+      if (!event || event.where !== "wath") return;
+      const card = event.card || event.data || null;
+      const ownMutation = consumeLocalMutation("remove", card);
+      if (ownMutation || mutationDepth || event.method !== "id") return;
+      if (!card || !provider.getAccountId()) return;
+      try {
+        const { normalized, collection, linked } = normalizeCard(card);
+        const state = getState();
+        const ids = (linked == null ? void 0 : linked.ids) || normalized.ids || {};
+        const resolvedCollection = (linked == null ? void 0 : linked.collection) || collection || "unknown";
+        const removedLinks = [];
+        Object.keys(state.links).forEach((key) => {
+          const link = state.links[key];
+          if (!link || String(link.lampa_id) !== String(card.id)) return;
+          state.suppressed.push({ collection: link.collection, ids: link.ids || {}, title: link.title || "", year: link.year || null });
+          removedLinks.push(key);
+        });
+        removedLinks.forEach((key) => {
+          delete state.links[key];
+        });
+        state.suppressed.push({ collection: resolvedCollection, ids, title: normalized.title || "", year: normalized.year || null });
+        saveState(state);
+      } catch (error) {
+        log("warn", "favorite_remove_suppression_failed", {
+          message: String(error.message || "unknown").slice(0, 160)
+        });
+      }
+    }
+    function start() {
+      unsubscribeAdd = favorites.on("add", onFavoriteAdded);
+      unsubscribeRemove = favorites.on("remove", onFavoriteRemoved);
+    }
+    function stop() {
+      unsubscribeAdd == null ? void 0 : unsubscribeAdd();
+      unsubscribeRemove == null ? void 0 : unsubscribeRemove();
+      unsubscribeAdd = null;
+      unsubscribeRemove = null;
+    }
+    return Object.freeze({
+      id: "watchlist-sync",
+      start,
+      stop,
+      resolveCard,
+      getStatus,
+      setStatus,
+      setStatuses,
+      removeFromSimkl,
+      getLocalState: getState,
+      saveLocalState: saveState,
+      isSuppressed,
+      findLinkForProviderEntry,
+      findLaterCard,
+      importFromProvider,
+      removeFromProvider,
+      removeMissingLink,
+      removeFromLater
+    });
+  }
+
+  // src/features/watchlist/watchlist-sync.js
+  var COLLECTIONS3 = ["shows", "movies", "anime"];
+  var FOCUS_REFRESH_MS = 15 * 60 * 1e3;
+  var INITIAL_SYNC_REVISION = 6;
+  function normalizedTitle3(value) {
+    return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  }
+  function canonicalSimklId2(ids) {
+    var _a, _b;
+    const value = (_b = (_a = ids == null ? void 0 : ids.simkl) != null ? _a : ids == null ? void 0 : ids.simkl_id) != null ? _b : null;
+    return value === null || typeof value === "undefined" || value === "" ? "" : String(value);
+  }
+  function mediaFromEntry2(entry) {
+    return (entry == null ? void 0 : entry.movie) || (entry == null ? void 0 : entry.show) || (entry == null ? void 0 : entry.anime) || null;
+  }
+  function externalIdsMatch2(left, right) {
+    return Object.entries(left || {}).some(
+      ([namespace, value]) => namespace !== "simkl" && namespace !== "simkl_id" && value !== null && typeof value !== "undefined" && value !== "" && (right == null ? void 0 : right[namespace]) !== null && typeof (right == null ? void 0 : right[namespace]) !== "undefined" && (right == null ? void 0 : right[namespace]) !== "" && String(value).toLowerCase() === String(right[namespace]).toLowerCase()
+    );
+  }
+  function titleYearCompatible(link, media) {
+    const linkTitle = normalizedTitle3(link == null ? void 0 : link.title);
+    const mediaTitles = [media == null ? void 0 : media.title, media == null ? void 0 : media.name, media == null ? void 0 : media.original_title, media == null ? void 0 : media.original_name].map(normalizedTitle3).filter(Boolean);
+    if (linkTitle && mediaTitles.length && !mediaTitles.includes(linkTitle)) return false;
+    const leftYear = Number.parseInt(link == null ? void 0 : link.year, 10) || null;
+    const rightYear = Number.parseInt(media == null ? void 0 : media.year, 10) || null;
+    return !(leftYear && rightYear && leftYear !== rightYear);
+  }
+  function linkMatchesEntry(link, entry, collection) {
+    if (!link || link.collection !== collection) return false;
+    const media = mediaFromEntry2(entry);
+    if (!media) return false;
+    const leftId = canonicalSimklId2(link.ids || {});
+    const rightId = canonicalSimklId2(media.ids || {});
+    if (leftId && rightId) return leftId === rightId;
+    return externalIdsMatch2(link.ids || {}, media.ids || {}) && titleYearCompatible(link, media);
+  }
+  function createWatchlistSyncFeature({
+    library,
+    watchlist,
+    favorites,
+    mediaResolver,
+    playback,
+    storage,
+    logger = null,
+    root = typeof window !== "undefined" ? window : null,
+    now = () => Date.now(),
+    setTimer = setTimeout,
+    clearTimer = clearTimeout,
+    focusIntervalMs = FOCUS_REFRESH_MS
+  } = {}) {
+    if (!library || typeof library.getCollections !== "function") throw new TypeError("Simkl library repository is required");
+    if (!watchlist || typeof watchlist.importFromProvider !== "function") throw new TypeError("Watchlist service is required");
+    if (!favorites || typeof favorites.get !== "function") throw new TypeError("Lampa Favorites adapter is required");
+    if (!mediaResolver || typeof mediaResolver.resolve !== "function") throw new TypeError("Lampa media resolver is required");
+    if (!playback || typeof playback.onEvent !== "function") throw new TypeError("Shared playback adapter is required");
+    if (!storage || typeof storage.get !== "function") throw new TypeError("Storage adapter is required");
+    let started = false;
+    let playerActive = false;
+    let pendingPoll = false;
+    let pollPromise = null;
+    let startupTimer = null;
+    let resumeTimer = null;
+    let unsubscribePlayback = null;
+    let visibilityHandler = null;
+    let lastPollAt = 0;
+    let lastReport = null;
+    function log(level, event, details = {}) {
+      var _a;
+      (_a = logger == null ? void 0 : logger[level]) == null ? void 0 : _a.call(logger, "watchlist_sync." + event, details);
+    }
+    function accountId() {
+      try {
+        return String(library.getAccountId() || "");
+      } catch {
+        return "";
+      }
+    }
+    function saveCheckpoint(patch) {
+      const state = watchlist.getLocalState();
+      Object.assign(state, patch, { account_id: accountId() });
+      watchlist.saveLocalState(state);
+    }
+    function entryKey(entry, collection) {
+      const media = mediaFromEntry2(entry);
+      const simklId = canonicalSimklId2((media == null ? void 0 : media.ids) || {});
+      if (simklId) return collection + ":" + simklId;
+      const ids = (media == null ? void 0 : media.ids) || {};
+      const external = Object.keys(ids).sort().filter((key) => ids[key] !== null && typeof ids[key] !== "undefined" && ids[key] !== "").map((key) => key + ":" + String(ids[key])).join("|");
+      return collection + ":" + external + ":" + normalizedTitle3((media == null ? void 0 : media.title) || (media == null ? void 0 : media.name)) + ":" + String((media == null ? void 0 : media.year) || "");
+    }
+    async function reconcileCollections(itemsByCollection) {
+      var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+      const report = {
+        imported: 0,
+        alreadyPresent: 0,
+        removed: 0,
+        suppressed: 0,
+        collisions: [],
+        unresolved: [],
+        failures: []
+      };
+      for (const collection of COLLECTIONS3) {
+        const items = Array.isArray(itemsByCollection[collection]) ? itemsByCollection[collection] : [];
+        const state = watchlist.getLocalState();
+        const linkedKeys = Object.keys(state.links || {}).filter((key) => {
+          var _a2;
+          return ((_a2 = state.links[key]) == null ? void 0 : _a2.collection) === collection;
+        });
+        for (const key of linkedKeys) {
+          const link = (_a = watchlist.getLocalState().links) == null ? void 0 : _a[key];
+          if (!link) continue;
+          const matched = items.find((entry) => linkMatchesEntry(link, entry, collection));
+          if (!matched) {
+            try {
+              const result = await watchlist.removeMissingLink(key);
+              if (result.state === "removed" || result.state === "already-absent") report.removed += 1;
+              else if (result.state === "collision") report.collisions.push({ collection, key, reason: "local-id-collision" });
+            } catch (error) {
+              report.failures.push({ collection, key, message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180) });
+            }
+          } else if (matched.status !== "plantowatch") {
+            try {
+              const result = await watchlist.removeFromProvider(matched, collection, { onlyImported: true });
+              if (result.state === "removed" || result.state === "already-absent") report.removed += 1;
+              else if (result.state === "collision") report.collisions.push({ collection, key, reason: "local-id-collision" });
+            } catch (error) {
+              report.failures.push({
+                collection,
+                key,
+                simklId: canonicalSimklId2(((_b = mediaFromEntry2(matched)) == null ? void 0 : _b.ids) || "") || null,
+                message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180)
+              });
+            }
+          }
+        }
+        for (const entry of items) {
+          if ((entry == null ? void 0 : entry.status) !== "plantowatch") continue;
+          if (watchlist.isSuppressed(collection, entry)) {
+            report.suppressed += 1;
+            continue;
+          }
+          try {
+            const result = await watchlist.importFromProvider(
+              entry,
+              collection,
+              () => mediaResolver.resolve(entry, collection),
+              { imported: true }
+            );
+            if (result.state === "imported") report.imported += 1;
+            else if (result.state === "already-present" || result.state === "already-linked") report.alreadyPresent += 1;
+            else if (result.state === "suppressed") report.suppressed += 1;
+            else if (result.state === "collision") {
+              report.collisions.push({
+                collection,
+                simklId: canonicalSimklId2(((_c = mediaFromEntry2(entry)) == null ? void 0 : _c.ids) || "") || null,
+                title: ((_d = mediaFromEntry2(entry)) == null ? void 0 : _d.title) || ((_e = mediaFromEntry2(entry)) == null ? void 0 : _e.name) || "",
+                existing: result.existing,
+                incoming: result.incoming
+              });
+            } else report.unresolved.push({
+              collection,
+              simklId: canonicalSimklId2(((_f = mediaFromEntry2(entry)) == null ? void 0 : _f.ids) || "") || null,
+              title: ((_g = mediaFromEntry2(entry)) == null ? void 0 : _g.title) || ((_h = mediaFromEntry2(entry)) == null ? void 0 : _h.name) || "",
+              state: result.state
+            });
+          } catch (error) {
+            report.failures.push({
+              collection,
+              simklId: canonicalSimklId2(((_i = mediaFromEntry2(entry)) == null ? void 0 : _i.ids) || "") || null,
+              message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180)
+            });
+          }
+        }
+      }
+      return report;
+    }
+    async function poll({ forceFull = false } = {}) {
+      if (!started && !forceFull) return { state: "stopped" };
+      if (!accountId()) return { state: "disconnected" };
+      if (playerActive) {
+        pendingPoll = true;
+        return { state: "deferred-playback" };
+      }
+      if (pollPromise) return pollPromise;
+      const task = (async () => {
+        const items = await library.getCollections(COLLECTIONS3, { forceFull });
+        if (!accountId()) return { state: "account-changed" };
+        const report = await reconcileCollections(items);
+        lastPollAt = now();
+        lastReport = report;
+        saveCheckpoint({
+          last_remote_sync_at: new Date(lastPollAt).toISOString(),
+          last_remote_sync_account: accountId()
+        });
+        log(report.failures.length ? "warn" : "info", "poll_complete", {
+          forceFull,
+          imported: report.imported,
+          removed: report.removed,
+          collisions: report.collisions.length,
+          unresolved: report.unresolved.length,
+          failures: report.failures.length
+        });
+        if (report.collisions.length || report.unresolved.length || report.failures.length) {
+          pendingPoll = true;
+        } else {
+          pendingPoll = false;
+        }
+        return { state: "complete", ...report };
+      })();
+      pollPromise = task;
+      try {
+        return await task;
+      } catch (error) {
+        log("warn", "poll_failed", {
+          status: Number(error == null ? void 0 : error.status) || 0,
+          code: String((error == null ? void 0 : error.apiCode) || (error == null ? void 0 : error.code) || ""),
+          message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180)
+        });
+        return {
+          state: "failed",
+          status: Number(error == null ? void 0 : error.status) || 0,
+          code: String((error == null ? void 0 : error.apiCode) || (error == null ? void 0 : error.code) || ""),
+          message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180)
+        };
+      } finally {
+        if (pollPromise === task) pollPromise = null;
+      }
+    }
+    async function runInitialSync({ decisions = {} } = {}) {
+      var _a, _b, _c;
+      if (!accountId()) return { state: "disconnected" };
+      const state = watchlist.getLocalState();
+      if (state.initial_sync_completed_at && Number(state.initial_sync_revision || 0) >= INITIAL_SYNC_REVISION) {
+        return { state: "already-completed", completedAt: state.initial_sync_completed_at };
+      }
+      const report = {
+        uploaded: 0,
+        unchanged: 0,
+        conflicts: [],
+        unresolved: [],
+        failures: []
+      };
+      await library.getCollections(COLLECTIONS3, { forceFull: true });
+      const localCards = favorites.get("wath").slice();
+      const toUpload = [];
+      for (const card of localCards) {
+        try {
+          const current = await watchlist.getStatus(card);
+          if (current.state === "not-found") {
+            toUpload.push(card);
+            continue;
+          }
+          if (current.state === "resolved" && current.status === "plantowatch") {
+            report.unchanged += 1;
+            continue;
+          }
+          if (current.state === "resolved") {
+            const key = String(current.collection) + ":" + String((_a = card.id) != null ? _a : entryKey(current.entry, current.collection));
+            const choice = decisions[key] || "";
+            const conflict = {
+              key,
+              card,
+              collection: current.collection,
+              currentStatus: current.status,
+              simklId: canonicalSimklId2(((_b = current.item) == null ? void 0 : _b.ids) || {}) || null,
+              title: ((_c = current.item) == null ? void 0 : _c.title) || card.title || card.name || ""
+            };
+            if (choice === "lampa") toUpload.push(card);
+            else if (choice === "simkl") await watchlist.removeFromLater(card);
+            else report.conflicts.push(conflict);
+            continue;
+          }
+          report.unresolved.push({
+            card,
+            state: current.state,
+            reason: current.reason || "identity-unresolved"
+          });
+        } catch (error) {
+          report.failures.push({
+            title: (card == null ? void 0 : card.title) || (card == null ? void 0 : card.name) || "",
+            message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180)
+          });
+        }
+      }
+      if (toUpload.length) {
+        const uploadReport = await watchlist.setStatuses(toUpload, "plantowatch", { force: true });
+        report.uploaded += uploadReport.uploaded || 0;
+        report.unchanged += uploadReport.unchanged || 0;
+        report.conflicts.push(...(uploadReport.conflicts || []).map((conflict) => {
+          var _a2, _b2, _c2, _d, _e, _f, _g, _h, _i, _j, _k;
+          return {
+            key: String(((_a2 = conflict.target) == null ? void 0 : _a2.collection) || "unknown") + ":" + String((_c2 = (_b2 = conflict.card) == null ? void 0 : _b2.id) != null ? _c2 : ""),
+            card: conflict.card,
+            collection: ((_d = conflict.target) == null ? void 0 : _d.collection) || "unknown",
+            currentStatus: ((_e = conflict.target) == null ? void 0 : _e.status) || "unknown",
+            simklId: canonicalSimklId2(((_g = (_f = conflict.target) == null ? void 0 : _f.item) == null ? void 0 : _g.ids) || {}) || null,
+            title: ((_i = (_h = conflict.target) == null ? void 0 : _h.item) == null ? void 0 : _i.title) || ((_j = conflict.card) == null ? void 0 : _j.title) || ((_k = conflict.card) == null ? void 0 : _k.name) || ""
+          };
+        }));
+        report.unresolved.push(...uploadReport.unresolved || []);
+        report.failures.push(...uploadReport.failed || []);
+      }
+      const refreshed = await library.getCollections(COLLECTIONS3);
+      const reverse = await reconcileCollections(refreshed);
+      report.reverse = reverse;
+      if (report.conflicts.length || report.unresolved.length || report.failures.length || reverse.collisions.length || reverse.unresolved.length || reverse.failures.length) {
+        log("warn", "initial_sync_incomplete", {
+          conflicts: report.conflicts.length,
+          unresolved: report.unresolved.length,
+          failures: report.failures.length
+        });
+        return { state: "incomplete", ...report };
+      }
+      const completedAt = new Date(now()).toISOString();
+      saveCheckpoint({
+        initial_sync_completed_at: completedAt,
+        initial_sync_revision: INITIAL_SYNC_REVISION
+      });
+      log("info", "initial_sync_complete", {
+        uploaded: report.uploaded,
+        unchanged: report.unchanged,
+        imported: reverse.imported
+      });
+      return { state: "complete", completedAt, ...report };
+    }
+    function onPlaybackEvent(event) {
+      if (event.type === "player:start") {
+        playerActive = true;
+        return;
+      }
+      if (event.type === "player:destroy" || event.type === "player:close" || event.type === "player:external") {
+        playerActive = false;
+        if (pendingPoll) {
+          if (resumeTimer !== null) clearTimer(resumeTimer);
+          resumeTimer = setTimer(() => {
+            resumeTimer = null;
+            poll();
+          }, 1e3);
+        }
+      }
+    }
+    function onVisibilityChange() {
+      var _a;
+      const visible = !((_a = root == null ? void 0 : root.document) == null ? void 0 : _a.hidden);
+      if (!visible || !accountId()) return;
+      if (!lastPollAt || now() - lastPollAt >= focusIntervalMs) poll();
+    }
+    function start() {
+      var _a;
+      if (started) return;
+      started = true;
+      unsubscribePlayback = playback.onEvent(onPlaybackEvent);
+      playback.start();
+      startupTimer = setTimer(() => {
+        startupTimer = null;
+        poll();
+      }, 5e3);
+      if ((_a = root == null ? void 0 : root.document) == null ? void 0 : _a.addEventListener) {
+        visibilityHandler = onVisibilityChange;
+        root.document.addEventListener("visibilitychange", visibilityHandler);
+      }
+    }
+    function stop() {
+      var _a;
+      if (!started) return;
+      if (startupTimer !== null) clearTimer(startupTimer);
+      if (resumeTimer !== null) clearTimer(resumeTimer);
+      startupTimer = null;
+      resumeTimer = null;
+      if (((_a = root == null ? void 0 : root.document) == null ? void 0 : _a.removeEventListener) && visibilityHandler) {
+        root.document.removeEventListener("visibilitychange", visibilityHandler);
+      }
+      visibilityHandler = null;
+      unsubscribePlayback == null ? void 0 : unsubscribePlayback();
+      unsubscribePlayback = null;
+      started = false;
+    }
+    return Object.freeze({
+      id: "watchlist-sync-engine",
+      start,
+      stop,
+      poll,
+      runInitialSync,
+      getState: () => ({
+        started,
+        playerActive,
+        pendingPoll,
+        lastPollAt,
+        polling: Boolean(pollPromise),
+        lastReport
+      })
+    });
+  }
+
+  // src/ui/watchlist-ui.js
+  var TEXT = {
+    en: {
+      button: "Simkl",
+      loading: "Loading\u2026",
+      disconnected: "Connect Simkl first",
+      ambiguous: "More than one Simkl match. Status was not guessed.",
+      unknown: "The Lampa catalog is unknown for this card.",
+      menu: "Simkl status",
+      current: "Current status",
+      watching: "Watching",
+      planned: "Plan to Watch",
+      completed: "Completed",
+      hold: "On Hold",
+      dropped: "Dropped",
+      remove: "Remove from Simkl",
+      removeTitle: "Remove from Simkl?",
+      removeDescription: "This removes the title from your entire Simkl library, including watch history and all lists. Lampa data stays untouched.",
+      cancel: "Cancel",
+      confirm: "Remove",
+      changed: "Simkl status updated: ",
+      laterAdded: "Added to Lampa Watch Later.",
+      laterRemoved: "Removed from Lampa Watch Later.",
+      updateFailed: "Could not update Simkl status: ",
+      readFailed: "Could not read Simkl status: ",
+      removeFailed: "Could not remove item from Simkl: "
+    },
+    ru: {
+      button: "Simkl",
+      loading: "\u0417\u0430\u0433\u0440\u0443\u0437\u043A\u0430\u2026",
+      disconnected: "\u0421\u043D\u0430\u0447\u0430\u043B\u0430 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u0435 Simkl",
+      ambiguous: "\u041D\u0430\u0439\u0434\u0435\u043D\u043E \u043D\u0435\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u0437\u0430\u043F\u0438\u0441\u0435\u0439 Simkl. \u0421\u0442\u0430\u0442\u0443\u0441 \u043D\u0435 \u0432\u044B\u0431\u0440\u0430\u043D \u0430\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438.",
+      unknown: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u043F\u0440\u0435\u0434\u0435\u043B\u0438\u0442\u044C \u043A\u0430\u0442\u0430\u043B\u043E\u0433 Lampa \u0434\u043B\u044F \u044D\u0442\u043E\u0439 \u043A\u0430\u0440\u0442\u043E\u0447\u043A\u0438.",
+      menu: "\u0421\u0442\u0430\u0442\u0443\u0441 Simkl",
+      current: "\u0422\u0435\u043A\u0443\u0449\u0438\u0439 \u0441\u0442\u0430\u0442\u0443\u0441",
+      watching: "\u0421\u043C\u043E\u0442\u0440\u044E",
+      planned: "\u0417\u0430\u043F\u043B\u0430\u043D\u0438\u0440\u043E\u0432\u0430\u043D\u043E",
+      completed: "\u041F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u0435\u043D\u043E",
+      hold: "\u041E\u0442\u043B\u043E\u0436\u0435\u043D\u043E",
+      dropped: "\u0411\u0440\u043E\u0448\u0435\u043D\u043E",
+      remove: "\u0423\u0434\u0430\u043B\u0438\u0442\u044C \u0438\u0437 Simkl",
+      removeTitle: "\u0423\u0434\u0430\u043B\u0438\u0442\u044C \u0438\u0437 Simkl?",
+      removeDescription: "\u0417\u0430\u043F\u0438\u0441\u044C \u0431\u0443\u0434\u0435\u0442 \u0443\u0434\u0430\u043B\u0435\u043D\u0430 \u0438\u0437 \u0432\u0441\u0435\u0439 \u0431\u0438\u0431\u043B\u0438\u043E\u0442\u0435\u043A\u0438 Simkl, \u0432\u043A\u043B\u044E\u0447\u0430\u044F \u0438\u0441\u0442\u043E\u0440\u0438\u044E \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u043E\u0432 \u0438 \u0432\u0441\u0435 \u0441\u043F\u0438\u0441\u043A\u0438. \u0414\u0430\u043D\u043D\u044B\u0435 Lampa \u043E\u0441\u0442\u0430\u043D\u0443\u0442\u0441\u044F \u043D\u0435\u0442\u0440\u043E\u043D\u0443\u0442\u044B\u043C\u0438.",
+      cancel: "\u041E\u0442\u043C\u0435\u043D\u0430",
+      confirm: "\u0423\u0434\u0430\u043B\u0438\u0442\u044C",
+      changed: "\u0421\u0442\u0430\u0442\u0443\u0441 Simkl \u0438\u0437\u043C\u0435\u043D\u0451\u043D: ",
+      laterAdded: "\u0414\u043E\u0431\u0430\u0432\u043B\u0435\u043D\u043E \u0432 Lampa Watch Later.",
+      laterRemoved: "\u0423\u0434\u0430\u043B\u0435\u043D\u043E \u0438\u0437 Lampa Watch Later.",
+      updateFailed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0438\u0437\u043C\u0435\u043D\u0438\u0442\u044C \u0441\u0442\u0430\u0442\u0443\u0441 Simkl: ",
+      readFailed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C \u0441\u0442\u0430\u0442\u0443\u0441 Simkl: ",
+      removeFailed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0443\u0434\u0430\u043B\u0438\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u044C \u0438\u0437 Simkl: "
+    }
+  };
+  var STATUS_ORDER = ["watching", "plantowatch", "completed", "hold", "dropped"];
+  var ICONS = {
+    none: '<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>',
+    watching: '<path d="M8 5v14l11-7z" fill="currentColor"/>',
+    plantowatch: '<path d="M12 3v18M3 12h18" stroke="currentColor" stroke-width="2" fill="none"/>',
+    completed: '<path d="m5 12 4 4L19 6" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round"/>',
+    hold: '<path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/>',
+    dropped: '<path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.5" fill="none"/>',
+    loading: '<path d="M12 3a9 9 0 1 0 9 9" stroke="currentColor" stroke-width="2" fill="none"/>',
+    error: '<path d="M12 3 22 21H2z" stroke="currentColor" stroke-width="2" fill="none"/>',
+    disconnected: '<path d="M4 4l16 16M9 9a4 4 0 0 1 6 6" stroke="currentColor" stroke-width="2" fill="none"/>'
+  };
+  function createWatchlistUI({ Lampa, root = typeof window !== "undefined" ? window : null, watchlist, provider, cardContext, logger = null } = {}) {
+    var _a;
+    if (!watchlist || !provider || !cardContext) {
+      throw new TypeError("Watchlist service, provider, and card context are required");
+    }
+    if (!((_a = Lampa == null ? void 0 : Lampa.Listener) == null ? void 0 : _a.follow)) {
+      return Object.freeze({
+        id: "watchlist-ui",
+        start() {
+        },
+        stop() {
+        },
+        rememberCatalogResults() {
+          return 0;
+        },
+        available: false
+      });
+    }
+    const $ = (root == null ? void 0 : root.jQuery) || (root == null ? void 0 : root.$);
+    const language = () => {
+      var _a2, _b;
+      try {
+        const value = String(((_b = (_a2 = Lampa.Storage) == null ? void 0 : _a2.get) == null ? void 0 : _b.call(_a2, "language", "ru")) || "ru").toLowerCase().split(/[-_]/)[0];
+        return value === "ru" ? "ru" : "en";
+      } catch {
+        return "ru";
+      }
+    };
+    const tr = (key) => TEXT[language()][key] || TEXT.en[key] || key;
+    const notify = (message) => {
+      var _a2, _b, _c, _d;
+      try {
+        if (typeof ((_a2 = Lampa.Notice) == null ? void 0 : _a2.show) === "function") Lampa.Notice.show(message);
+        else if (typeof ((_b = Lampa.Notice) == null ? void 0 : _b.add) === "function") Lampa.Notice.add(message);
+        else (_d = (_c = root.console) == null ? void 0 : _c.info) == null ? void 0 : _d.call(_c, "[Lampa Sync]", message);
+      } catch {
+      }
+    };
+    const log = (level, event, details = {}) => {
+      var _a2;
+      return (_a2 = logger == null ? void 0 : logger[level]) == null ? void 0 : _a2.call(logger, "watchlist.ui." + event, details);
+    };
+    function label(status) {
+      return {
+        watching: tr("watching"),
+        plantowatch: tr("planned"),
+        completed: tr("completed"),
+        hold: tr("hold"),
+        dropped: tr("dropped")
+      }[status] || tr("button");
+    }
+    function render(button, status, mode = "ready") {
+      if (!(button == null ? void 0 : button.length)) return;
+      let icon = ICONS.none;
+      let text = tr("button");
+      let title = tr("menu");
+      if (mode === "loading") {
+        icon = ICONS.loading;
+        text = tr("loading");
+        title = text;
+      } else if (mode === "disconnected") {
+        icon = ICONS.disconnected;
+        title = tr("disconnected");
+      } else if (mode === "ambiguous") {
+        icon = ICONS.error;
+        title = tr("ambiguous");
+      } else if (mode === "unknown") {
+        icon = ICONS.error;
+        title = tr("unknown");
+      } else if (mode === "error") {
+        icon = ICONS.error;
+      } else if (status) {
+        icon = ICONS[status] || ICONS.none;
+        text = label(status);
+        title = tr("current") + ": " + text;
+      }
+      button.attr("data-lampa-sync-status", status || mode || "none");
+      button.attr("title", title);
+      button.find("svg").html(icon);
+      button.find("span").text(text);
+    }
+    function explicitCatalog(card, event) {
+      var _a2, _b, _c, _d;
+      const activity = ((_a2 = event == null ? void 0 : event.object) == null ? void 0 : _a2.activity) || {};
+      const hints = [
+        card == null ? void 0 : card.lampa_sync_catalog,
+        card == null ? void 0 : card.catalog,
+        card == null ? void 0 : card.category,
+        (_b = event == null ? void 0 : event.data) == null ? void 0 : _b.catalog,
+        activity.catalog,
+        (_c = activity.params) == null ? void 0 : _c.catalog,
+        (_d = activity.params) == null ? void 0 : _d.category,
+        activity.method,
+        activity.component
+      ].map((value) => String(value || "").toLowerCase());
+      if (hints.some((value) => value === "anime" || value.includes("anime"))) return "anime";
+      if (String((card == null ? void 0 : card.type) || "").toLowerCase() === "anime") return "anime";
+      const ids = (card == null ? void 0 : card.ids) || {};
+      if (ids.mal || ids.anidb || ids.anilist || ids.kitsu || ids.animeplanet || ids.anisearch) return "anime";
+      if (hints.some((value) => value === "movies" || value === "movie")) return "movies";
+      if (hints.some((value) => value === "shows" || value === "tv" || value === "series")) return "shows";
+      return "";
+    }
+    function rememberContext(card, event) {
+      var _a2;
+      if (!card || typeof card !== "object") return;
+      const catalog = explicitCatalog(card, event);
+      if (!catalog) return;
+      cardContext.remember(card, {
+        catalog,
+        source: card.source || ((_a2 = event == null ? void 0 : event.data) == null ? void 0 : _a2.source) || "lampa",
+        mediaFormat: card.media_type || card.type || "unknown"
+      });
+    }
+    async function refreshButton(card, button) {
+      if (!provider.getAccountId()) {
+        render(button, null, "disconnected");
+        return;
+      }
+      render(button, null, "loading");
+      try {
+        const target = await watchlist.getStatus(card);
+        if (target.state === "resolved" || target.state === "not-found") render(button, target.status || null, "ready");
+        else render(button, null, target.state === "ambiguous" ? "ambiguous" : "unknown");
+      } catch (error) {
+        render(button, null, "error");
+        log("warn", "status_read_failed", { code: error.code || "", message: String(error.message || "unknown").slice(0, 180) });
+      }
+    }
+    async function openMenu(card, button) {
+      var _a2;
+      if (!provider.getAccountId()) {
+        notify(tr("disconnected"));
+        render(button, null, "disconnected");
+        return;
+      }
+      render(button, null, "loading");
+      try {
+        const target = await watchlist.getStatus(card);
+        if (target.state === "ambiguous") {
+          render(button, null, "ambiguous");
+          notify(tr("ambiguous"));
+          return;
+        }
+        if (target.state === "unresolved") {
+          render(button, null, "unknown");
+          notify(tr("unknown"));
+          return;
+        }
+        const current = target.status || null;
+        render(button, current, "ready");
+        const allowed = ((_a2 = provider.capabilities.statuses) == null ? void 0 : _a2[target.collection]) || [];
+        const items = STATUS_ORDER.filter((status) => allowed.includes(status)).map((status) => ({
+          template: "selectbox_icon",
+          icon: '<svg viewBox="0 0 24 24">' + ICONS[status] + "</svg>",
+          title: label(status),
+          subtitle: current === status ? tr("current") : "",
+          selected: current === status,
+          onSelect: async () => {
+            var _a3;
+            if (current === status) return;
+            render(button, null, "loading");
+            try {
+              const result = await watchlist.setStatus(card, status);
+              render(button, result.status || status, "ready");
+              let message = tr("changed") + label(status) + ".";
+              if ((_a3 = result.local) == null ? void 0 : _a3.changed) message += " " + (status === "plantowatch" ? tr("laterAdded") : tr("laterRemoved"));
+              notify(message);
+            } catch (error) {
+              render(button, current, "error");
+              notify(tr("updateFailed") + String(error.message || error).slice(0, 180));
+              log("warn", "status_update_failed", { code: error.code || "", message: String(error.message || error).slice(0, 180) });
+            }
+          }
+        }));
+        if (current) {
+          items.push({
+            template: "selectbox_icon",
+            icon: '<svg viewBox="0 0 24 24">' + ICONS.dropped + "</svg>",
+            title: tr("remove"),
+            onSelect: () => confirmRemove(card, button, current)
+          });
+        }
+        Lampa.Select.show({ title: tr("menu"), items });
+      } catch (error) {
+        render(button, null, "error");
+        notify(tr("readFailed") + String(error.message || error).slice(0, 180));
+        log("warn", "status_menu_failed", { message: String(error.message || error).slice(0, 180) });
+      }
+    }
+    function confirmRemove(card, button, previousStatus) {
+      var _a2;
+      if (!((_a2 = Lampa.Modal) == null ? void 0 : _a2.open)) {
+        notify(tr("removeTitle"));
+        return;
+      }
+      const content = $('<div style="line-height:1.5;padding:.5em 0"></div>').text(tr("removeDescription"));
+      Lampa.Modal.open({
+        title: tr("removeTitle"),
+        html: content,
+        size: "medium",
+        mask: true,
+        buttons: [
+          { name: tr("cancel"), onSelect: () => {
+            var _a3, _b;
+            return (_b = (_a3 = Lampa.Modal).close) == null ? void 0 : _b.call(_a3);
+          } },
+          {
+            name: tr("confirm"),
+            onSelect: async () => {
+              var _a3, _b;
+              (_b = (_a3 = Lampa.Modal).close) == null ? void 0 : _b.call(_a3);
+              render(button, null, "loading");
+              try {
+                await watchlist.removeFromSimkl(card);
+                render(button, null, "ready");
+                notify(tr("remove") + ".");
+              } catch (error) {
+                render(button, previousStatus, "error");
+                notify(tr("removeFailed") + String(error.message || error).slice(0, 180));
+              }
+            }
+          }
+        ]
+      });
+    }
+    function onFull(event) {
+      var _a2, _b;
+      if (!event) return;
+      const card = (_a2 = event.data) == null ? void 0 : _a2.movie;
+      if (event.type === "start") {
+        rememberContext(card, event);
+        return;
+      }
+      if (event.type !== "complite" || !card || !$) return;
+      try {
+        const activity = (_b = event.object) == null ? void 0 : _b.activity;
+        const view = typeof (activity == null ? void 0 : activity.render) === "function" ? activity.render() : null;
+        if (!(view == null ? void 0 : view.find)) return;
+        const actions = view.find(".full-start-new__buttons");
+        if (!actions.length || actions.find(".lampa-sync-watchlist-button").length) return;
+        const button = $(
+          '<div class="full-start__button selector lampa-sync-watchlist-button"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><span></span></div>'
+        );
+        render(button, null, provider.getAccountId() ? "loading" : "disconnected");
+        button.on("hover:enter", () => openMenu(card, button));
+        const favoriteButton = actions.find(".button--book").last();
+        if (favoriteButton.length) favoriteButton.after(button);
+        else actions.append(button);
+        refreshButton(card, button);
+      } catch (error) {
+        log("warn", "button_install_failed", { message: String(error.message || error).slice(0, 180) });
+      }
+    }
+    let listenerRegistered = false;
+    function start() {
+      var _a2;
+      if (!((_a2 = Lampa == null ? void 0 : Lampa.Listener) == null ? void 0 : _a2.follow) || listenerRegistered) return;
+      Lampa.Listener.follow("full", onFull);
+      listenerRegistered = true;
+      log("info", "initialized", { provider: "simkl" });
+    }
+    function stop() {
+      var _a2, _b;
+      if (!listenerRegistered) return;
+      try {
+        (_b = (_a2 = Lampa.Listener).remove) == null ? void 0 : _b.call(_a2, "full", onFull);
+      } catch {
+      }
+      listenerRegistered = false;
+    }
+    function rememberCatalogResults(cards, catalog, source = "unknown") {
+      if (!Array.isArray(cards) || !catalog) return 0;
+      let count = 0;
+      for (const card of cards) {
+        if (!card || typeof card !== "object") continue;
+        cardContext.remember(card, {
+          catalog,
+          source,
+          mediaFormat: card.media_type || card.type || "unknown"
+        });
+        count += 1;
+      }
+      return count;
+    }
+    return Object.freeze({ id: "watchlist-ui", start, stop, rememberCatalogResults });
+  }
+
+  // src/ui/settings-ui.js
+  var TEXT2 = {
+    en: {
+      component: "Lampa Sync",
+      clientId: "Simkl Client ID",
+      clientIdDesc: "Public Client ID for Simkl AUTH V2.",
+      unset: "Not set",
+      saveClient: "Set / change Client ID",
+      connect: "Connect Simkl",
+      connectDesc: "Device Authorization (AUTH V2).",
+      remember: "Remember authorization",
+      rememberDesc: "Store the rotating refresh token locally. Access tokens stay in memory.",
+      disconnect: "Disconnect Simkl",
+      account: "Simkl account",
+      accountMissing: "Not connected",
+      refreshAccount: "Refresh account status",
+      scrobble: "Playback scrobbling",
+      scrobbleDesc: "Send playback start, pause and stop to Simkl.",
+      autoWatching: "Add new shows to Watching",
+      autoWatchingDesc: "When playback starts, add a show to Watching if it is not in the Simkl library.",
+      threshold: "Completion threshold",
+      thresholdDesc: "Simkl start/stop min_progress threshold.",
+      syncNow: "Sync Watch Later now",
+      initialSync: "Initial Watch Later synchronization",
+      initialSyncDesc: "Compare current Lampa Watch Later with Simkl Plan to Watch. Conflicts are resolved explicitly.",
+      connecting: "Requesting a device code\u2026",
+      authIntro: "Open the Simkl page and enter this code. Keep Lampa open until authorization completes.",
+      authWaiting: "Waiting for authorization\u2026",
+      copyCode: "Copy code",
+      copyUrl: "Copy link",
+      open: "Open Simkl",
+      cancel: "Cancel",
+      connected: "Simkl connected.",
+      connectFailed: "Simkl authorization failed: ",
+      copied: "Copied.",
+      copyFailed: "Could not copy.",
+      accountRefreshFailed: "Could not refresh Simkl account: ",
+      syncComplete: "Watchlist synchronization completed.",
+      syncFailed: "Watchlist synchronization failed: ",
+      syncConflict: "This Lampa item has a different Simkl status.",
+      useLampa: "Use Lampa \u2014 set Simkl to Plan to Watch",
+      useSimkl: "Use Simkl \u2014 remove from Lampa Watch Later",
+      unresolved: "Some items could not be identified unambiguously.",
+      conflicts: "Unresolved conflicts: ",
+      imported: "Imported from Simkl: ",
+      uploaded: "Uploaded to Simkl: ",
+      expired: "The device code expired. Start again.",
+      denied: "Authorization was denied.",
+      authCancelled: "Authorization cancelled.",
+      accountFree: "Free",
+      accountPro: "PRO",
+      accountVip: "VIP"
+    },
+    ru: {
+      component: "Lampa Sync",
+      clientId: "Simkl Client ID",
+      clientIdDesc: "\u041F\u0443\u0431\u043B\u0438\u0447\u043D\u044B\u0439 Client ID \u0434\u043B\u044F Simkl AUTH V2.",
+      unset: "\u041D\u0435 \u0437\u0430\u0434\u0430\u043D",
+      saveClient: "\u0423\u043A\u0430\u0437\u0430\u0442\u044C / \u0438\u0437\u043C\u0435\u043D\u0438\u0442\u044C Client ID",
+      connect: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C Simkl",
+      connectDesc: "Device Authorization (AUTH V2).",
+      remember: "\u0417\u0430\u043F\u043E\u043C\u0438\u043D\u0430\u0442\u044C \u0430\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u044E",
+      rememberDesc: "\u0425\u0440\u0430\u043D\u0438\u0442\u044C \u043B\u043E\u043A\u0430\u043B\u044C\u043D\u043E \u043E\u0431\u043D\u043E\u0432\u043B\u044F\u0435\u043C\u044B\u0439 refresh token. Access token \u043E\u0441\u0442\u0430\u0451\u0442\u0441\u044F \u0432 \u043F\u0430\u043C\u044F\u0442\u0438.",
+      disconnect: "\u041E\u0442\u043A\u043B\u044E\u0447\u0438\u0442\u044C Simkl",
+      account: "\u0410\u043A\u043A\u0430\u0443\u043D\u0442 Simkl",
+      accountMissing: "\u041D\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D",
+      refreshAccount: "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C \u0441\u0442\u0430\u0442\u0443\u0441 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430",
+      scrobble: "\u041E\u0442\u043F\u0440\u0430\u0432\u043B\u044F\u0442\u044C \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440 \u0432 Simkl",
+      scrobbleDesc: "\u041F\u0435\u0440\u0435\u0434\u0430\u0432\u0430\u0442\u044C \u043D\u0430\u0447\u0430\u043B\u043E, \u043F\u0430\u0443\u0437\u0443 \u0438 \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043D\u0438\u0435 \u0432\u043E\u0441\u043F\u0440\u043E\u0438\u0437\u0432\u0435\u0434\u0435\u043D\u0438\u044F.",
+      autoWatching: "\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0442\u044C \u043D\u043E\u0432\u044B\u0435 \u0441\u0435\u0440\u0438\u0430\u043B\u044B \u0432 Watching",
+      autoWatchingDesc: "\u041F\u0440\u0438 \u043D\u0430\u0447\u0430\u043B\u0435 \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u0430 \u0434\u043E\u0431\u0430\u0432\u043B\u044F\u0442\u044C \u0441\u0435\u0440\u0438\u0430\u043B \u0432 Watching, \u0435\u0441\u043B\u0438 \u0435\u0433\u043E \u0435\u0449\u0451 \u043D\u0435\u0442 \u0432 \u0431\u0438\u0431\u043B\u0438\u043E\u0442\u0435\u043A\u0435 Simkl.",
+      threshold: "\u041F\u043E\u0440\u043E\u0433 \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043D\u0438\u044F",
+      thresholdDesc: "\u041F\u043E\u0440\u043E\u0433 min_progress \u0434\u043B\u044F start/stop \u0437\u0430\u043F\u0440\u043E\u0441\u043E\u0432 Simkl.",
+      syncNow: "\u0421\u0438\u043D\u0445\u0440\u043E\u043D\u0438\u0437\u0438\u0440\u043E\u0432\u0430\u0442\u044C Watch Later",
+      initialSync: "\u041F\u0435\u0440\u0432\u0438\u0447\u043D\u0430\u044F \u0441\u0438\u043D\u0445\u0440\u043E\u043D\u0438\u0437\u0430\u0446\u0438\u044F Watch Later",
+      initialSyncDesc: "\u0421\u0440\u0430\u0432\u043D\u0438\u0442\u044C Lampa Watch Later \u0441 Simkl Plan to Watch. \u041A\u043E\u043D\u0444\u043B\u0438\u043A\u0442\u044B \u0440\u0430\u0437\u0440\u0435\u0448\u0430\u044E\u0442\u0441\u044F \u044F\u0432\u043D\u043E.",
+      connecting: "\u0417\u0430\u043F\u0440\u0430\u0448\u0438\u0432\u0430\u044E \u043A\u043E\u0434 \u0430\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u0438\u2026",
+      authIntro: "\u041E\u0442\u043A\u0440\u043E\u0439 \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u0443 Simkl \u0438 \u0432\u0432\u0435\u0434\u0438 \u044D\u0442\u043E\u0442 \u043A\u043E\u0434. \u041D\u0435 \u0437\u0430\u043A\u0440\u044B\u0432\u0430\u0439 Lampa \u0434\u043E \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043D\u0438\u044F \u0430\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u0438.",
+      authWaiting: "\u041E\u0436\u0438\u0434\u0430\u043D\u0438\u0435 \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043D\u0438\u044F\u2026",
+      copyCode: "\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u043A\u043E\u0434",
+      copyUrl: "\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u0441\u0441\u044B\u043B\u043A\u0443",
+      open: "\u041E\u0442\u043A\u0440\u044B\u0442\u044C Simkl",
+      cancel: "\u041E\u0442\u043C\u0435\u043D\u0430",
+      connected: "Simkl \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D.",
+      connectFailed: "\u041E\u0448\u0438\u0431\u043A\u0430 \u0430\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u0438 Simkl: ",
+      copied: "\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u043D\u043E.",
+      copyFailed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0441\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C.",
+      accountRefreshFailed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0431\u043D\u043E\u0432\u0438\u0442\u044C \u0430\u043A\u043A\u0430\u0443\u043D\u0442 Simkl: ",
+      syncComplete: "\u0421\u0438\u043D\u0445\u0440\u043E\u043D\u0438\u0437\u0430\u0446\u0438\u044F \u0441\u043F\u0438\u0441\u043A\u043E\u0432 \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043D\u0430.",
+      syncFailed: "\u041E\u0448\u0438\u0431\u043A\u0430 \u0441\u0438\u043D\u0445\u0440\u043E\u043D\u0438\u0437\u0430\u0446\u0438\u0438 Watchlist: ",
+      syncConflict: "\u0423 \u044D\u0442\u043E\u0439 \u043A\u0430\u0440\u0442\u043E\u0447\u043A\u0438 \u0432 Simkl \u0443\u0436\u0435 \u0434\u0440\u0443\u0433\u043E\u0439 \u0441\u0442\u0430\u0442\u0443\u0441.",
+      useLampa: "\u0418\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u044C Lampa \u2014 \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C Plan to Watch \u0432 Simkl",
+      useSimkl: "\u0418\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u044C Simkl \u2014 \u0443\u0431\u0440\u0430\u0442\u044C \u0438\u0437 Lampa Watch Later",
+      unresolved: "\u041D\u0435\u043A\u043E\u0442\u043E\u0440\u044B\u0435 \u043A\u0430\u0440\u0442\u043E\u0447\u043A\u0438 \u043D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0434\u043D\u043E\u0437\u043D\u0430\u0447\u043D\u043E \u0441\u043E\u043F\u043E\u0441\u0442\u0430\u0432\u0438\u0442\u044C.",
+      conflicts: "\u041D\u0435\u0440\u0430\u0437\u0440\u0435\u0448\u0451\u043D\u043D\u044B\u0435 \u043A\u043E\u043D\u0444\u043B\u0438\u043A\u0442\u044B: ",
+      imported: "\u0418\u043C\u043F\u043E\u0440\u0442\u0438\u0440\u043E\u0432\u0430\u043D\u043E \u0438\u0437 Simkl: ",
+      uploaded: "\u041E\u0442\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u043E \u0432 Simkl: ",
+      expired: "\u0421\u0440\u043E\u043A \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u044F \u043A\u043E\u0434\u0430 \u0438\u0441\u0442\u0451\u043A. \u041D\u0430\u0447\u043D\u0438 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u0437\u0430\u043D\u043E\u0432\u043E.",
+      denied: "\u0410\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u044F \u043E\u0442\u043A\u043B\u043E\u043D\u0435\u043D\u0430.",
+      authCancelled: "\u0410\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u044F \u043E\u0442\u043C\u0435\u043D\u0435\u043D\u0430.",
+      accountFree: "Free",
+      accountPro: "PRO",
+      accountVip: "VIP"
+    }
+  };
+  var COMPONENT = "lampa_sync_settings";
+  var KEYS = {
+    remember: "lampa_sync_remember_auth",
+    scrobble: "lampa_sync_scrobble_enabled",
+    autoWatching: "lampa_sync_auto_add_show_watching",
+    threshold: "lampa_sync_scrobble_completion_percent"
+  };
+  function createSettingsUI({ Lampa, root = typeof window !== "undefined" ? window : null, storage, getRuntime, logger = null } = {}) {
+    if (!(Lampa == null ? void 0 : Lampa.SettingsApi) || !storage || typeof getRuntime !== "function") {
+      return Object.freeze({ id: "settings-ui", start() {
+      }, stop() {
+      }, available: false });
+    }
+    const $ = root.jQuery || root.$;
+    let started = false;
+    let clientIdValue = null;
+    let accountValue = null;
+    let authCancelled = false;
+    let authModalOpen = false;
+    let activeModalContent = null;
+    function t(key) {
+      var _a, _b;
+      let language = "en";
+      try {
+        language = String(((_b = (_a = Lampa.Storage) == null ? void 0 : _a.get) == null ? void 0 : _b.call(_a, "language", "en")) || "en").toLowerCase().split(/[-_]/)[0];
+      } catch {
+      }
+      return TEXT2[language === "ru" ? "ru" : "en"][key] || TEXT2.en[key] || key;
+    }
+    function notify(message) {
+      var _a, _b, _c, _d;
+      try {
+        if (typeof ((_a = Lampa.Noty) == null ? void 0 : _a.show) === "function") Lampa.Noty.show(message);
+        else if (typeof ((_b = Lampa.Notice) == null ? void 0 : _b.show) === "function") Lampa.Notice.show(message);
+        else (_d = (_c = root.console) == null ? void 0 : _c.info) == null ? void 0 : _d.call(_c, "[Lampa Sync]", message);
+      } catch {
+      }
+    }
+    function log(level, event, details = {}) {
+      var _a;
+      (_a = logger == null ? void 0 : logger[level]) == null ? void 0 : _a.call(logger, "settings." + event, details);
+    }
+    function displayPlan(account) {
+      if (!account) return t("accountMissing");
+      const plan = String(account.plan || "").toLowerCase();
+      if (plan === "pro") return t("accountPro");
+      if (plan === "vip") return t("accountVip");
+      if (plan === "free") return t("accountFree");
+      return plan || t("accountMissing");
+    }
+    function renderClientId(item) {
+      var _a, _b;
+      if (!$ || !(item == null ? void 0 : item.append)) return;
+      clientIdValue = $('<div class="settings-param__value"></div>');
+      clientIdValue.text(((_b = (_a = getRuntime()) == null ? void 0 : _a.getSettings()) == null ? void 0 : _b.clientId) || t("unset"));
+      item.append(clientIdValue);
+    }
+    function updateClientId() {
+      var _a, _b, _c;
+      (_c = clientIdValue == null ? void 0 : clientIdValue.text) == null ? void 0 : _c.call(clientIdValue, ((_b = (_a = getRuntime()) == null ? void 0 : _a.getSettings()) == null ? void 0 : _b.clientId) || t("unset"));
+    }
+    function renderAccount(item) {
+      var _a;
+      if (!$ || !(item == null ? void 0 : item.append)) return;
+      accountValue = $('<div class="settings-param__value"></div>');
+      const state = (_a = getRuntime()) == null ? void 0 : _a.getState();
+      accountValue.text(displayPlan(state == null ? void 0 : state.accountStatus));
+      item.append(accountValue);
+    }
+    function updateAccount() {
+      var _a, _b, _c;
+      (_c = accountValue == null ? void 0 : accountValue.text) == null ? void 0 : _c.call(accountValue, displayPlan((_b = (_a = getRuntime()) == null ? void 0 : _a.getState()) == null ? void 0 : _b.accountStatus));
+    }
+    function editClientId() {
+      var _a, _b, _c;
+      if (!((_a = Lampa.Input) == null ? void 0 : _a.edit)) {
+        notify(t("copyFailed"));
+        return;
+      }
+      Lampa.Input.edit({
+        title: t("clientId"),
+        value: ((_c = (_b = getRuntime()) == null ? void 0 : _b.getSettings()) == null ? void 0 : _c.clientId) || "",
+        free: true,
+        nosave: true,
+        nomic: true,
+        confirmOnly: true
+      }, (value) => {
+        try {
+          getRuntime().setClientId(String(value || "").trim());
+          updateClientId();
+          updateAccount();
+        } catch (error) {
+          notify(String((error == null ? void 0 : error.message) || error));
+        }
+      });
+    }
+    async function copyValue(value) {
+      var _a;
+      try {
+        if ((_a = Lampa.Utils) == null ? void 0 : _a.copyTextToClipboard) {
+          Lampa.Utils.copyTextToClipboard(value, () => notify(t("copied")), () => notify(t("copyFailed")));
+          return;
+        }
+        await root.navigator.clipboard.writeText(value);
+        notify(t("copied"));
+      } catch {
+        notify(t("copyFailed"));
+      }
+    }
+    function closeAuthModal() {
+      var _a, _b;
+      authModalOpen = false;
+      activeModalContent = null;
+      try {
+        (_b = (_a = Lampa.Modal) == null ? void 0 : _a.close) == null ? void 0 : _b.call(_a);
+      } catch {
+      }
+    }
+    function cancelAuthorization() {
+      var _a, _b;
+      authCancelled = true;
+      (_b = (_a = getRuntime()) == null ? void 0 : _a.cancelDeviceAuthorization) == null ? void 0 : _b.call(_a);
+      closeAuthModal();
+      notify(t("authCancelled"));
+    }
+    function showDeviceCode(device) {
+      var _a;
+      if (!((_a = Lampa.Modal) == null ? void 0 : _a.open) || !$) throw new Error("Lampa Modal is unavailable");
+      const url = String(device.verification_uri_complete || device.verification_uri || "https://simkl.com/pin");
+      const content = $('<div style="text-align:center;padding:.5em .2em"></div>');
+      content.append($('<div style="line-height:1.5;margin-bottom:.8em"></div>').text(t("authIntro")));
+      content.append($('<div style="overflow-wrap:anywhere;margin:.5em 0 1em"></div>').text(url));
+      content.append($('<div style="font-size:.9em;opacity:.75;margin-bottom:.35em"></div>').text("Code"));
+      content.append($('<div style="font-size:2em;font-weight:bold;letter-spacing:.18em;line-height:1.5;padding:.35em .5em;background:rgba(128,128,128,.18);border-radius:.35em;user-select:text"></div>').text(device.user_code));
+      content.append($('<div style="font-size:.9em;opacity:.7;line-height:1.5;margin-top:.9em"></div>').text(t("authWaiting")));
+      activeModalContent = content;
+      authModalOpen = true;
+      Lampa.Modal.open({
+        title: t("connect"),
+        html: content,
+        size: "medium",
+        mask: true,
+        buttons: [
+          { name: t("copyCode"), onSelect: () => copyValue(String(device.user_code)) },
+          { name: t("copyUrl"), onSelect: () => copyValue(url) },
+          { name: t("open"), onSelect: () => {
+            try {
+              root.open(url, "_blank");
+            } catch {
+              notify(t("copyFailed"));
+            }
+          } },
+          { name: t("cancel"), onSelect: cancelAuthorization }
+        ],
+        onBack: cancelAuthorization
+      });
+    }
+    async function connect() {
+      const runtime = getRuntime();
+      if (!runtime) return;
+      authCancelled = false;
+      notify(t("connecting"));
+      try {
+        const device = await runtime.requestDeviceCode();
+        if (!(device == null ? void 0 : device.device_code) || !(device == null ? void 0 : device.user_code)) throw new Error("Simkl did not return a valid device code");
+        showDeviceCode(device);
+        await runtime.pollDeviceAuthorization(device, {
+          isCancelled: () => authCancelled,
+          onPending: ({ slowDown }) => {
+            if (slowDown && activeModalContent) {
+              activeModalContent.find("div").last().text(t("authWaiting"));
+            }
+          }
+        });
+        if (authCancelled) return;
+        closeAuthModal();
+        await runtime.refreshAccountStatus();
+        updateAccount();
+        notify(t("connected"));
+        await runtime.retryWatchlistSync();
+      } catch (error) {
+        closeAuthModal();
+        if ((error == null ? void 0 : error.code) === "AUTH_CANCELLED") return;
+        if ((error == null ? void 0 : error.code) === "EXPIRED_TOKEN") notify(t("expired"));
+        else if ((error == null ? void 0 : error.apiCode) === "access_denied") notify(t("denied"));
+        else notify(t("connectFailed") + String((error == null ? void 0 : error.message) || error).slice(0, 180));
+        log("warn", "connect_failed", {
+          status: Number(error == null ? void 0 : error.status) || 0,
+          code: String((error == null ? void 0 : error.apiCode) || (error == null ? void 0 : error.code) || ""),
+          message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180)
+        });
+      }
+    }
+    async function refreshAccount() {
+      try {
+        await getRuntime().refreshAccountStatus();
+        updateAccount();
+      } catch (error) {
+        notify(t("accountRefreshFailed") + String((error == null ? void 0 : error.message) || error).slice(0, 180));
+      }
+    }
+    async function manualSync() {
+      try {
+        const result = await getRuntime().retryWatchlistSync();
+        if (result.state === "complete") {
+          notify(t("syncComplete") + " " + t("imported") + result.imported + ".");
+        } else notify(t("syncFailed") + String(result.message || result.state));
+      } catch (error) {
+        notify(t("syncFailed") + String((error == null ? void 0 : error.message) || error).slice(0, 180));
+      }
+    }
+    function resolveConflicts(result, decisions = {}) {
+      var _a, _b, _c;
+      if (!result || result.state !== "incomplete") return Promise.resolve(result);
+      if ((_a = result.conflicts) == null ? void 0 : _a.length) {
+        const conflict = result.conflicts[0];
+        const title = conflict.title || ((_b = conflict.card) == null ? void 0 : _b.title) || ((_c = conflict.card) == null ? void 0 : _c.name) || t("syncConflict");
+        return new Promise((resolve) => {
+          Lampa.Select.show({
+            title: t("syncConflict") + "\n" + title,
+            items: [
+              { title: t("useLampa"), onSelect: async () => {
+                decisions[conflict.key] = "lampa";
+                const next = await getRuntime().runInitialWatchLaterSync({ decisions });
+                resolve(resolveConflicts(next, decisions));
+              } },
+              { title: t("useSimkl"), onSelect: async () => {
+                decisions[conflict.key] = "simkl";
+                const next = await getRuntime().runInitialWatchLaterSync({ decisions });
+                resolve(resolveConflicts(next, decisions));
+              } }
+            ]
+          });
+        });
+      }
+      return Promise.resolve(result);
+    }
+    async function initialSync() {
+      var _a, _b, _c;
+      try {
+        let result = await getRuntime().runInitialWatchLaterSync();
+        result = await resolveConflicts(result);
+        if ((result == null ? void 0 : result.state) === "complete") notify(t("syncComplete") + " " + t("uploaded") + result.uploaded + ".");
+        else {
+          const count = ((_a = result == null ? void 0 : result.conflicts) == null ? void 0 : _a.length) || ((_b = result == null ? void 0 : result.unresolved) == null ? void 0 : _b.length) || ((_c = result == null ? void 0 : result.failures) == null ? void 0 : _c.length) || 0;
+          notify(t("unresolved") + " " + t("conflicts") + count);
+        }
+      } catch (error) {
+        notify(t("syncFailed") + String((error == null ? void 0 : error.message) || error).slice(0, 180));
+      }
+    }
+    function addParam(name, type, title, description, onChange = null, extra = {}) {
+      Lampa.SettingsApi.addParam({
+        component: COMPONENT,
+        param: { name, type, ...extra },
+        field: { name: title, description: description || "" },
+        ...onChange ? { onChange } : {}
+      });
+    }
+    function start() {
+      var _a;
+      if (started) return;
+      started = true;
+      const settings = Lampa.SettingsApi;
+      try {
+        (_a = settings.removeComponent) == null ? void 0 : _a.call(settings, COMPONENT);
+        settings.addComponent({ component: COMPONENT, name: t("component"), icon: "" });
+        settings.addParam({
+          component: COMPONENT,
+          param: { name: "lampa_sync_client_id", type: "button" },
+          field: { name: t("clientId"), description: t("clientIdDesc") },
+          onRender: renderClientId,
+          onChange: editClientId
+        });
+        addParam("lampa_sync_connect", "button", t("connect"), t("connectDesc"), connect);
+        settings.addParam({
+          component: COMPONENT,
+          param: { name: "lampa_sync_account_status", type: "static", default: false },
+          field: { name: t("account"), description: " " },
+          onRender: renderAccount
+        });
+        addParam("lampa_sync_refresh_account", "button", t("refreshAccount"), "", refreshAccount);
+        addParam(KEYS.remember, "trigger", t("remember"), t("rememberDesc"), (value) => {
+          const enabled = value === true || value === "true";
+          getRuntime().setRememberAuthorization(enabled);
+        }, { default: false });
+        addParam("lampa_sync_disconnect", "button", t("disconnect"), "", () => {
+          getRuntime().disconnect();
+          updateAccount();
+          notify(t("accountMissing"));
+        });
+        addParam(KEYS.scrobble, "trigger", t("scrobble"), t("scrobbleDesc"), (value) => {
+          const enabled = value === true || value === "true";
+          if (enabled && !getRuntime().getState().connected) {
+            storage.set(KEYS.scrobble, false);
+            notify(t("connect"));
+            return;
+          }
+          storage.set(KEYS.scrobble, enabled);
+        }, { default: false });
+        addParam(KEYS.autoWatching, "trigger", t("autoWatching"), t("autoWatchingDesc"), (value) => {
+          storage.set(KEYS.autoWatching, value === true || value === "true");
+        }, { default: true });
+        addParam(KEYS.threshold, "select", t("threshold"), t("thresholdDesc"), null, {
+          values: { 50: "50%", 60: "60%", 70: "70%", 80: "80%", 85: "85%", 90: "90%", 95: "95%", 100: "100%" },
+          default: 80
+        });
+        addParam("lampa_sync_watchlist_now", "button", t("syncNow"), "", manualSync);
+        addParam("lampa_sync_initial_watchlater", "button", t("initialSync"), t("initialSyncDesc"), initialSync);
+      } catch (error) {
+        started = false;
+        log("error", "registration_failed", { message: String((error == null ? void 0 : error.message) || error).slice(0, 180) });
+        throw error;
+      }
+    }
+    function stop() {
+      var _a, _b;
+      if (!started) return;
+      if (authModalOpen) cancelAuthorization();
+      try {
+        (_b = (_a = Lampa.SettingsApi).removeComponent) == null ? void 0 : _b.call(_a, COMPONENT);
+      } catch {
+      }
+      started = false;
+    }
+    return Object.freeze({ id: "settings-ui", start, stop, available: true });
+  }
+
+  // src/sync/sync-engine.js
+  function createSyncEngine({ provider, modules = [], logger = null } = {}) {
+    const activeProvider = assertProvider(provider);
+    const registered = /* @__PURE__ */ new Map();
+    const startedModules = [];
+    let started = false;
+    let transition = null;
+    for (const module of modules) {
+      if (!module || typeof module.id !== "string" || typeof module.start !== "function") {
+        throw new TypeError("Every feature module must expose id and start()");
+      }
+      if (registered.has(module.id)) throw new Error("Duplicate feature module: " + module.id);
+      registered.set(module.id, module);
+    }
+    async function stopStartedModules() {
+      var _a, _b;
+      const errors = [];
+      for (const module of startedModules.splice(0).reverse()) {
+        if (typeof module.stop !== "function") continue;
+        try {
+          await module.stop();
+          (_a = logger == null ? void 0 : logger.info) == null ? void 0 : _a.call(logger, "feature_stopped", { id: module.id, provider: activeProvider.id });
+        } catch (error) {
+          errors.push({ id: module.id, message: (error == null ? void 0 : error.message) || "unknown" });
+          (_b = logger == null ? void 0 : logger.error) == null ? void 0 : _b.call(logger, "feature_stop_failed", { id: module.id, message: (error == null ? void 0 : error.message) || "unknown" });
+        }
+      }
+      started = false;
+      return errors;
+    }
+    return Object.freeze({
+      provider: activeProvider,
+      async start(context = {}) {
+        if (started) return;
+        if (transition) return transition;
+        transition = (async () => {
+          var _a, _b, _c;
+          let currentModule = null;
+          try {
+            for (const module of registered.values()) {
+              currentModule = module;
+              await module.start({ ...context, provider: activeProvider });
+              startedModules.push(module);
+              (_a = logger == null ? void 0 : logger.info) == null ? void 0 : _a.call(logger, "feature_started", { id: module.id, provider: activeProvider.id });
+            }
+            started = true;
+          } catch (error) {
+            (_b = logger == null ? void 0 : logger.error) == null ? void 0 : _b.call(logger, "feature_start_failed", { id: (currentModule == null ? void 0 : currentModule.id) || "unknown", message: (error == null ? void 0 : error.message) || "unknown" });
+            const cleanupErrors = await stopStartedModules();
+            if (cleanupErrors.length) {
+              (_c = logger == null ? void 0 : logger.error) == null ? void 0 : _c.call(logger, "feature_start_cleanup_failed", { count: cleanupErrors.length });
+            }
+            throw error;
+          } finally {
+            transition = null;
+          }
+        })();
+        return transition;
+      },
+      async stop() {
+        if (transition) await transition;
+        if (!started && !startedModules.length) return;
+        const errors = await stopStartedModules();
+        if (errors.length) {
+          const error = new Error("One or more feature modules failed to stop");
+          error.code = "FEATURE_STOP_FAILED";
+          error.failures = errors;
+          throw error;
+        }
+      },
+      listModules() {
+        return [...registered.keys()];
+      },
+      isStarted() {
+        return started;
+      },
+      getStartedModules() {
+        return startedModules.map((module) => module.id);
+      }
+    });
+  }
+
+  // src/runtime/create-runtime.js
+  var LAMPA_SYNC_VERSION = "3.0.0-alpha.1";
+  var CRITICAL_MIGRATIONS = /* @__PURE__ */ new Set([
+    "simkl-client-id",
+    "simkl-auth-v2",
+    "remember-auth",
+    "simkl-refresh-token",
+    "watchlist-cache",
+    "watchlater-sync"
+  ]);
+  function migrationBlocked(report) {
+    return ["invalid", "failed"].some(
+      (key) => (report[key] || []).some((id) => CRITICAL_MIGRATIONS.has(id))
+    );
+  }
+  function createRuntime({
+    Lampa,
+    root = typeof window !== "undefined" ? window : null,
+    logger = null,
+    requestGovernor = null,
+    fetchImpl = ((_a) => (_a = root == null ? void 0 : root.fetch) == null ? void 0 : _a.bind(root))()
+  } = {}) {
+    if (!(Lampa == null ? void 0 : Lampa.Storage)) throw new TypeError("Lampa.Storage is required");
+    const runtimeLogger = logger || createLogger();
+    const storage = createStorageAdapter(Lampa.Storage);
+    const governor = requestGovernor || createRequestGovernor();
+    const http = createHttpTransport({
+      baseUrl: "https://api.simkl.com",
+      fetchImpl
+    });
+    const auth = createSimklAuthAdapter({ storage, http });
+    const provider = createSimklProviderAdapter({ http, auth, governor });
+    const favorites = createFavoritesAdapter(Lampa);
+    const cardContext = createCardContextAdapter();
+    const playback = createPlaybackAdapter({ Lampa });
+    const mediaResolver = createLampaMediaResolver({ Lampa, cardContext, logger: runtimeLogger });
+    const statusService = createStatusService(provider);
+    const library = createSimklLibraryRepository({ provider, storage });
+    const watchlist = createWatchlistService({ provider, library, storage, favorites, cardContext, statusService, logger: runtimeLogger });
+    const watchlistUI = createWatchlistUI({ Lampa, root, watchlist, provider, cardContext, logger: runtimeLogger });
+    const watchlistSync = createWatchlistSyncFeature({
+      library,
+      watchlist,
+      favorites,
+      mediaResolver,
+      playback,
+      storage,
+      logger: runtimeLogger,
+      root
+    });
+    const scrobbling = createScrobblingFeature({
+      Lampa,
+      provider,
+      library,
+      storage,
+      cardContext,
+      playback,
+      logger: runtimeLogger
+    });
+    let settingsUI = null;
+    const settingsModule = {
+      id: "settings-ui",
+      start: () => settingsUI == null ? void 0 : settingsUI.start(),
+      stop: () => settingsUI == null ? void 0 : settingsUI.stop()
+    };
+    const syncEngine = createSyncEngine({ provider, modules: [scrobbling, watchlist, watchlistSync, watchlistUI, settingsModule], logger: runtimeLogger });
+    let started = false;
+    let startupState = "not-started";
+    let migrationReport = null;
+    let authRestoreState = "not-attempted";
+    async function refreshAccountStatus() {
+      if (!auth.isConnected()) return null;
+      const data = await provider.request("GET", "/users/settings", null, {
+        cacheKey: null,
+        cacheTtlMs: 0,
+        retryReadOnce: true
+      });
+      const account = data == null ? void 0 : data.account;
+      const accountId = Number(account == null ? void 0 : account.id);
+      const plan = String((account == null ? void 0 : account.type) || "").toLowerCase();
+      if (!Number.isFinite(accountId) || accountId <= 0 || !["free", "pro", "vip"].includes(plan)) {
+        throw new Error("Simkl returned an invalid account settings response");
+      }
+      return auth.setAccountStatus({
+        account_id: accountId,
+        plan,
+        checked_at: (/* @__PURE__ */ new Date()).toISOString()
+      });
+    }
+    const api = Object.freeze({
+      name: "Lampa Sync",
+      version: LAMPA_SYNC_VERSION,
+      getState() {
+        var _a2;
+        return Object.freeze({
+          started,
+          state: startupState,
+          provider: provider.id,
+          connected: auth.isConnected(),
+          accountId: auth.getAccountId() || null,
+          accountStatus: auth.getAccountStatus(),
+          authRestoreState,
+          watchlistSync: watchlistSync.getState(),
+          migration: migrationReport ? {
+            migrated: migrationReport.migrated.length,
+            conflicts: migrationReport.conflicts.length,
+            invalid: migrationReport.invalid.length,
+            failed: migrationReport.failed.length,
+            watchlistCacheDonor: ((_a2 = migrationReport.watchlistCacheDonor) == null ? void 0 : _a2.state) || "not-run"
+          } : null
+        });
+      },
+      getCapabilities() {
+        return provider.capabilities;
+      },
+      getSettings() {
+        return Object.freeze({
+          clientId: auth.getClientId(),
+          rememberAuthorization: auth.rememberEnabled(),
+          scrobblingEnabled: storage.get("lampa_sync_scrobble_enabled", false) === true,
+          addNewShowsToWatching: storage.get("lampa_sync_auto_add_show_watching", true) !== false,
+          completionPercent: Number(storage.get("lampa_sync_scrobble_completion_percent", 80))
+        });
+      },
+      setClientId(value) {
+        return auth.setClientId(value);
+      },
+      setRememberAuthorization(enabled) {
+        return auth.setRememberEnabled(enabled);
+      },
+      requestDeviceCode() {
+        return auth.requestDeviceCode();
+      },
+      pollDeviceAuthorization(device, options) {
+        return auth.pollDeviceAuthorization(device, options);
+      },
+      cancelDeviceAuthorization() {
+        auth.cancelDeviceAuthorization();
+      },
+      async exchangeDeviceCode(deviceCode) {
+        await auth.exchangeDeviceCode(deviceCode);
+        await refreshAccountStatus();
+        return api.getState();
+      },
+      refreshAccountStatus,
+      runInitialWatchLaterSync(options = {}) {
+        return watchlistSync.runInitialSync(options);
+      },
+      retryWatchlistSync() {
+        return watchlistSync.poll({ forceFull: true });
+      },
+      disconnect() {
+        auth.disconnect();
+        return api.getState();
+      }
+    });
+    settingsUI = createSettingsUI({
+      Lampa,
+      root,
+      storage,
+      getRuntime: () => api,
+      logger: runtimeLogger
+    });
+    async function start() {
+      if (started) return api.getState();
+      startupState = "migrating";
+      const baseReport = migrateLegacyStorage({ storage, logger: runtimeLogger });
+      let watchlistCacheDonor;
+      try {
+        watchlistCacheDonor = migrateLegacyWatchlistCacheDonor({ storage, logger: runtimeLogger });
+      } catch (error) {
+        watchlistCacheDonor = { state: "failed" };
+        runtimeLogger.error("watchlist_cache_donor_migration_failed", {
+          message: (error == null ? void 0 : error.message) || "unknown"
+        });
+      }
+      migrationReport = { ...baseReport, watchlistCacheDonor };
+      if (migrationBlocked(migrationReport)) {
+        startupState = "migration-blocked";
+        runtimeLogger.error("runtime_migration_blocked", {
+          conflicts: migrationReport.conflicts.filter((id) => CRITICAL_MIGRATIONS.has(id)),
+          invalid: migrationReport.invalid.filter((id) => CRITICAL_MIGRATIONS.has(id)),
+          failed: migrationReport.failed.filter((id) => CRITICAL_MIGRATIONS.has(id))
+        });
+        return api.getState();
+      }
+      startupState = "restoring-auth";
+      try {
+        const restored = await auth.restore();
+        authRestoreState = restored.state;
+        if (auth.isConnected()) {
+          try {
+            await refreshAccountStatus();
+          } catch (accountError) {
+            runtimeLogger.warn("account_status_refresh_failed", {
+              status: Number(accountError == null ? void 0 : accountError.status) || 0,
+              code: String((accountError == null ? void 0 : accountError.apiCode) || (accountError == null ? void 0 : accountError.code) || ""),
+              message: String((accountError == null ? void 0 : accountError.message) || "unknown").slice(0, 180)
+            });
+          }
+        }
+      } catch (error) {
+        authRestoreState = "restore-failed";
+        runtimeLogger.warn("auth_restore_failed", {
+          status: Number(error == null ? void 0 : error.status) || 0,
+          code: String((error == null ? void 0 : error.apiCode) || (error == null ? void 0 : error.code) || ""),
+          message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180)
+        });
+      }
+      await syncEngine.start({
+        Lampa,
+        storage,
+        favorites,
+        cardContext,
+        statusService,
+        logger: runtimeLogger
+      });
+      started = true;
+      startupState = "ready";
+      runtimeLogger.info("runtime_started", {
+        version: LAMPA_SYNC_VERSION,
+        provider: provider.id,
+        connected: auth.isConnected(),
+        authRestoreState
+      });
+      return api.getState();
+    }
+    async function stop() {
+      let stopError = null;
+      try {
+        await syncEngine.stop();
+      } catch (error) {
+        stopError = error;
+        runtimeLogger.error("runtime_stop_failed", {
+          code: String((error == null ? void 0 : error.code) || ""),
+          message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180)
+        });
+      } finally {
+        started = false;
+        startupState = "stopped";
+        runtimeLogger.info("runtime_stopped", { version: LAMPA_SYNC_VERSION });
+      }
+      if (stopError) throw stopError;
+    }
+    return Object.freeze({
+      api,
+      start,
+      stop,
+      provider,
+      auth,
+      storage,
+      governor,
+      favorites,
+      cardContext,
+      statusService,
+      library,
+      watchlist,
+      watchlistUI,
+      settingsUI,
+      watchlistSync,
+      playback,
+      scrobbling,
+      syncEngine
+    });
+  }
+
+  // src/index.js
+  (function bootstrapLampaSync(root) {
+    var _a;
+    if (!root || !root.Lampa) return;
+    if (root.__lampaSyncInstance === true || root.__lampaSyncInstance === "starting") return;
+    function launch() {
+      var _a2, _b;
+      const Lampa = root.Lampa;
+      if (!(Lampa == null ? void 0 : Lampa.Storage) || root.__lampaSyncInstance === true || root.__lampaSyncInstance === "starting") return;
+      root.__lampaSyncInstance = "starting";
+      try {
+        const runtime = createRuntime({ Lampa, root });
+        root.__lampaSync = runtime.api;
+        runtime.start().then((state) => {
+          var _a3, _b2;
+          if (state.state === "migration-blocked") {
+            root.__lampaSyncInstance = false;
+            (_b2 = (_a3 = root.console) == null ? void 0 : _a3.error) == null ? void 0 : _b2.call(_a3, "[Lampa Sync] Startup blocked by local storage migration validation", state.migration);
+            return;
+          }
+          root.__lampaSyncInstance = true;
+        }).catch((error) => {
+          var _a3, _b2;
+          root.__lampaSyncInstance = false;
+          (_b2 = (_a3 = root.console) == null ? void 0 : _a3.error) == null ? void 0 : _b2.call(_a3, "[Lampa Sync] Runtime startup failed", {
+            message: (error == null ? void 0 : error.message) || "unknown"
+          });
+        });
+      } catch (error) {
+        root.__lampaSyncInstance = false;
+        (_b = (_a2 = root.console) == null ? void 0 : _a2.error) == null ? void 0 : _b.call(_a2, "[Lampa Sync] Runtime initialization failed", {
+          message: (error == null ? void 0 : error.message) || "unknown"
+        });
+      }
+    }
+    if (root.appready) {
+      root.setTimeout(launch, 750);
+      return;
+    }
+    if (typeof ((_a = root.Lampa.Listener) == null ? void 0 : _a.follow) === "function") {
+      root.Lampa.Listener.follow("app", (event) => {
+        if ((event == null ? void 0 : event.type) === "ready") root.setTimeout(launch, 750);
+      });
+    }
+  })(typeof window !== "undefined" ? window : null);
+})();
