@@ -1,12 +1,12 @@
 /*
  * @name Lampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек Lampa.
- * @version 0.4.16
+ * @version 0.4.17
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.16';
+    var VERSION = '0.4.17';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -735,19 +735,18 @@
     };
 
 
-function simklFavoriteLinkMatchesCard(card, link, expectedMedia) {
+function simklFavoriteLinkMatchesCard(card, link, expectedMedia, allowRebasedIdentity) {
         if (!isObject(card) || !isObject(link) || card.id === null || typeof card.id === 'undefined' ||
-            link.lampa_id === null || typeof link.lampa_id === 'undefined' ||
-            String(card.id) !== String(link.lampa_id)) return false;
+            link.lampa_id === null || typeof link.lampa_id === 'undefined') return false;
 
+        var sameLampaId = String(card.id) === String(link.lampa_id);
         var localCollection = lampaFavoriteCollection(card);
         var linkedCollection = String(link.lampa_collection || '');
         if (linkedCollection && localCollection && linkedCollection !== localCollection) return false;
 
-        // Non-imported links originate from an existing Lampa card explicitly
-        // matched or selected by the user. Preserve that exact card association;
-        // catalog release years can legitimately differ by one year.
-        if (link.imported !== true && linkedCollection && localCollection === linkedCollection) return true;
+        // User-confirmed local matches preserve their exact association even if
+        // the release year in Simkl and the selected Lampa catalog differs.
+        if (sameLampaId && link.imported !== true && linkedCollection && localCollection === linkedCollection) return true;
 
         var localYear = mediaYear(card);
         var linkedYear = parseInteger(link.year || expectedMedia && expectedMedia.year);
@@ -763,27 +762,34 @@ function simklFavoriteLinkMatchesCard(card, link, expectedMedia) {
             typeof link.ids.tmdb !== 'undefined' && ids.tmdb !== null &&
             typeof ids.tmdb !== 'undefined' && String(link.ids.tmdb) === String(ids.tmdb));
 
-        // A link written after a successful import is a trusted association: Lampa
-        // keeps the card ID and its Movie/TV namespace, while CUB strips Anime metadata.
-        // That pair plus the exact year is sufficient even when localized titles differ.
-        if (link.imported === true && linkedCollection && localCollection === linkedCollection && exactYear) return true;
+        // Keep the original strict association for every saved Watch Later card.
+        if (sameLampaId) {
+            if (link.imported !== true && linkedCollection && localCollection === linkedCollection) return true;
+            if (link.imported === true && linkedCollection && localCollection === linkedCollection && exactYear) return true;
+            if (titleMatches && (!linkedYear || !localYear || exactYear)) return true;
+            if (externalIdMatches && exactYear) return true;
+            if (sameTmdbId && linkedCollection && localCollection === linkedCollection && exactYear) return true;
+            return false;
+        }
 
-        // Older v0.4.13 links did not store the Lampa namespace. For those, require
-        // matching title/IMDb/TVDB or a TMDB ID in the retained Lampa namespace and year.
-        if (titleMatches && (!linkedYear || !localYear || exactYear)) return true;
-        if (externalIdMatches && exactYear) return true;
-        if (sameTmdbId && linkedCollection && localCollection === linkedCollection && exactYear) return true;
-        return false;
+        // Only a detail-card lookup may rebase an imported link to a freshly
+        // loaded TMDB/CUB card. Require shared IMDb/TVDB, or the same TMDB ID
+        // within the exact Movie/TV namespace and release year.
+        if (!allowRebasedIdentity || link.imported !== true) return false;
+        var rebasedTmdbMatch = Boolean(sameTmdbId && linkedCollection &&
+            localCollection === linkedCollection && exactYear);
+        return Boolean((externalIdMatches || rebasedTmdbMatch) &&
+            (!linkedYear || !localYear || exactYear));
     }
 
 
-function simklFavoriteLinkForCard(card, links) {
+function simklFavoriteLinkForCard(card, links, allowRebasedIdentity) {
         if (!isObject(card) || !isObject(links) || card.id === null || typeof card.id === 'undefined') return null;
 
         var matches = [];
         Object.keys(links).forEach(function (key) {
             var link = links[key];
-            if (simklFavoriteLinkMatchesCard(card, link)) matches.push(link);
+            if (simklFavoriteLinkMatchesCard(card, link, null, allowRebasedIdentity === true)) matches.push(link);
         });
 
         // A reused numeric Lampa ID can exist in different media namespaces.
@@ -793,13 +799,13 @@ function simklFavoriteLinkForCard(card, links) {
 
 
 
-function simklWatchlistTarget(card) {
+function simklWatchlistTarget(card, allowRebasedIdentity) {
         if (!isObject(card)) throw new Error(tr('card_missing'));
 
         var linked = null;
         try {
             var favoritesState = simklFavoritesState();
-            linked = simklFavoriteLinkForCard(card, favoritesState.links);
+            linked = simklFavoriteLinkForCard(card, favoritesState.links, allowRebasedIdentity === true);
         }
         catch (error) {}
 
@@ -1325,11 +1331,11 @@ function confirmRemoveSimklWatchlistItem(target, onStatusChanged) {
     }
 
 
-function setSimklWatchlistStatus(card, status, onUpdated) {
+function setSimklWatchlistStatus(card, status, onUpdated, resolvedTarget) {
         var target;
 
         try {
-            target = simklWatchlistTarget(card);
+            target = resolvedTarget || simklWatchlistTarget(card);
         }
         catch (error) {
             notify(error.message);
@@ -1421,10 +1427,10 @@ function setSimklWatchlistStatus(card, status, onUpdated) {
     }
 
 
-function showSimklWatchlistMenu(card, onStatusChanged) {
+function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         var target;
         try {
-            target = simklWatchlistTarget(card);
+            target = simklWatchlistTarget(card, allowRebasedIdentity === true);
         }
         catch (error) {
             notify(error.message);
@@ -1468,7 +1474,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                             notify(tr('status_already_set'));
                             return;
                         }
-                        setSimklWatchlistStatus(card, entry.status, onStatusChanged);
+                        setSimklWatchlistStatus(card, entry.status, onStatusChanged, target);
                     }
                 };
             });
@@ -5256,7 +5262,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
     function refreshSimklButtonStatus(button, card) {
         var target;
         try {
-            target = simklWatchlistTarget(card);
+            target = simklWatchlistTarget(card, true);
         }
         catch (error) {
             renderSimklButton(button, null, 'error', error.message);
@@ -5276,8 +5282,12 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             renderSimklButton(button, status, 'ready');
             logEvent('DEBUG', 'full_button.status_loaded', {
                 lampa_id: card && card.id,
+                title: cleanString(card && (card.title || card.name || ''), 160),
+                media_type: cleanString(card && (card.media_type || card.type || ''), 40),
                 collection: target.collection,
                 linked: target.linked === true,
+                simkl_id: target.item && target.item.ids && target.item.ids.simkl || null,
+                tmdb_id: target.item && target.item.ids && target.item.ids.tmdb || null,
                 item_count: Array.isArray(items) ? items.length : 0,
                 status: status || ''
             });
@@ -5300,7 +5310,10 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         }
 
         Lampa.Listener.follow('full', function (event) {
-            if (!event || event.type !== 'complite') return;
+            if (!event) return;
+
+            if (event.type !== 'complite') return;
+
 
             try {
                 var card = event.data && event.data.movie;
@@ -5331,7 +5344,7 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
                 button.on('hover:enter', function () {
                     showSimklWatchlistMenu(card, function (status) {
                         renderSimklButton(button, status, 'ready');
-                    });
+                    }, true);
                 });
 
                 var favoriteButton = actions.find('.button--book').last();
