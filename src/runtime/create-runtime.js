@@ -78,23 +78,34 @@ export function createRuntime({
   let authRestoreState = 'not-attempted';
 
   async function refreshAccountStatus() {
-    if (!auth.isConnected()) return null;
-    const data = await provider.request('GET', '/users/settings', null, {
-      cacheKey: null,
-      cacheTtlMs: 0,
-      retryReadOnce: true
-    });
-    const account = data?.account;
-    const accountId = Number(account?.id);
-    const plan = String(account?.type || '').toLowerCase();
-    if (!Number.isFinite(accountId) || accountId <= 0 || !['free', 'pro', 'vip'].includes(plan)) {
-      throw new Error('Simkl returned an invalid account settings response');
+    if (!auth.isConnected()) {
+      settingsUI?.setAccountStatusState?.({ loading: false, error: false });
+      return null;
     }
-    return auth.setAccountStatus({
-      account_id: accountId,
-      plan,
-      checked_at: new Date().toISOString()
-    });
+    settingsUI?.setAccountStatusState?.({ loading: true, error: false });
+    try {
+      const data = await provider.request('GET', '/users/settings', null, {
+        cacheKey: null,
+        cacheTtlMs: 0,
+        retryReadOnce: true
+      });
+      const account = data?.account;
+      const accountId = Number(account?.id);
+      const plan = String(account?.type || '').toLowerCase();
+      if (!Number.isFinite(accountId) || accountId <= 0 || !['free', 'pro', 'vip'].includes(plan)) {
+        throw new Error('Simkl returned an invalid account settings response');
+      }
+      const status = auth.setAccountStatus({
+        account_id: accountId,
+        plan,
+        checked_at: new Date().toISOString()
+      });
+      settingsUI?.setAccountStatusState?.({ loading: false, error: false });
+      return status;
+    } catch (error) {
+      settingsUI?.setAccountStatusState?.({ loading: false, error: true });
+      throw error;
+    }
   }
 
   const api = Object.freeze({
@@ -158,6 +169,7 @@ export function createRuntime({
     async exchangeDeviceCode(deviceCode) {
       await auth.exchangeDeviceCode(deviceCode);
       await refreshAccountStatus();
+      settingsUI?.updateAccount?.();
       return api.getState();
     },
 
@@ -240,12 +252,14 @@ export function createRuntime({
       }
     } catch (error) {
       authRestoreState = 'restore-failed';
+      settingsUI?.setAccountStatusState?.({ loading: false, error: auth.isConnected() });
       runtimeLogger.warn('auth_restore_failed', {
         status: Number(error?.status) || 0,
         code: String(error?.apiCode || error?.code || ''),
         message: String(error?.message || 'unknown').slice(0, 180)
       });
     }
+    settingsUI?.updateAccount?.();
 
     await syncEngine.start({
       Lampa,

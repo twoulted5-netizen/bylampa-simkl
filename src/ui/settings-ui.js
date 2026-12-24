@@ -1,3 +1,5 @@
+import { accountStatusDescription, SETTINGS_COMPONENT_ICON, settingsComponentName } from './settings-presentation.js';
+
 const TEXT = {
   en: {
     component: 'Lampa Sync',
@@ -10,7 +12,7 @@ const TEXT = {
     remember: 'Remember authorization',
     rememberDesc: 'Store the rotating refresh token locally. Access tokens stay in memory.',
     disconnect: 'Disconnect Simkl',
-    account: 'Simkl account',
+    account: 'Simkl subscription',
     accountMissing: 'Not connected',
     refreshAccount: 'Refresh account status',
     scrobble: 'Playback scrobbling',
@@ -46,9 +48,6 @@ const TEXT = {
     expired: 'The device code expired. Start again.',
     denied: 'Authorization was denied.',
     authCancelled: 'Authorization cancelled.',
-    accountFree: 'Free',
-    accountPro: 'PRO',
-    accountVip: 'VIP'
   },
   ru: {
     component: 'Lampa Sync',
@@ -61,7 +60,7 @@ const TEXT = {
     remember: 'Запоминать авторизацию',
     rememberDesc: 'Хранить локально обновляемый refresh token. Access token остаётся в памяти.',
     disconnect: 'Отключить Simkl',
-    account: 'Аккаунт Simkl',
+    account: 'Подписка Simkl',
     accountMissing: 'Не подключён',
     refreshAccount: 'Обновить статус аккаунта',
     scrobble: 'Отправлять просмотр в Simkl',
@@ -97,9 +96,6 @@ const TEXT = {
     expired: 'Срок действия кода истёк. Начни подключение заново.',
     denied: 'Авторизация отклонена.',
     authCancelled: 'Авторизация отменена.',
-    accountFree: 'Free',
-    accountPro: 'PRO',
-    accountVip: 'VIP'
   }
 };
 
@@ -119,7 +115,9 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
   const $ = root.jQuery || root.$;
   let started = false;
   let clientIdValue = null;
-  let accountValue = null;
+  let accountItem = null;
+  let accountStatusLoading = false;
+  let accountStatusError = false;
   let authCancelled = false;
   let authModalOpen = false;
   let activeModalContent = null;
@@ -144,13 +142,26 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
     logger?.[level]?.('settings.' + event, details);
   }
 
-  function displayPlan(account) {
-    if (!account) return t('accountMissing');
-    const plan = String(account.plan || '').toLowerCase();
-    if (plan === 'pro') return t('accountPro');
-    if (plan === 'vip') return t('accountVip');
-    if (plan === 'free') return t('accountFree');
-    return plan || t('accountMissing');
+  function formatCheckedAt(value) {
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return String(value || '');
+    try {
+      const parsed = Lampa.Utils?.parseTime?.(date.getTime());
+      if (parsed?.briefly) return parsed.briefly;
+    } catch {}
+    return date.toLocaleString();
+  }
+
+  function accountDescription() {
+    const state = getRuntime()?.getState();
+    return accountStatusDescription({
+      accountStatus: state?.accountStatus,
+      connected: Boolean(state?.connected),
+      loading: accountStatusLoading,
+      error: accountStatusError,
+      language: String(Lampa.Storage?.get?.('language', 'en') || 'en').toLowerCase().split(/[-_]/)[0],
+      formatDate: formatCheckedAt
+    });
   }
 
   function renderClientId(item) {
@@ -165,15 +176,14 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
   }
 
   function renderAccount(item) {
-    if (!$ || !item?.append) return;
-    accountValue = $('<div class="settings-param__value"></div>');
-    const state = getRuntime()?.getState();
-    accountValue.text(displayPlan(state?.accountStatus));
-    item.append(accountValue);
+    if (!$ || !item?.find) return;
+    accountItem = item;
+    item.removeClass?.('selector');
+    item.find('.settings-param__descr').text(accountDescription());
   }
 
   function updateAccount() {
-    accountValue?.text?.(displayPlan(getRuntime()?.getState()?.accountStatus));
+    if (accountItem?.length) accountItem.find('.settings-param__descr').text(accountDescription());
   }
 
   function editClientId() {
@@ -272,7 +282,10 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
       });
       if (authCancelled) return;
       closeAuthModal();
-      await runtime.refreshAccountStatus();
+      try { await runtime.refreshAccountStatus(); }
+      catch (accountError) {
+        notify(t('accountRefreshFailed') + String(accountError?.message || accountError).slice(0, 180));
+      }
       updateAccount();
       notify(t('connected'));
       await runtime.retryWatchlistSync();
@@ -293,10 +306,17 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
   async function refreshAccount() {
     try {
       await getRuntime().refreshAccountStatus();
-      updateAccount();
     } catch (error) {
       notify(t('accountRefreshFailed') + String(error?.message || error).slice(0, 180));
+    } finally {
+      updateAccount();
     }
+  }
+
+  function setAccountStatusState(state = {}) {
+    accountStatusLoading = state.loading === true;
+    accountStatusError = state.error === true;
+    updateAccount();
   }
 
   async function manualSync() {
@@ -370,7 +390,11 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
     started = true;
     try {
       settings.removeComponent?.(COMPONENT);
-      settings.addComponent({ component: COMPONENT, name: t('component'), icon: '' });
+      settings.addComponent({
+        component: COMPONENT,
+        name: settingsComponentName(getRuntime()?.version, t('component')),
+        icon: SETTINGS_COMPONENT_ICON
+      });
 
       settings.addParam({
         component: COMPONENT,
@@ -393,6 +417,7 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
       }, { default: false });
       addParam('lampa_sync_disconnect', 'button', t('disconnect'), '', () => {
         getRuntime().disconnect();
+        setAccountStatusState({ loading: false, error: false });
         updateAccount();
         notify(t('accountMissing'));
       });
@@ -425,8 +450,9 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
     if (!started) return;
     if (authModalOpen) cancelAuthorization();
     try { Lampa.SettingsApi.removeComponent?.(COMPONENT); } catch {}
+    accountItem = null;
     started = false;
   }
 
-  return Object.freeze({ id: 'settings-ui', start, stop, available: true });
+  return Object.freeze({ id: 'settings-ui', start, stop, updateAccount, setAccountStatusState, available: true });
 }

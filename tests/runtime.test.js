@@ -7,6 +7,8 @@ import { simklCollectionFromLampa } from '../src/providers/simkl/identity.js';
 import { SIMKL_CAPABILITIES } from '../src/providers/simkl/capabilities.js';
 import { resolveProviderIdentity } from '../src/sync/identity-resolver.js';
 import { setInstalledPluginName } from '../src/lampa/plugin-registration.js';
+import { accountStatusDescription, SETTINGS_COMPONENT_ICON, settingsComponentName } from '../src/ui/settings-presentation.js';
+import { SIMKL_STATUS_ICONS, simklStatusSvg } from '../src/ui/status-icons.js';
 
 function fakeStorage(initial = {}, options = {}) {
   const data = new Map(Object.entries(initial));
@@ -2322,4 +2324,88 @@ test('plugin name registration does nothing when the current Pages URL is not in
   });
   assert.deepEqual(result, { matched: false, changed: false });
   assert.equal(saved, 0);
+});
+
+
+test('Lampa Sync settings entry includes the actual runtime version and an original sync icon', () => {
+  assert.equal(settingsComponentName('0.1.0-alpha.1'), 'Lampa Sync · 0.1.0-alpha.1');
+  assert.equal(settingsComponentName(' 2.4.1 '), 'Lampa Sync · 2.4.1');
+  assert.equal(settingsComponentName('', 'Custom name'), 'Custom name');
+  assert.match(SETTINGS_COMPONENT_ICON, /^<svg\b/);
+  assert.match(SETTINGS_COMPONENT_ICON, /viewBox="0 0 24 24"/);
+  assert.match(SETTINGS_COMPONENT_ICON, /stroke="#FFBF00"/);
+  assert.match(SETTINGS_COMPONENT_ICON, /stroke="currentColor"/);
+  assert.doesNotMatch(SETTINGS_COMPONENT_ICON, /Simkl|<text/i);
+});
+
+test('account subscription status explains connection, plan, verification date and stale state', () => {
+  assert.equal(
+    accountStatusDescription({ connected: false, language: 'ru' }),
+    'Подключите Simkl, чтобы проверить тариф аккаунта.'
+  );
+  assert.equal(
+    accountStatusDescription({ connected: true, language: 'en' }),
+    'The Simkl account plan has not been checked yet.'
+  );
+  const accountStatus = { plan: 'free', checked_at: '2026-12-25T10:15:00.000Z' };
+  const formatDate = () => '25.12.2026 14:15';
+  assert.equal(
+    accountStatusDescription({ accountStatus, connected: true, language: 'ru', formatDate }),
+    'Тариф: FREE · проверено: 25.12.2026 14:15'
+  );
+  assert.equal(
+    accountStatusDescription({ accountStatus, connected: true, loading: true, language: 'en', formatDate }),
+    'Checking… Last known plan: FREE · checked: 25.12.2026 14:15'
+  );
+  assert.equal(
+    accountStatusDescription({ accountStatus, connected: true, error: true, language: 'ru', formatDate }),
+    'Не удалось обновить. Последнее значение: FREE · проверено: 25.12.2026 14:15'
+  );
+  assert.equal(
+    accountStatusDescription({ connected: true, error: true, language: 'en' }),
+    'Could not retrieve the Simkl account status.'
+  );
+});
+
+test('Watchlist status icons follow Simkl status metaphors and keep remove distinct from Dropped', () => {
+  assert.match(SIMKL_STATUS_ICONS.watching, /M2\.5 12s.*circle cx="12" cy="12"/s);
+  assert.match(SIMKL_STATUS_ICONS.plantowatch, /L12 2\.8.*Z/);
+  assert.match(SIMKL_STATUS_ICONS.completed, /circle cx="12" cy="12".*m7\.3 12\.2/s);
+  assert.match(SIMKL_STATUS_ICONS.hold, /M9\.2 8\.2v7\.6m5\.6/);
+  assert.match(SIMKL_STATUS_ICONS.dropped, /M17 14V2/);
+  assert.match(SIMKL_STATUS_ICONS.remove, /M4 7h16/);
+  assert.notEqual(SIMKL_STATUS_ICONS.dropped, SIMKL_STATUS_ICONS.remove);
+  for (const status of ['watching', 'plantowatch', 'completed', 'hold', 'dropped', 'remove']) {
+    assert.match(simklStatusSvg(status), /^<svg viewBox="0 0 24 24"/);
+  }
+});
+
+test('Settings component registration uses the current runtime version and component SVG icon', async () => {
+  const { createSettingsUI } = await import('../src/ui/settings-ui.js');
+  const components = [];
+  const params = [];
+  const Lampa = {
+    Storage: { get: (_key, fallback) => fallback },
+    SettingsApi: {
+      removeComponent() {},
+      addComponent(value) { components.push(value); },
+      addParam(value) { params.push(value); }
+    }
+  };
+  const runtime = {
+    version: '0.1.0-alpha.1',
+    getSettings: () => ({ clientId: '' }),
+    getState: () => ({ connected: false, accountStatus: null })
+  };
+  const ui = createSettingsUI({
+    Lampa,
+    root: {},
+    storage: fakeStorage({}),
+    getRuntime: () => runtime
+  });
+
+  assert.equal(ui.start(), undefined);
+  assert.equal(components[0].name, 'Lampa Sync · 0.1.0-alpha.1');
+  assert.equal(components[0].icon, SETTINGS_COMPONENT_ICON);
+  assert.ok(params.some((entry) => entry.param.name === 'lampa_sync_account_status'));
 });

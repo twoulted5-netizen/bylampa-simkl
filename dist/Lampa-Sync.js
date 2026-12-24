@@ -3399,6 +3399,23 @@
     });
   }
 
+  // src/ui/status-icons.js
+  var SIMKL_STATUS_ICONS = Object.freeze({
+    none: '<path d="M6 4.5h12v15l-6-3.4-6 3.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 8v6m-3-3h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    watching: '<path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="2"/>',
+    plantowatch: '<path d="m12 2.8 2.85 5.78 6.38.93-4.62 4.5 1.09 6.35L12 17.36l-5.7 3 1.09-6.35-4.62-4.5 6.38-.93L12 2.8Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>',
+    completed: '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="m7.3 12.2 3.1 3.1 6.4-6.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    hold: '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.2 8.2v7.6m5.6-7.6v7.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
+    dropped: '<path d="M17 14V2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20v12h-5.2a2 2 0 0 0-2 1.8c-.12 1.3-.4 2.55-.8 3.7-.3.8-1.3 1-1.8.4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+    remove: '<path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    loading: '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3.2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    disconnected: '<path d="M8.5 17.5H18a3.5 3.5 0 0 0 .5-7 6.2 6.2 0 0 0-11.9-1.4A4.3 4.3 0 0 0 8.5 17.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="m9 9 6 6m0-6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    error: '<path d="M12 3.2 22 20.5H2L12 3.2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 9v5m0 3h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
+  });
+  function simklStatusSvg(name) {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + (SIMKL_STATUS_ICONS[name] || SIMKL_STATUS_ICONS.none) + "</svg>";
+  }
+
   // src/ui/watchlist-ui.js
   var TEXT = {
     en: {
@@ -3453,17 +3470,6 @@
     }
   };
   var STATUS_ORDER = ["watching", "plantowatch", "completed", "hold", "dropped"];
-  var ICONS = {
-    none: '<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>',
-    watching: '<path d="M8 5v14l11-7z" fill="currentColor"/>',
-    plantowatch: '<path d="M12 3v18M3 12h18" stroke="currentColor" stroke-width="2" fill="none"/>',
-    completed: '<path d="m5 12 4 4L19 6" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round"/>',
-    hold: '<path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/>',
-    dropped: '<path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.5" fill="none"/>',
-    loading: '<path d="M12 3a9 9 0 1 0 9 9" stroke="currentColor" stroke-width="2" fill="none"/>',
-    error: '<path d="M12 3 22 21H2z" stroke="currentColor" stroke-width="2" fill="none"/>',
-    disconnected: '<path d="M4 4l16 16M9 9a4 4 0 0 1 6 6" stroke="currentColor" stroke-width="2" fill="none"/>'
-  };
   function createWatchlistUI({ Lampa, root = typeof window !== "undefined" ? window : null, watchlist, provider, cardContext, logger = null } = {}) {
     var _a;
     if (!watchlist || !provider || !cardContext) {
@@ -3517,26 +3523,26 @@
     }
     function render(button, status, mode = "ready") {
       if (!(button == null ? void 0 : button.length)) return;
-      let icon = ICONS.none;
+      let icon = SIMKL_STATUS_ICONS.none;
       let text = tr("button");
       let title = tr("menu");
       if (mode === "loading") {
-        icon = ICONS.loading;
+        icon = SIMKL_STATUS_ICONS.loading;
         text = tr("loading");
         title = text;
       } else if (mode === "disconnected") {
-        icon = ICONS.disconnected;
+        icon = SIMKL_STATUS_ICONS.disconnected;
         title = tr("disconnected");
       } else if (mode === "ambiguous") {
-        icon = ICONS.error;
+        icon = SIMKL_STATUS_ICONS.error;
         title = tr("ambiguous");
       } else if (mode === "unknown") {
-        icon = ICONS.error;
+        icon = SIMKL_STATUS_ICONS.error;
         title = tr("unknown");
       } else if (mode === "error") {
-        icon = ICONS.error;
+        icon = SIMKL_STATUS_ICONS.error;
       } else if (status) {
-        icon = ICONS[status] || ICONS.none;
+        icon = SIMKL_STATUS_ICONS[status] || SIMKL_STATUS_ICONS.none;
         text = label(status);
         title = tr("current") + ": " + text;
       }
@@ -3618,7 +3624,7 @@
         const allowed = ((_a2 = provider.capabilities.statuses) == null ? void 0 : _a2[target.collection]) || [];
         const items = STATUS_ORDER.filter((status) => allowed.includes(status)).map((status) => ({
           template: "selectbox_icon",
-          icon: '<svg viewBox="0 0 24 24">' + ICONS[status] + "</svg>",
+          icon: simklStatusSvg(status),
           title: label(status),
           subtitle: current === status ? tr("current") : "",
           selected: current === status,
@@ -3642,7 +3648,7 @@
         if (current) {
           items.push({
             template: "selectbox_icon",
-            icon: '<svg viewBox="0 0 24 24">' + ICONS.dropped + "</svg>",
+            icon: simklStatusSvg("remove"),
             title: tr("remove"),
             onSelect: () => confirmRemove(card, button, current)
           });
@@ -3752,6 +3758,57 @@
     return Object.freeze({ id: "watchlist-ui", start, stop, rememberCatalogResults });
   }
 
+  // src/ui/settings-presentation.js
+  var ACCOUNT_TEXT = {
+    en: {
+      notConnected: "Connect Simkl to check the account plan.",
+      unknown: "The Simkl account plan has not been checked yet.",
+      checking: "Checking the Simkl account plan\u2026",
+      checkingLast: "Checking\u2026 Last known plan: {plan} \xB7 checked: {date}",
+      value: "Plan: {plan} \xB7 checked: {date}",
+      stale: "Could not refresh. Last known plan: {plan} \xB7 checked: {date}",
+      unavailable: "Could not retrieve the Simkl account status."
+    },
+    ru: {
+      notConnected: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u0435 Simkl, \u0447\u0442\u043E\u0431\u044B \u043F\u0440\u043E\u0432\u0435\u0440\u0438\u0442\u044C \u0442\u0430\u0440\u0438\u0444 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430.",
+      unknown: "\u0422\u0430\u0440\u0438\u0444 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430 Simkl \u0435\u0449\u0451 \u043D\u0435 \u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D.",
+      checking: "\u041F\u0440\u043E\u0432\u0435\u0440\u044F\u044E \u0442\u0430\u0440\u0438\u0444 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430 Simkl\u2026",
+      checkingLast: "\u041F\u0440\u043E\u0432\u0435\u0440\u044F\u044E\u2026 \u041F\u043E\u0441\u043B\u0435\u0434\u043D\u0435\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435: {plan} \xB7 \u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D\u043E: {date}",
+      value: "\u0422\u0430\u0440\u0438\u0444: {plan} \xB7 \u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D\u043E: {date}",
+      stale: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0431\u043D\u043E\u0432\u0438\u0442\u044C. \u041F\u043E\u0441\u043B\u0435\u0434\u043D\u0435\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435: {plan} \xB7 \u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D\u043E: {date}",
+      unavailable: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u043B\u0443\u0447\u0438\u0442\u044C \u0441\u0442\u0430\u0442\u0443\u0441 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430 Simkl."
+    }
+  };
+  var SETTINGS_COMPONENT_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M7.2 7.1A7 7 0 0 1 19 8.5l1.1 1.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.1 5.8v3.9h-3.8" fill="none" stroke="#FFBF00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.8 16.9A7 7 0 0 1 5 15.5l-1.1-1.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.9 18.2v-3.9h3.8" fill="none" stroke="#FFBF00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.7 11h6.6M8.7 13.5h4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  function settingsComponentName(version, baseName = "Lampa Sync") {
+    const current = String(version || "").trim();
+    return current ? `${baseName} \xB7 ${current}` : baseName;
+  }
+  function accountStatusDescription({
+    accountStatus = null,
+    connected = false,
+    loading = false,
+    error = false,
+    language = "en",
+    formatDate = (value) => String(value || "")
+  } = {}) {
+    const text = ACCOUNT_TEXT[language === "ru" ? "ru" : "en"];
+    if (!connected) return text.notConnected;
+    const plan = String((accountStatus == null ? void 0 : accountStatus.plan) || "").toUpperCase();
+    const dateValue = String((accountStatus == null ? void 0 : accountStatus.checked_at) || "");
+    const date = dateValue ? String(formatDate(dateValue) || dateValue) : "";
+    const validPlan = ["FREE", "PRO", "VIP"].includes(plan);
+    const lastKnown = validPlan && date ? { plan, date } : null;
+    if (loading) {
+      return lastKnown ? text.checkingLast.replace("{plan}", lastKnown.plan).replace("{date}", lastKnown.date) : text.checking;
+    }
+    if (error) {
+      return lastKnown ? text.stale.replace("{plan}", lastKnown.plan).replace("{date}", lastKnown.date) : text.unavailable;
+    }
+    if (!lastKnown) return text.unknown;
+    return text.value.replace("{plan}", lastKnown.plan).replace("{date}", lastKnown.date);
+  }
+
   // src/ui/settings-ui.js
   var TEXT2 = {
     en: {
@@ -3765,7 +3822,7 @@
       remember: "Remember authorization",
       rememberDesc: "Store the rotating refresh token locally. Access tokens stay in memory.",
       disconnect: "Disconnect Simkl",
-      account: "Simkl account",
+      account: "Simkl subscription",
       accountMissing: "Not connected",
       refreshAccount: "Refresh account status",
       scrobble: "Playback scrobbling",
@@ -3800,10 +3857,7 @@
       uploaded: "Uploaded to Simkl: ",
       expired: "The device code expired. Start again.",
       denied: "Authorization was denied.",
-      authCancelled: "Authorization cancelled.",
-      accountFree: "Free",
-      accountPro: "PRO",
-      accountVip: "VIP"
+      authCancelled: "Authorization cancelled."
     },
     ru: {
       component: "Lampa Sync",
@@ -3816,7 +3870,7 @@
       remember: "\u0417\u0430\u043F\u043E\u043C\u0438\u043D\u0430\u0442\u044C \u0430\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u044E",
       rememberDesc: "\u0425\u0440\u0430\u043D\u0438\u0442\u044C \u043B\u043E\u043A\u0430\u043B\u044C\u043D\u043E \u043E\u0431\u043D\u043E\u0432\u043B\u044F\u0435\u043C\u044B\u0439 refresh token. Access token \u043E\u0441\u0442\u0430\u0451\u0442\u0441\u044F \u0432 \u043F\u0430\u043C\u044F\u0442\u0438.",
       disconnect: "\u041E\u0442\u043A\u043B\u044E\u0447\u0438\u0442\u044C Simkl",
-      account: "\u0410\u043A\u043A\u0430\u0443\u043D\u0442 Simkl",
+      account: "\u041F\u043E\u0434\u043F\u0438\u0441\u043A\u0430 Simkl",
       accountMissing: "\u041D\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D",
       refreshAccount: "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C \u0441\u0442\u0430\u0442\u0443\u0441 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430",
       scrobble: "\u041E\u0442\u043F\u0440\u0430\u0432\u043B\u044F\u0442\u044C \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440 \u0432 Simkl",
@@ -3851,10 +3905,7 @@
       uploaded: "\u041E\u0442\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u043E \u0432 Simkl: ",
       expired: "\u0421\u0440\u043E\u043A \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u044F \u043A\u043E\u0434\u0430 \u0438\u0441\u0442\u0451\u043A. \u041D\u0430\u0447\u043D\u0438 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u0437\u0430\u043D\u043E\u0432\u043E.",
       denied: "\u0410\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u044F \u043E\u0442\u043A\u043B\u043E\u043D\u0435\u043D\u0430.",
-      authCancelled: "\u0410\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u044F \u043E\u0442\u043C\u0435\u043D\u0435\u043D\u0430.",
-      accountFree: "Free",
-      accountPro: "PRO",
-      accountVip: "VIP"
+      authCancelled: "\u0410\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u044F \u043E\u0442\u043C\u0435\u043D\u0435\u043D\u0430."
     }
   };
   var COMPONENT = "lampa_sync_settings";
@@ -3874,7 +3925,9 @@
     const $ = root.jQuery || root.$;
     let started = false;
     let clientIdValue = null;
-    let accountValue = null;
+    let accountItem = null;
+    let accountStatusLoading = false;
+    let accountStatusError = false;
     let authCancelled = false;
     let authModalOpen = false;
     let activeModalContent = null;
@@ -3900,13 +3953,28 @@
       var _a;
       (_a = logger == null ? void 0 : logger[level]) == null ? void 0 : _a.call(logger, "settings." + event, details);
     }
-    function displayPlan(account) {
-      if (!account) return t("accountMissing");
-      const plan = String(account.plan || "").toLowerCase();
-      if (plan === "pro") return t("accountPro");
-      if (plan === "vip") return t("accountVip");
-      if (plan === "free") return t("accountFree");
-      return plan || t("accountMissing");
+    function formatCheckedAt(value) {
+      var _a, _b;
+      const date = new Date(value);
+      if (!Number.isFinite(date.getTime())) return String(value || "");
+      try {
+        const parsed = (_b = (_a = Lampa.Utils) == null ? void 0 : _a.parseTime) == null ? void 0 : _b.call(_a, date.getTime());
+        if (parsed == null ? void 0 : parsed.briefly) return parsed.briefly;
+      } catch {
+      }
+      return date.toLocaleString();
+    }
+    function accountDescription() {
+      var _a, _b, _c;
+      const state = (_a = getRuntime()) == null ? void 0 : _a.getState();
+      return accountStatusDescription({
+        accountStatus: state == null ? void 0 : state.accountStatus,
+        connected: Boolean(state == null ? void 0 : state.connected),
+        loading: accountStatusLoading,
+        error: accountStatusError,
+        language: String(((_c = (_b = Lampa.Storage) == null ? void 0 : _b.get) == null ? void 0 : _c.call(_b, "language", "en")) || "en").toLowerCase().split(/[-_]/)[0],
+        formatDate: formatCheckedAt
+      });
     }
     function renderClientId(item) {
       var _a, _b;
@@ -3921,15 +3989,13 @@
     }
     function renderAccount(item) {
       var _a;
-      if (!$ || !(item == null ? void 0 : item.append)) return;
-      accountValue = $('<div class="settings-param__value"></div>');
-      const state = (_a = getRuntime()) == null ? void 0 : _a.getState();
-      accountValue.text(displayPlan(state == null ? void 0 : state.accountStatus));
-      item.append(accountValue);
+      if (!$ || !(item == null ? void 0 : item.find)) return;
+      accountItem = item;
+      (_a = item.removeClass) == null ? void 0 : _a.call(item, "selector");
+      item.find(".settings-param__descr").text(accountDescription());
     }
     function updateAccount() {
-      var _a, _b, _c;
-      (_c = accountValue == null ? void 0 : accountValue.text) == null ? void 0 : _c.call(accountValue, displayPlan((_b = (_a = getRuntime()) == null ? void 0 : _a.getState()) == null ? void 0 : _b.accountStatus));
+      if (accountItem == null ? void 0 : accountItem.length) accountItem.find(".settings-param__descr").text(accountDescription());
     }
     function editClientId() {
       var _a, _b, _c;
@@ -4034,7 +4100,11 @@
         });
         if (authCancelled) return;
         closeAuthModal();
-        await runtime.refreshAccountStatus();
+        try {
+          await runtime.refreshAccountStatus();
+        } catch (accountError) {
+          notify(t("accountRefreshFailed") + String((accountError == null ? void 0 : accountError.message) || accountError).slice(0, 180));
+        }
         updateAccount();
         notify(t("connected"));
         await runtime.retryWatchlistSync();
@@ -4054,10 +4124,16 @@
     async function refreshAccount() {
       try {
         await getRuntime().refreshAccountStatus();
-        updateAccount();
       } catch (error) {
         notify(t("accountRefreshFailed") + String((error == null ? void 0 : error.message) || error).slice(0, 180));
+      } finally {
+        updateAccount();
       }
+    }
+    function setAccountStatusState(state = {}) {
+      accountStatusLoading = state.loading === true;
+      accountStatusError = state.error === true;
+      updateAccount();
     }
     async function manualSync() {
       try {
@@ -4118,7 +4194,7 @@
       });
     }
     function start() {
-      var _a, _b, _c;
+      var _a, _b, _c, _d;
       if (started) return true;
       const settings = Lampa == null ? void 0 : Lampa.SettingsApi;
       if (!settings || typeof settings.addComponent !== "function" || typeof settings.addParam !== "function") {
@@ -4132,7 +4208,11 @@
       started = true;
       try {
         (_c = settings.removeComponent) == null ? void 0 : _c.call(settings, COMPONENT);
-        settings.addComponent({ component: COMPONENT, name: t("component"), icon: "" });
+        settings.addComponent({
+          component: COMPONENT,
+          name: settingsComponentName((_d = getRuntime()) == null ? void 0 : _d.version, t("component")),
+          icon: SETTINGS_COMPONENT_ICON
+        });
         settings.addParam({
           component: COMPONENT,
           param: { name: "lampa_sync_client_id", type: "button" },
@@ -4154,6 +4234,7 @@
         }, { default: false });
         addParam("lampa_sync_disconnect", "button", t("disconnect"), "", () => {
           getRuntime().disconnect();
+          setAccountStatusState({ loading: false, error: false });
           updateAccount();
           notify(t("accountMissing"));
         });
@@ -4189,9 +4270,10 @@
         (_b = (_a = Lampa.SettingsApi).removeComponent) == null ? void 0 : _b.call(_a, COMPONENT);
       } catch {
       }
+      accountItem = null;
       started = false;
     }
-    return Object.freeze({ id: "settings-ui", start, stop, available: true });
+    return Object.freeze({ id: "settings-ui", start, stop, updateAccount, setAccountStatusState, available: true });
   }
 
   // src/sync/sync-engine.js
@@ -4341,23 +4423,35 @@
     let migrationReport = null;
     let authRestoreState = "not-attempted";
     async function refreshAccountStatus() {
-      if (!auth.isConnected()) return null;
-      const data = await provider.request("GET", "/users/settings", null, {
-        cacheKey: null,
-        cacheTtlMs: 0,
-        retryReadOnce: true
-      });
-      const account = data == null ? void 0 : data.account;
-      const accountId = Number(account == null ? void 0 : account.id);
-      const plan = String((account == null ? void 0 : account.type) || "").toLowerCase();
-      if (!Number.isFinite(accountId) || accountId <= 0 || !["free", "pro", "vip"].includes(plan)) {
-        throw new Error("Simkl returned an invalid account settings response");
+      var _a2, _b, _c, _d;
+      if (!auth.isConnected()) {
+        (_a2 = settingsUI == null ? void 0 : settingsUI.setAccountStatusState) == null ? void 0 : _a2.call(settingsUI, { loading: false, error: false });
+        return null;
       }
-      return auth.setAccountStatus({
-        account_id: accountId,
-        plan,
-        checked_at: (/* @__PURE__ */ new Date()).toISOString()
-      });
+      (_b = settingsUI == null ? void 0 : settingsUI.setAccountStatusState) == null ? void 0 : _b.call(settingsUI, { loading: true, error: false });
+      try {
+        const data = await provider.request("GET", "/users/settings", null, {
+          cacheKey: null,
+          cacheTtlMs: 0,
+          retryReadOnce: true
+        });
+        const account = data == null ? void 0 : data.account;
+        const accountId = Number(account == null ? void 0 : account.id);
+        const plan = String((account == null ? void 0 : account.type) || "").toLowerCase();
+        if (!Number.isFinite(accountId) || accountId <= 0 || !["free", "pro", "vip"].includes(plan)) {
+          throw new Error("Simkl returned an invalid account settings response");
+        }
+        const status = auth.setAccountStatus({
+          account_id: accountId,
+          plan,
+          checked_at: (/* @__PURE__ */ new Date()).toISOString()
+        });
+        (_c = settingsUI == null ? void 0 : settingsUI.setAccountStatusState) == null ? void 0 : _c.call(settingsUI, { loading: false, error: false });
+        return status;
+      } catch (error) {
+        (_d = settingsUI == null ? void 0 : settingsUI.setAccountStatusState) == null ? void 0 : _d.call(settingsUI, { loading: false, error: true });
+        throw error;
+      }
     }
     const api = Object.freeze({
       name: "Lampa Sync",
@@ -4410,8 +4504,10 @@
         auth.cancelDeviceAuthorization();
       },
       async exchangeDeviceCode(deviceCode) {
+        var _a2;
         await auth.exchangeDeviceCode(deviceCode);
         await refreshAccountStatus();
+        (_a2 = settingsUI == null ? void 0 : settingsUI.updateAccount) == null ? void 0 : _a2.call(settingsUI);
         return api.getState();
       },
       refreshAccountStatus,
@@ -4434,7 +4530,7 @@
       logger: runtimeLogger
     });
     async function start() {
-      var _a2, _b;
+      var _a2, _b, _c, _d;
       if (started) return api.getState();
       startupState = "registering-settings";
       try {
@@ -4486,12 +4582,14 @@
         }
       } catch (error) {
         authRestoreState = "restore-failed";
+        (_c = settingsUI == null ? void 0 : settingsUI.setAccountStatusState) == null ? void 0 : _c.call(settingsUI, { loading: false, error: auth.isConnected() });
         runtimeLogger.warn("auth_restore_failed", {
           status: Number(error == null ? void 0 : error.status) || 0,
           code: String((error == null ? void 0 : error.apiCode) || (error == null ? void 0 : error.code) || ""),
           message: String((error == null ? void 0 : error.message) || "unknown").slice(0, 180)
         });
       }
+      (_d = settingsUI == null ? void 0 : settingsUI.updateAccount) == null ? void 0 : _d.call(settingsUI);
       await syncEngine.start({
         Lampa,
         storage,
