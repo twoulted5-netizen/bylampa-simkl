@@ -2,7 +2,7 @@
 
 A single Lampa plugin integrating Simkl AUTH V2, playback scrobbling and bidirectional Watchlist synchronization with Lampa Watch Later.
 
-**Status:** 0.1.0-alpha.1 — private single-user alpha. The plugin is published on GitHub Pages; real-device Lampa validation is not yet complete.
+**Status:** 0.1.0-alpha.2 — private single-user alpha. The plugin is published on GitHub Pages; real-device Lampa validation is not yet complete.
 
 ## Scope
 
@@ -31,7 +31,7 @@ Requirements: Node.js 22+ and npm.
     npm ci
     npm run check
 
-npm run check runs 55+ unit/contract/regression tests, builds dist/Lampa-Sync.js, checks bundle syntax and verifies the Lampa metadata header version against Runtime/package version.
+npm run check runs the unit/contract/regression suite, builds dist/Lampa-Sync.js, checks bundle syntax and verifies package.json as the single source for Runtime, Simkl app-version and plugin metadata.
 
 History extraction is retained only as a developer utility under tools/history-extractor.dev.js. It is not included in the installable bundle or Pages publication.
 

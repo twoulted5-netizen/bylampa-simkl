@@ -2,7 +2,7 @@
 
 Единый плагин Lampa: Simkl AUTH V2, scrobbling воспроизведения и двусторонняя синхронизация статусов с Lampa Watch Later.
 
-**Статус:** 0.1.0-alpha.1 — закрытая alpha для одного пользователя. Плагин опубликован в GitHub Pages; проверка на реальном Lampa ещё не завершена.
+**Статус:** 0.1.0-alpha.2 — закрытая alpha для одного пользователя. Плагин опубликован в GitHub Pages; проверка на реальном Lampa ещё не завершена.
 
 ## Состав
 
@@ -31,7 +31,7 @@ https://twoulted5-netizen.github.io/lampa-sync/Lampa-Sync.js
     npm ci
     npm run check
 
-npm run check выполняет более 55 unit/contract/regression тестов, собирает dist/Lampa-Sync.js, проверяет синтаксис bundle и совпадение версии в plugin header, Runtime и package.
+npm run check выполняет unit/contract/regression тесты, собирает dist/Lampa-Sync.js, проверяет синтаксис bundle и использует package.json как единый источник версии для Runtime, Simkl app-version и метаданных плагина.
 
 Экспорт истории сохранён только как инструмент разработчика: tools/history-extractor.dev.js. Он не входит в устанавливаемый bundle и не публикуется через Pages.
 
