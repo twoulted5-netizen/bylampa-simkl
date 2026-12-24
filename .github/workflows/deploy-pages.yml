@@ -113,7 +113,7 @@ jobs:
 
           node --check /tmp/published-Lampa-Sync.js
           grep -Fq '@name Lampa Sync' /tmp/published-Lampa-Sync.js
-          grep -Fq '@version 3.0.0-alpha.1' /tmp/published-Lampa-Sync.js
+          grep -Fq '@version 0.1.0-alpha.1' /tmp/published-Lampa-Sync.js
 
           echo "Verified: ${published_url}"
           echo "Content-Type: ${content_type}"
