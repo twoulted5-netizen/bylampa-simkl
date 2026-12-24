@@ -1,12 +1,12 @@
 /*
  * @name Lampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек Lampa.
- * @version 0.4.22
+ * @version 0.4.23
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.22';
+    var VERSION = '0.4.23';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -1171,7 +1171,7 @@ function currentSimklAccountId() {
         if (String(cache.account_id || '') === accountId) return false;
 
         var previousAccountId = cache.account_id || '';
-        ['shows', 'movies', 'anime', 'tv_shows', 'activity_tv_shows', 'activity_movies', 'activity_anime', 'remote_activity_snapshot'].forEach(function (key) {
+        ['shows', 'movies', 'anime', 'tv_shows', 'activity_tv_shows', 'activity_movies', 'activity_anime', 'remote_activity_snapshot', 'legacy_remote_watchlist_migrated_account_id'].forEach(function (key) {
             delete cache[key];
         });
         cache.account_id = accountId;
@@ -1893,11 +1893,25 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
     function findSimklFavoriteCardByLink(link, cards, expectedMedia) {
         if (!isObject(link)) return null;
         var source = Array.isArray(cards) ? cards : favoriteCards();
-        for (var i = 0; i < source.length; i++) {
-            var card = source[i];
-            if (simklFavoriteLinkMatchesCard(card, link, expectedMedia)) return card;
+        var linkedId = String(link.lampa_id === null || typeof link.lampa_id === 'undefined' ? '' : link.lampa_id);
+        if (!linkedId) return null;
+        var linkedCollection = String(link.lampa_collection || '');
+        var exact = source.filter(function (card) {
+            if (!card || String(card.id) !== linkedId) return false;
+            var localCollection = lampaFavoriteCollection(card);
+            return !linkedCollection || !localCollection || linkedCollection === localCollection;
+        });
+        // Reverse removal is allowed only for the persisted local identity. A
+        // same-ID card in another Movie/TV namespace must never be selected.
+        if (linkedCollection && source.some(function (card) {
+            return card && String(card.id) === linkedId && lampaFavoriteCollection(card) &&
+                lampaFavoriteCollection(card) !== linkedCollection;
+        })) {
+            exact = exact.filter(function (card) {
+                return lampaFavoriteCollection(card) === linkedCollection;
+            });
         }
-        return null;
+        return exact.length === 1 ? exact[0] : null;
     }
 
 
@@ -2908,18 +2922,40 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
     function remoteWatchlistCache() {
         var accountId = currentSimklAccountId();
         if (!accountId) throw new Error(tr('favorites_sync_account_unavailable'));
-        var cache = Lampa.Storage.get(REMOTE_WATCHLIST_SYNC_CACHE_KEY, {});
+        ensureSimklWatchlistCacheAccount();
+        var cache = simklWatchlistCache();
         if (!isObject(cache) || String(cache.account_id || '') !== accountId) {
-            cache = {
-                account_id: accountId,
-                remote_activity_snapshot: null,
-                shows: [],
-                movies: [],
-                anime: []
-            };
-            Lampa.Storage.set(REMOTE_WATCHLIST_SYNC_CACHE_KEY, cache);
+            cache = { account_id: accountId };
+            Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
             logEvent('INFO', 'favorites.remote_cache_initialized', { account_id: accountId });
         }
+
+        // The remote cache was a duplicate of the per-card cache in <=0.4.22.
+        // Import it once only for the active account, then use the canonical key.
+        if (cache.legacy_remote_watchlist_migrated_account_id !== accountId) {
+            var legacy = Lampa.Storage.get(REMOTE_WATCHLIST_SYNC_CACHE_KEY, {});
+            if (isObject(legacy) && String(legacy.account_id || '') === accountId) {
+                REMOTE_WATCHLIST_TYPES.forEach(function (type) {
+                    if (!Array.isArray(cache[type]) && Array.isArray(legacy[type])) cache[type] = legacy[type];
+                    var snapshotKey = simklWatchlistSnapshotKey(type);
+                    if (!isObject(cache[snapshotKey]) && isObject(legacy[snapshotKey])) {
+                        cache[snapshotKey] = legacy[snapshotKey];
+                    }
+                });
+                if (!isObject(cache.remote_activity_snapshot) && isObject(legacy.remote_activity_snapshot)) {
+                    cache.remote_activity_snapshot = legacy.remote_activity_snapshot;
+                }
+                if (Lampa.Storage && typeof Lampa.Storage.remove === 'function') {
+                    try { Lampa.Storage.remove(REMOTE_WATCHLIST_SYNC_CACHE_KEY); }
+                    catch (error) { /* The legacy key is inert after the migration marker is saved. */ }
+                }
+            }
+            cache.legacy_remote_watchlist_migrated_account_id = accountId;
+            Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
+        }
+        if (!Array.isArray(cache.shows)) cache.shows = [];
+        if (!Array.isArray(cache.movies)) cache.movies = [];
+        if (!Array.isArray(cache.anime)) cache.anime = [];
         return cache;
     }
 
@@ -3055,24 +3091,20 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
             throw new Error('Cannot save the initial Simkl cache without an activities snapshot.');
         }
         var cache = remoteWatchlistCache();
-        var legacy = simklWatchlistCache();
         cache.remote_activity_snapshot = JSON.parse(JSON.stringify(activities));
         REMOTE_WATCHLIST_TYPES.forEach(function (type) {
             var items = Array.isArray(library && library[type]) ? library[type] : [];
             var block = simklWatchlistBlock(type);
             var snapshot = activities && isObject(activities[block]) ? activities[block] : {};
             cache[type] = items;
-            legacy[type] = items;
             cache[simklWatchlistSnapshotKey(type)] = snapshot;
-            legacy[simklWatchlistSnapshotKey(type)] = snapshot;
             var state = watchlistSyncState[type] || { items: null, syncedAt: 0, promise: null };
             state.items = items;
             state.syncedAt = Date.now();
             state.promise = null;
             watchlistSyncState[type] = state;
         });
-        Lampa.Storage.set(REMOTE_WATCHLIST_SYNC_CACHE_KEY, cache);
-        Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, legacy);
+        Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
         logEvent('INFO', 'favorites.initial_sync_cache_saved', {
             global_all: activities.all,
             counts: {
@@ -3098,13 +3130,7 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
             state.promise = null;
             watchlistSyncState[type] = state;
         });
-        Lampa.Storage.set(REMOTE_WATCHLIST_SYNC_CACHE_KEY, latest);
-        var legacy = simklWatchlistCache();
-        REMOTE_WATCHLIST_TYPES.forEach(function (type) {
-            legacy[type] = latest[type];
-            legacy[simklWatchlistSnapshotKey(type)] = latest[simklWatchlistSnapshotKey(type)];
-        });
-        Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, legacy);
+        Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, latest);
     }
 
 
@@ -3356,42 +3382,64 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         var cards = favoriteCards();
         var linkKeys = Object.keys(state.links);
 
-        linkKeys.forEach(function (key) {
-            var link = state.links[key];
-            if (!remoteLinkCollectionMatches(key, link, collection)) return;
-            var currentEntry = findRemoteEntryForLink(link, items, collection);
-            if (currentEntry && currentEntry.status === 'plantowatch') return;
+        var removeLinks = linkKeys.reduce(function (promise, key) {
+            return promise.then(function () {
+                var link = state.links[key];
+                if (!remoteLinkCollectionMatches(key, link, collection)) return;
+                var currentEntry = findRemoteEntryForLink(link, items, collection);
+                if (currentEntry && currentEntry.status === 'plantowatch') return;
 
-            var linkedCard = findSimklFavoriteCardByLink(link, cards, currentEntry && simklFavoriteMedia(currentEntry));
-            if (linkedCard) {
-                try {
-                    favoriteMutation('remove', linkedCard);
+                var linkedCard = findSimklFavoriteCardByLink(link, cards, currentEntry && simklFavoriteMedia(currentEntry));
+                if (!linkedCard) {
+                    var sameId = cards.some(function (card) {
+                        return card && String(card.id) === String(link.lampa_id);
+                    });
+                    if (sameId) {
+                        summary.failed++;
+                        remoteWatchlistSyncState.pending = true;
+                        logEvent('WARN', 'favorites.remote_lampa_remove_ambiguous', {
+                            collection: collection,
+                            ids: copySimklIds(link.ids || {}),
+                            lampa_id: link.lampa_id,
+                            lampa_collection: link.lampa_collection || ''
+                        });
+                        return;
+                    }
+                    // The exact linked card is already absent; only the stale
+                    // link is safe to discard.
+                    delete state.links[key];
+                    return;
+                }
+
+                return favoriteMutationConfirmed('remove', linkedCard).then(function () {
                     summary.removed++;
+                    delete state.links[key];
                     logEvent('INFO', 'favorites.remote_plan_to_watch_removed', {
                         collection: collection,
                         ids: copySimklIds(link.ids || {}),
                         lampa_id: linkedCard.id,
-                        reason: currentEntry ? 'status_changed' : 'removed_from_simkl'
+                        reason: currentEntry ? 'status_changed' : 'removed_from_simkl',
+                        confirmation: 'favorite_state_changed_or_local_readback'
                     });
-                }
-                catch (error) {
+                }).catch(function (error) {
                     summary.failed++;
-                    logEvent('WARN', 'favorites.remote_lampa_remove_failed', {
+                    remoteWatchlistSyncState.pending = true;
+                    logEvent('WARN', 'favorites.remote_lampa_remove_unconfirmed', {
                         collection: collection,
                         ids: copySimklIds(link.ids || {}),
-                        message: cleanString(error && error.message || error, 180)
+                        lampa_id: linkedCard.id,
+                        error: errorDetails(error),
+                        retryable: true
                     });
-                    return;
-                }
-            }
-            delete state.links[key];
-        });
+                });
+            });
+        }, Promise.resolve());
 
         var planItems = (Array.isArray(items) ? items : []).filter(function (entry) {
             return entry && entry.status === 'plantowatch' && simklFavoriteMedia(entry);
         });
 
-        return planItems.reduce(function (promise, entry) {
+        return removeLinks.then(function () { return planItems.reduce(function (promise, entry) {
             return promise.then(function () {
                 if (remoteWatchlistPlaybackActive()) {
                     summary.failed++;
@@ -3557,7 +3605,7 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                     });
                 });
             });
-        }, Promise.resolve());
+        }, Promise.resolve()); });
     }
 
 
@@ -3713,13 +3761,7 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                     var block = simklWatchlistBlock(type);
                     cache[simklWatchlistSnapshotKey(type)] = activities[block] || {};
                 });
-                Lampa.Storage.set(REMOTE_WATCHLIST_SYNC_CACHE_KEY, cache);
-                var legacyCache = simklWatchlistCache();
-                REMOTE_WATCHLIST_TYPES.forEach(function (type) {
-                    var block = simklWatchlistBlock(type);
-                    legacyCache[simklWatchlistSnapshotKey(type)] = activities[block] || {};
-                });
-                Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, legacyCache);
+                Lampa.Storage.set(SIMKL_WATCHLIST_CACHE_KEY, cache);
                 logEvent('DEBUG', 'favorites.remote_activity_snapshot_advanced', {
                     account_id: accountId,
                     reason: 'no_watchlist_bucket_changed'
