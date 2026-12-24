@@ -1,3 +1,5 @@
+import { LAMPA_SYNC_VERSION } from '../version.js';
+
 function parseRetryAfter(response) {
   const header = response.headers?.get?.('retry-after');
   if (!header) return null;
@@ -47,7 +49,7 @@ export function createHttpTransport({
     }
   }
 
-  function apiRequest({ method, path, body = null, accessToken, clientId, appName = 'lampa-sync', appVersion = '0.1.0-alpha.1' }) {
+  function apiRequest({ method, path, body = null, accessToken, clientId, appName = 'lampa-sync', appVersion = LAMPA_SYNC_VERSION }) {
     if (!clientId) throw new Error('Simkl AUTH V2 Client ID is not configured');
     if (!accessToken) throw new Error('Simkl access token is unavailable');
 

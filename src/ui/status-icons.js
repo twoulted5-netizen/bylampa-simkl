@@ -1,4 +1,4 @@
-// Simkl's status metaphors: eye, star, check, pause and thumbs-down.
+// Simkl status metaphors: eye, bookmark, check, pause and thumbs-down.
 // Keep a single line style so the icons remain legible in Lampa's themes.
 export const SIMKL_STATUS_ICONS = Object.freeze({
   none:
@@ -8,7 +8,7 @@ export const SIMKL_STATUS_ICONS = Object.freeze({
     '<path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>' +
     '<circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="2"/>',
   plantowatch:
-    '<path d="m12 2.8 2.85 5.78 6.38.93-4.62 4.5 1.09 6.35L12 17.36l-5.7 3 1.09-6.35-4.62-4.5 6.38-.93L12 2.8Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>',
+    '<path d="M6.2 3.25h11.6v17.5L12 17.2l-5.8 3.55V3.25Z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
   completed:
     '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>' +
     '<path d="m7.3 12.2 3.1 3.1 6.4-6.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',

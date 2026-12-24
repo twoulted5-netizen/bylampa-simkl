@@ -1,7 +1,7 @@
 /*
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
- * @version 0.1.0-alpha.1
+ * @version 0.1.0-alpha.2
  */
 (() => {
   // src/runtime/logger.js
@@ -253,6 +253,27 @@
     return { state: "merged", oldRemoved: removed };
   }
 
+  // package.json
+  var package_default = {
+    name: "lampa-sync",
+    version: "0.1.0-alpha.2",
+    private: true,
+    description: "Modular Lampa client with provider adapters and synchronization modules",
+    type: "module",
+    scripts: {
+      build: "node scripts/build.mjs",
+      test: "node --test tests/*.test.js",
+      check: "npm test && npm run build && node --check dist/Lampa-Sync.js && node scripts/check-bundle.mjs",
+      "release:alpha": "npm version prerelease --preid=alpha --no-git-tag-version"
+    },
+    devDependencies: {
+      esbuild: "^0.28.2"
+    }
+  };
+
+  // src/version.js
+  var LAMPA_SYNC_VERSION = package_default.version;
+
   // src/infrastructure/http-transport.js
   function parseRetryAfter(response) {
     var _a, _b;
@@ -304,7 +325,7 @@
         if (timeout !== null) clearTimeout(timeout);
       }
     }
-    function apiRequest({ method, path, body = null, accessToken, clientId, appName = "lampa-sync", appVersion = "0.1.0-alpha.1" }) {
+    function apiRequest({ method, path, body = null, accessToken, clientId, appName = "lampa-sync", appVersion = LAMPA_SYNC_VERSION }) {
       if (!clientId) throw new Error("Simkl AUTH V2 Client ID is not configured");
       if (!accessToken) throw new Error("Simkl access token is unavailable");
       const url = new URL(String(path || ""), baseUrl.replace(/\/$/, "") + "/");
@@ -3403,7 +3424,7 @@
   var SIMKL_STATUS_ICONS = Object.freeze({
     none: '<path d="M6 4.5h12v15l-6-3.4-6 3.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 8v6m-3-3h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
     watching: '<path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="2"/>',
-    plantowatch: '<path d="m12 2.8 2.85 5.78 6.38.93-4.62 4.5 1.09 6.35L12 17.36l-5.7 3 1.09-6.35-4.62-4.5 6.38-.93L12 2.8Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>',
+    plantowatch: '<path d="M6.2 3.25h11.6v17.5L12 17.2l-5.8 3.55V3.25Z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
     completed: '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="m7.3 12.2 3.1 3.1 6.4-6.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
     hold: '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.2 8.2v7.6m5.6-7.6v7.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
     dropped: '<path d="M17 14V2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20v12h-5.2a2 2 0 0 0-2 1.8c-.12 1.3-.4 2.55-.8 3.7-.3.8-1.3 1-1.8.4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
@@ -3779,7 +3800,7 @@
       unavailable: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u043B\u0443\u0447\u0438\u0442\u044C \u0441\u0442\u0430\u0442\u0443\u0441 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430 Simkl."
     }
   };
-  var SETTINGS_COMPONENT_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M7.2 7.1A7 7 0 0 1 19 8.5l1.1 1.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.1 5.8v3.9h-3.8" fill="none" stroke="#FFBF00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.8 16.9A7 7 0 0 1 5 15.5l-1.1-1.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.9 18.2v-3.9h3.8" fill="none" stroke="#FFBF00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.7 11h6.6M8.7 13.5h4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  var SETTINGS_COMPONENT_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M7.2 7.1A7 7 0 0 1 19 8.5l1.1 1.2" fill="none" stroke="#FFBF00" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.1 5.8v3.9h-3.8" fill="none" stroke="#FFBF00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.8 16.9A7 7 0 0 1 5 15.5l-1.1-1.2" fill="none" stroke="#FFBF00" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.9 18.2v-3.9h3.8" fill="none" stroke="#FFBF00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.7 11h6.6M8.7 13.5h4.2" fill="none" stroke="#FFBF00" stroke-width="1.6" stroke-linecap="round"/></svg>';
   function settingsComponentName(version, baseName = "Lampa Sync") {
     const current = String(version || "").trim();
     return current ? `${baseName} \xB7 ${current}` : baseName;
@@ -4359,7 +4380,6 @@
   }
 
   // src/runtime/create-runtime.js
-  var LAMPA_SYNC_VERSION = "0.1.0-alpha.1";
   var CRITICAL_MIGRATIONS = /* @__PURE__ */ new Set([
     "simkl-client-id",
     "remember-auth",
