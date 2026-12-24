@@ -856,6 +856,50 @@ function simklWatchlistTarget(card, allowRebasedIdentity) {
     }
 
 
+function restoreFullCardPosterFromFavorites(card, favorites) {
+        if (!isObject(card) || cleanString(card.poster_path || '', 500)) return null;
+        var sourceCards = Array.isArray(favorites) ? favorites : [];
+        var targetCollection = lampaFavoriteCollection(card);
+        var targetIds = cardIds(card);
+        var matches = [];
+
+        // Some full-detail responses include IMDb separately from external_ids/ids.
+        if (card.imdb_id && !targetIds.imdb) targetIds.imdb = card.imdb_id;
+        if (card.tvdb_id && !targetIds.tvdb) targetIds.tvdb = card.tvdb_id;
+        if (card.external_ids && card.external_ids.imdb_id && !targetIds.imdb) targetIds.imdb = card.external_ids.imdb_id;
+        if (card.external_ids && card.external_ids.tvdb_id && !targetIds.tvdb) targetIds.tvdb = card.external_ids.tvdb_id;
+
+        sourceCards.forEach(function (candidate) {
+            if (!isObject(candidate) || !cleanString(candidate.poster_path || '', 500)) return;
+            var candidateCollection = lampaFavoriteCollection(candidate);
+            if (!targetCollection || !candidateCollection || targetCollection !== candidateCollection) return;
+
+            var candidateIds = cardIds(candidate);
+            var sameTmdbId = Boolean(targetIds.tmdb && candidateIds.tmdb &&
+                String(targetIds.tmdb) === String(candidateIds.tmdb));
+            var sameLampaId = card.id !== null && typeof card.id !== 'undefined' &&
+                candidate.id !== null && typeof candidate.id !== 'undefined' &&
+                String(card.id) === String(candidate.id);
+            var sameExternalId = simklExternalIdMatchesCard(targetIds, candidate);
+
+            if (sameTmdbId || sameLampaId || sameExternalId) matches.push(candidate);
+        });
+
+        if (matches.length !== 1) return null;
+        var source = matches[0];
+        card.poster_path = cleanString(source.poster_path || '', 500);
+        if (!cleanString(card.backdrop_path || '', 500) && cleanString(source.backdrop_path || '', 500)) {
+            card.backdrop_path = cleanString(source.backdrop_path, 500);
+        }
+
+        return {
+            source_id: source.id,
+            poster_path: card.poster_path,
+            collection: targetCollection
+        };
+    }
+
+
 function simklWatchlistBlock(type) {
         return type === 'shows' ? 'tv_shows' : type;
     }
@@ -5312,6 +5356,30 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         Lampa.Listener.follow('full', function (event) {
             if (!event) return;
 
+            // Lampa emits full:start after Api.full() and before building Start.
+            // Restore a missing detail poster from the already-saved Watch Later
+            // card so Start receives poster_path and does not overwrite img with
+            // the broken-image placeholder. No extra TMDB/Simkl request is made.
+            if (event.type === 'start') {
+                try {
+                    var fullMovie = event.data && event.data.movie;
+                    if (fullMovie && !cleanString(fullMovie.poster_path || '', 500)) {
+                        var restoredPoster = restoreFullCardPosterFromFavorites(fullMovie, favoriteCards());
+                        logEvent(restoredPoster ? 'INFO' : 'DEBUG',
+                            restoredPoster ? 'full.poster_restored_from_watch_later' : 'full.poster_restore_not_found', {
+                                lampa_id: fullMovie.id,
+                                title: cleanString(fullMovie.title || fullMovie.name || '', 160),
+                                collection: lampaFavoriteCollection(fullMovie),
+                                source_lampa_id: restoredPoster && restoredPoster.source_id,
+                                poster_path: restoredPoster && restoredPoster.poster_path
+                            });
+                    }
+                }
+                catch (error) {
+                    logEvent('WARN', 'full.poster_restore_failed', errorDetails(error));
+                }
+                return;
+            }
             if (event.type !== 'complite') return;
 
 
