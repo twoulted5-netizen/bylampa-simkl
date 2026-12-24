@@ -2474,8 +2474,10 @@
         var _a;
         const link = state.links[entryKey];
         if (!link || link.collection !== target.collection) return;
-        const sameCard = card && String(link.lampa_id) === String(card.id);
-        const sameSimklId = canonicalSimklId(link.ids) && canonicalSimklId(link.ids) === canonicalSimklId(((_a = target.item) == null ? void 0 : _a.ids) || {});
+        const targetSimklId = canonicalSimklId(((_a = target.item) == null ? void 0 : _a.ids) || {});
+        const linkSimklId = canonicalSimklId(link.ids || {});
+        const sameSimklId = targetSimklId && linkSimklId && linkSimklId === targetSimklId;
+        const sameCard = !targetSimklId && card && String(link.lampa_id) === String(card.id);
         if (sameCard || sameSimklId) delete state.links[entryKey];
       });
       saveState(state);
