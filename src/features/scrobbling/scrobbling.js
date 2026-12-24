@@ -146,6 +146,7 @@ function showIdsMatch(left, right) {
 export function createScrobblingFeature({
   Lampa,
   provider,
+  library = null,
   storage,
   cardContext,
   playback = null,
@@ -378,10 +379,19 @@ export function createScrobblingFeature({
     const show = session?.simklItem?.show;
     if (!show || !hasExternalIds(show.ids)) return false;
     try {
-      const data = await provider.getAllItems('shows', { cacheTtlMs: 20_000 });
-      const items = data === null ? [] : data?.shows;
-      if (!Array.isArray(items)) throw new Error('Simkl returned an invalid shows library response');
-      const exists = items.some((entry) => isObject(entry) && showIdsMatch(show.ids, entry.ids));
+      let items;
+      if (library && typeof library.getCollections === 'function') {
+        const collections = await library.getCollections(['shows', 'anime']);
+        items = [...(collections.shows || []), ...(collections.anime || [])];
+      } else {
+        const data = await provider.getAllItems('shows', { cacheTtlMs: 20_000 });
+        items = data === null ? [] : data?.shows;
+      }
+      if (!Array.isArray(items)) throw new Error('Simkl returned an invalid shows/anime library response');
+      const exists = items.some((entry) => {
+        const media = entry?.show || entry?.anime || entry?.movie;
+        return isObject(media) && showIdsMatch(show.ids, media.ids || entry.ids);
+      });
       if (exists) {
         log('info', 'auto_add_show_already_in_library', { sessionId: session.id });
         return false;
@@ -390,6 +400,7 @@ export function createScrobblingFeature({
         to: 'watching',
         shows: [{ ids: show.ids }]
       }, { deduplicate: false });
+      library?.invalidate?.();
       log('info', 'auto_add_show_added', { sessionId: session.id, added: Boolean(result?.added?.shows) });
       return true;
     } catch (error) {
