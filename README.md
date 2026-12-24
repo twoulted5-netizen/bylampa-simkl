@@ -13,7 +13,7 @@ A plugin integration between **Lampa and Simkl**. The project contains three ind
 | Component | Version | Purpose |
 |---|---:|---|
 | **Lampa ↔ Simkl** | `0.2.24` | Simkl AUTH V2 authorization, playback scrobbling, and optional automatic addition of new shows to Watching. |
-| **Lampa Simkl Watchlist** | `0.4.13` | Manage Simkl statuses and mirror Simkl Plan to Watch changes into Lampa Watch Later on schedule or on manual retry. CUB stores Anime cards in Lampa's Movie/TV namespaces; identity checks account for CUB removing plugin-only metadata. Requires the main plugin. |
+| **Lampa Simkl Watchlist** | `0.4.14` | Manage Simkl statuses and mirror Simkl Plan to Watch changes into Lampa Watch Later on schedule or on manual retry. CUB stores Anime cards in Lampa's Movie/TV namespaces; identity checks account for CUB removing plugin-only metadata, and saved Simkl links preserve Anime status lookup on normalized cards. Requires the main plugin. |
 | **Lampa History Extractor** | `0.2.6` | Read-only export of Lampa Timeline, local history, and per-profile CUB history for data-model investigation. It does not sync history. |
 
 Versions are read from the source files on the `main` branch.

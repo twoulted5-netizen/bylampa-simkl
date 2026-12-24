@@ -1,12 +1,12 @@
 /*
  * @name Lampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек Lampa.
- * @version 0.4.13
+ * @version 0.4.14
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.13';
+    var VERSION = '0.4.14';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -735,16 +735,62 @@
     };
 
 
+function simklFavoriteLinkForCard(card, links) {
+        if (!isObject(card) || !isObject(links) || card.id === null || typeof card.id === 'undefined') return null;
+
+        var localCollection = lampaFavoriteCollection(card);
+        var localYear = mediaYear(card);
+        var matches = [];
+
+        Object.keys(links).forEach(function (key) {
+            var link = links[key];
+            if (!isObject(link) || link.lampa_id === null || typeof link.lampa_id === 'undefined' ||
+                String(link.lampa_id) !== String(card.id)) return;
+
+            var linkedLampaCollection = String(link.lampa_collection || '');
+            if (linkedLampaCollection && localCollection && linkedLampaCollection !== localCollection) return;
+            if (!favoriteTitlesMatchKeys(card, link.title_keys)) return;
+
+            var linkedYear = parseInteger(link.year);
+            if (linkedYear && localYear && Math.abs(linkedYear - localYear) > 1) return;
+            matches.push(link);
+        });
+
+        // A reused numeric Lampa ID can exist in different media namespaces.
+        // Only use a saved association when title/year and the local namespace
+        // identify exactly one Simkl record.
+        return matches.length === 1 ? matches[0] : null;
+    }
+
+
 function simklWatchlistTarget(card) {
         if (!isObject(card)) throw new Error(tr('card_missing'));
 
+        var linked = null;
+        try {
+            var favoritesState = simklFavoritesState();
+            linked = simklFavoriteLinkForCard(card, favoritesState.links);
+        }
+        catch (error) {}
+
         var ids = cardIds(card);
+        if (linked && isObject(linked.ids)) {
+            Object.keys(linked.ids).forEach(function (key) {
+                if (linked.ids[key] !== null && typeof linked.ids[key] !== 'undefined' && linked.ids[key] !== '') {
+                    ids[key] = linked.ids[key];
+                }
+            });
+        }
+
         var mediaType = String(card.media_type || card.type || '').toLowerCase();
-        var isAnime = mediaType.indexOf('anime') >= 0 || mediaType.indexOf('аниме') >= 0 ||
+        var isAnime = Boolean(linked && linked.collection === 'anime') ||
+            mediaType.indexOf('anime') >= 0 || mediaType.indexOf('аниме') >= 0 ||
             !!(ids.anidb || ids.mal || ids.anilist || ids.kitsu || ids.animeplanet || ids.anisearch);
         var hasTvFields = Boolean(card.name || card.original_name || card.first_air_date || card.number_of_seasons);
-        var isMovie = mediaType.indexOf('movie') >= 0 || mediaType === 'film' ||
-            (!hasTvFields && !isAnime && mediaType !== 'tv' && mediaType !== 'series');
+        var isMovie = linked
+            ? linked.collection === 'movies'
+            : (mediaType.indexOf('movie') >= 0 || mediaType === 'film' ||
+                (!hasTvFields && !isAnime && mediaType !== 'tv' && mediaType !== 'series'));
 
         var alternateTitles = [];
         [card.original_title, card.original_name, card.title, card.name].forEach(function (value) {
@@ -762,11 +808,14 @@ function simklWatchlistTarget(card) {
         if (year) item.year = year;
 
         return {
-            collection: isAnime ? 'anime' : (isMovie ? 'movies' : 'shows'),
+            collection: linked && linked.collection
+                ? linked.collection
+                : (isAnime ? 'anime' : (isMovie ? 'movies' : 'shows')),
             isMovie: isMovie,
             item: item,
             card: card,
-            alternateTitles: alternateTitles
+            alternateTitles: alternateTitles,
+            linked: Boolean(linked)
         };
     }
 
@@ -1600,6 +1649,9 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         state.links[key] = {
             collection: match.collection,
             ids: copySimklIds(simklIds),
+            title_keys: favoriteTitleKeysForLink(match.media, target.card),
+            year: mediaYear(match.media) || mediaYear(target.card) || null,
+            lampa_collection: lampaFavoriteCollection(target.card),
             lampa_id: target.card.id,
             imported: false
         };
@@ -1920,6 +1972,14 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         return [value.title, value.name, value.original_title, value.original_name]
             .map(normalizeSimklMatchTitle)
             .filter(Boolean);
+    }
+
+
+    function favoriteTitleKeysForLink(media, card) {
+        var keys = favoriteTitleAliases(media).concat(favoriteTitleAliases(card));
+        return keys.filter(function (key, index) {
+            return key && keys.indexOf(key) === index;
+        });
     }
 
 
@@ -2573,6 +2633,9 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
             state.links[linkKey] = {
                 collection: cachedMatch ? cachedMatch.collection : target.collection,
                 ids: resolvedIds,
+                title_keys: favoriteTitleKeysForLink(media, localCard),
+                year: mediaYear(media) || mediaYear(localCard) || null,
+                lampa_collection: lampaFavoriteCollection(localCard),
                 lampa_id: localCard && localCard.id,
                 imported: false
             };
@@ -2941,8 +3004,9 @@ function showSimklWatchlistMenu(card, onStatusChanged) {
         state.links[key] = {
             collection: collection,
             ids: ids,
-            title_keys: favoriteTitleAliases(media),
-            year: mediaYear(media) || null,
+            title_keys: favoriteTitleKeysForLink(media, card),
+            year: mediaYear(media) || mediaYear(card) || null,
+            lampa_collection: lampaFavoriteCollection(card),
             lampa_id: card && card.id,
             imported: typeof imported === 'boolean' ? imported : Boolean(previousImported)
         };
