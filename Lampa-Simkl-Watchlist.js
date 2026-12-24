@@ -1,12 +1,12 @@
 /*
  * @name Lampa Simkl Watchlist
  * @description Управление статусами библиотеки Simkl из карточек Lampa.
- * @version 0.4.20
+ * @version 0.4.21
  */
 (function () {
     'use strict';
 
-    var VERSION = '0.4.20';
+    var VERSION = '0.4.21';
     var READY_FLAG = '__bylampa_simkl_watchlist_plugin';
     var SIMKL_WATCHLIST_CACHE_KEY = 'bylampa_simkl_watchlist_cache_v1';
     var REMOTE_WATCHLIST_SYNC_CACHE_KEY = 'bylampa_simkl_remote_watchlist_sync_v1';
@@ -161,7 +161,7 @@
             initial_sync_name: 'Начальная синхронизация Watch Later',
             initial_sync_description: 'Однократно сопоставить Lampa Watch Later и Simkl Plan to Watch. Отсутствующие элементы будут добавлены в соответствующий список. Удаление записей в Simkl не выполняется.',
             remote_retry_name: 'Повторить проверку Simkl → Lampa',
-            remote_retry_description: 'Принудительно запросить актуальные изменения Simkl и повторить импорт отсутствующих карточек из последнего сохранённого снимка. Не запускает начальную синхронизацию и не сбрасывает её отметку.',
+            remote_retry_description: 'Принудительно запросить актуальные изменения Simkl и повторить сверку карточек из последнего сохранённого снимка. Не запускает начальную синхронизацию и не сбрасывает её отметку.',
             remote_retry_started: 'Ручная проверка Simkl → Lampa запущена.',
             remote_retry_completed: 'Ручная проверка завершена. Подробности — в диагностике Watchlist.',
             remote_retry_not_connected: 'Сначала подключите Simkl.',
@@ -300,7 +300,7 @@
             initial_sync_name: 'Initial Watch Later sync',
             initial_sync_description: 'Compare Lampa Watch Later with Simkl Plan to Watch once. Missing items are added to the corresponding list. No Simkl entries are deleted.',
             remote_retry_name: 'Retry Simkl → Lampa check',
-            remote_retry_description: 'Force a fresh Simkl activity check and retry importing missing cards from the last saved snapshot. Does not run initial sync or reset its completion flag.',
+            remote_retry_description: 'Force a fresh Simkl activity check and reconcile cards from the last saved snapshot. Does not run initial sync or reset its completion flag.',
             remote_retry_started: 'Manual Simkl → Lampa check started.',
             remote_retry_completed: 'Manual check completed. See Watchlist diagnostics for details.',
             remote_retry_not_connected: 'Connect Simkl first.',
@@ -398,6 +398,8 @@
     window[READY_FLAG] = { version: VERSION, state: 'loading' };
 
     function isObject(value) {
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         return value !== null && typeof value === 'object' && !Array.isArray(value);
     }
 
@@ -798,6 +800,8 @@
             else if (source === 'imdb' && !result.imdb) result.imdb = String(card.id);
             else if (source === 'tvdb' && !result.tvdb) result.tvdb = card.id;
         }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         return result;
     }
 
@@ -1198,6 +1202,8 @@ function currentSimklAccountId() {
         var cachedSnapshot = cache[snapshotKey];
         var cachedItems = cache[type];
         var previous = isObject(cachedSnapshot) ? cachedSnapshot : null;
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         var previousItems = Array.isArray(cachedItems) ? cachedItems : [];
         var nowSnapshot;
 
@@ -1598,6 +1604,8 @@ function setSimklWatchlistStatus(card, status, onUpdated, resolvedTarget) {
                     notification += ' ' + tr('status_planned_lampa_add_failed') +
                         cleanString(plannedLaterResult.error && plannedLaterResult.error.message || plannedLaterResult.error, 180);
                 }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
                 else {
                     notification += ' ' + tr(plannedLaterResult.added
                         ? 'status_planned_lampa_added'
@@ -1998,6 +2006,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
 
         var expectedTvdb = cleanString(ids.tvdb || '', 40).toLowerCase();
         var actualTvdb = cleanString(card.tvdb_id ||
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
             card.external_ids && card.external_ids.tvdb_id ||
             card.ids && card.ids.tvdb || '', 40).toLowerCase();
         return Boolean(expectedTvdb && actualTvdb && expectedTvdb === actualTvdb);
@@ -2398,6 +2408,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                 return;
             }
 
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
             var settled = false;
             function fail(error) {
                 if (settled) return;
@@ -2798,6 +2810,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
 
 
     function addSimklPlanToWatchToLampa(target, response) {
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         var existing = findSimklFavoriteCard(target.item, target.collection, favoriteCards());
         var localCard = existing || target.card;
         var added = !existing;
@@ -2937,11 +2951,19 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         var cards = favoriteCards();
         return REMOTE_WATCHLIST_TYPES.some(function (collection) {
             var items = cache && Array.isArray(cache[collection]) ? cache[collection] : [];
-            return items.some(function (entry) {
+            if (items.some(function (entry) {
                 if (!entry || entry.status !== 'plantowatch') return false;
                 var media = simklFavoriteMedia(entry);
                 if (!media || !isObject(media.ids) || isSimklFavoriteSuppressed(state, media, collection)) return false;
                 return !findSimklFavoriteCard(media, collection, cards);
+            })) return true;
+
+            return Object.keys(state.links || {}).some(function (key) {
+                var link = state.links[key];
+                if (!remoteLinkCollectionMatches(key, link, collection)) return false;
+                var entry = findRemoteEntryForLink(link, items, collection);
+                if (entry && entry.status === 'plantowatch') return false;
+                return Boolean(findSimklFavoriteCardByLink(link, cards, entry && simklFavoriteMedia(entry)));
             });
         });
     }
@@ -3190,6 +3212,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                 counts: {
                     shows: working.shows.length,
                     movies: working.movies.length,
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
                     anime: working.anime.length
                 }
             });
@@ -3590,6 +3614,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
 
         var accountId = currentSimklAccountId();
         remoteWatchlistSyncState.applying = true;
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         logEvent('INFO', 'favorites.remote_sync_started', {
             account_id: accountId,
             reason: reason || 'activity_poll',
@@ -3990,6 +4016,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                 typeof navigator.clipboard.writeText === 'function') {
                 navigator.clipboard.writeText(report).then(success).catch(failure);
                 return;
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
             }
         }
         catch (error) {}
@@ -4390,6 +4418,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                             reason: tr('sync_issue_unaccounted')
                         });
                     }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
                 });
                 logEvent('ERROR', 'favorites.initial_sync_upload_response_mismatch', {
                     attempted: targets.length,
@@ -4790,6 +4820,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
                     });
                 }
             }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
             catch (error) {
                 summary.skipped++;
                 summary.local_unsupported++;
@@ -5190,6 +5222,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
             logEvent('ERROR', 'favorites.initial_sync_failed', errorDetails(error));
             showInitialSyncResult(summary, issues);
             throw error;
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         }).then(function (result) {
             favoritesSyncState.promise = null;
             return result;
@@ -5590,6 +5624,8 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         getDiagnosticLogs();
         setInstalledPluginName();
         installSettings();
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
         registerMenu();
         registerSimklWatchLaterSync();
         registerFullButton();
@@ -5624,3 +5660,5 @@ function showSimklWatchlistMenu(card, onStatusChanged, allowRebasedIdentity) {
         if (event.type === 'ready') scheduleInit();
     });
 })();
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
