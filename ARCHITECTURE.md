@@ -84,7 +84,7 @@ Simkl's scrobble payload differs by media identity:
 - Anime-native identifiers may use Simkl's anime payload with absolute episode numbering.
 - Missing episode coordinates for a series are not guessed.
 
-New shows can optionally be added to Watching.
+New shows can optionally be added to Watching independently of playback-progress scrobbling. Prefer the Lampa player start payload over a potentially stale Player.playdata() snapshot. If episode coordinates are unavailable, add an identified show to Watching without fabricating a scrobble episode.
 
 ## Watchlist and local ownership
 
@@ -127,3 +127,5 @@ The Pages workflow publishes only the built Lampa-Sync.js file and verifies its 
 - Simkl is the only provider adapter.
 - History and rating sync are not yet implemented as operational feature modules.
 - The Lampa integration is covered by mocked API contract tests; real-device verification of settings registration, AUTH V2 restoration, playback/scrobbling and Watch Later synchronization is still required before calling the product stable.
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

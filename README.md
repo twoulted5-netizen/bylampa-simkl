@@ -2,7 +2,7 @@
 
 A single Lampa plugin integrating Simkl AUTH V2, playback scrobbling and bidirectional Watchlist synchronization with Lampa Watch Later.
 
-**Status:** 0.1.0-alpha.2 — private single-user alpha. The plugin is published on GitHub Pages; real-device Lampa validation is not yet complete.
+**Status:** 0.1.0-alpha.3 — private single-user alpha. The plugin is published on GitHub Pages; real-device Lampa validation is not yet complete.
 
 ## Scope
 
@@ -10,6 +10,7 @@ A single Lampa plugin integrating Simkl AUTH V2, playback scrobbling and bidirec
 - One installable bundle: Lampa-Sync.js.
 - AUTH V2 Device Authorization, optional remembered refresh token and account-tier display.
 - Playback scrobbling with a configurable 50–100% completion threshold (default 80%).
+- Optional automatic addition of newly played shows to Simkl Watching, independent of playback-progress scrobbling.
 - Simkl status button on Lampa detail cards, all supported statuses for the resolved collection.
 - Simkl Plan to Watch → Lampa Watch Later and Lampa Watch Later → Simkl Plan to Watch.
 - One-time migration of the current user's authorization, settings, cache, links and checkpoints into lampa_sync_* keys.
@@ -43,4 +44,6 @@ See ARCHITECTURE.md and docs/legacy-identifier-map.md for implementation and mig
 
 ## Versioning and releases
 
-package.json is the single source of truth for the plugin version. Before opening a PR that changes plugin code, build scripts, or the Pages deployment workflow, run npm run release:alpha once and commit both package.json and package-lock.json. This advances the alpha prerelease (for example, 0.1.0-alpha.1 to 0.1.0-alpha.2). Runtime display, Simkl app-version, and the generated plugin header all read this value. PR CI rejects deployable changes unless the version is greater than the base branch; Pages verifies the downloaded bundle against the version in package.json. Do not edit version strings in source files or workflows.
+package.json is the single source of truth for the plugin version. Before opening a PR that changes plugin code, build scripts, or the Pages deployment workflow, run npm run release:alpha once and commit both package.json and package-lock.json. This advances the alpha prerelease (for example, 0.1.0-alpha.2 to 0.1.0-alpha.3). Runtime display, Simkl app-version, and the generated plugin header all read this value. PR CI rejects deployable changes unless the version is greater than the base branch; Pages verifies the downloaded bundle against the version in package.json. Do not edit version strings in source files or workflows.
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

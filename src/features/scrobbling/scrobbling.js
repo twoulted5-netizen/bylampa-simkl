@@ -50,12 +50,25 @@ function cardYear(card) {
   return match ? Number.parseInt(match[1], 10) : undefined;
 }
 
-function buildSimklItem(session, cardContext) {
-  const activity = session.activity || {};
-  const card = activity.movie || activity.card || session.playdata?.card || session.playdata;
-  if (!isObject(card)) return null;
+function buildPlaybackMetadata(session, cardContext) {
+  const activity = isObject(session?.activity) ? session.activity : {};
+  const playdata = isObject(session?.playdata) ? session.playdata : {};
+  const candidates = [
+    activity.movie,
+    activity.card,
+    playdata.card,
+    playdata.movie,
+    playdata.object,
+    playdata.show,
+    playdata.series,
+    playdata
+  ];
+  const card = candidates.find((value) =>
+    isObject(value) && Boolean(value.title || value.name)
+  );
+  if (!card) return null;
 
-  const title = card.title || card.name || '';
+  const title = String(card.title || card.name || '').trim();
   if (!title) return null;
 
   const context = cardContext.resolve(card);
@@ -65,30 +78,76 @@ function buildSimklItem(session, cardContext) {
   );
   const ids = cardIds(card);
   const year = cardYear(card);
-  const fields = session.playdata?.fields || session.activity?.fields || {};
+
+  // Older Lampa builds put episode coordinates on Player.listener's start
+  // object; newer ones may wrap them in fields or timeline.
+  const fields = Object.assign(
+    {},
+    isObject(activity.fields) ? activity.fields : {},
+    isObject(activity.timeline) ? activity.timeline : {},
+    playdata,
+    isObject(playdata.timeline) ? playdata.timeline : {},
+    isObject(playdata.fields) ? playdata.fields : {}
+  );
+  const episodeField = fields.episode;
+  const nestedEpisode = isObject(episodeField) ? episodeField : null;
   let season = parseInteger(fields.season);
-  let episode = parseInteger(fields.episode);
+  let episode = parseInteger(nestedEpisode ? nestedEpisode.number : episodeField);
+  if (season === null && nestedEpisode) season = parseInteger(nestedEpisode.season);
   if (season === null) season = parseInteger(card.season);
   if (episode === null) episode = parseInteger(card.episode);
 
   const mediaType = String(
     card.media_type || fields.media_type || card.type || fields.type ||
-    session.playdata?.media_type || session.playdata?.type || activity.fields?.type || ''
+    activity.fields?.type || ''
   ).toLowerCase();
   const isAnime = catalog === 'anime' ||
     mediaType.includes('anime') ||
     mediaType.includes('аниме');
-  const hasAnimeNativeIds = ['mal', 'anidb', 'anilist', 'kitsu', 'anisearch', 'animeplanet', 'livechart']
-    .some((key) => ids[key] !== null && typeof ids[key] !== 'undefined' && ids[key] !== '');
+  const hasAnimeNativeIds = [
+    'mal', 'anidb', 'anilist', 'kitsu', 'animeplanet', 'anisearch', 'livechart'
+  ].some((key) => ids[key] !== null && typeof ids[key] !== 'undefined' && ids[key] !== '');
+  const isSeries = /(^|[^a-z])(tv|show|series|scripted)([^a-z]|$)/.test(mediaType) ||
+    Boolean(card.first_air_date || card.number_of_seasons || card.number_of_episodes) ||
+    (season !== null && season >= 0) ||
+    (episode !== null && episode > 0);
+
+  let show = null;
+  if (isSeries) {
+    show = { title, ids };
+    if (year) show.year = year;
+  }
+
+  return {
+    card,
+    title,
+    ids,
+    year,
+    fields,
+    season,
+    episode,
+    mediaType,
+    isAnime,
+    hasAnimeNativeIds,
+    isSeries,
+    show
+  };
+}
+
+function buildSimklItem(session, cardContext, metadata = buildPlaybackMetadata(session, cardContext)) {
+  if (!metadata) return null;
+
+  const {
+    title, ids, year, fields, season, episode,
+    mediaType, isAnime, hasAnimeNativeIds, isSeries
+  } = metadata;
 
   if (episode !== null && episode > 0) {
-    const series = { title, ids };
+    const series = metadata.show || { title, ids };
     if (year) series.year = year;
 
-    // Simkl's media-player API expects TMDB/TVDB anime episodes under `show`
-    // with the player's season/episode coordinates; Simkl cross-maps them.
-    // The `anime` + flat episode form is reserved for anime-native IDs when
-    // the player actually provides absolute numbering (no season coordinate).
+    // Simkl accepts native anime IDs with absolute episode numbering.
+    // TMDB/TVDB episodes (including Anime) use show coordinates.
     if (isAnime && season === null && hasAnimeNativeIds) {
       const result = { anime: series, episode: { number: episode } };
       if (fields.title && fields.title !== title) result.episode.title = fields.title;
@@ -104,15 +163,14 @@ function buildSimklItem(session, cardContext) {
   }
 
   if (isAnime && (mediaType === 'movie' || mediaType === 'film')) {
-    // Scrobble endpoints require movie OR show/anime + episode. Anime films
-    // are resolved to their canonical Simkl Anime record by their IDs.
     const movie = { title, ids };
     if (year) movie.year = year;
     return { movie };
   }
 
-  if (mediaType.includes('scripted') || mediaType.includes('series') ||
-      mediaType === 'tv' || mediaType === 'show' || isAnime) return null;
+  if (isSeries || mediaType.includes('scripted') ||
+      mediaType.includes('series') || mediaType === 'tv' ||
+      mediaType === 'show' || isAnime) return null;
 
   const movie = { title, ids };
   if (year) movie.year = year;
@@ -211,7 +269,8 @@ export function createScrobblingFeature({
       metadataWarned: false,
       lastPlayEventAt: 0,
       lastAction: null,
-      showWatchingCheckStarted: false
+      showWatchingCheckStarted: false,
+      playbackStarted: false
     };
     const context = readSessionCardContext(currentSession);
     log('info', 'session_started', {
@@ -375,8 +434,8 @@ export function createScrobblingFeature({
     scheduleDrain();
   }
 
-  async function ensureShowWatching(session) {
-    const show = session?.simklItem?.show;
+  async function ensureShowWatching(session, showOverride = null) {
+    const show = showOverride || session?.showIdentity || session?.simklItem?.show;
     if (!show || !hasExternalIds(show.ids)) return false;
     try {
       let items;
@@ -414,6 +473,17 @@ export function createScrobblingFeature({
     }
   }
 
+  function maybeAddShowToWatching(session) {
+    if (!session || !autoAddEnabled() || session.showWatchingCheckStarted) return;
+    const metadata = buildPlaybackMetadata(session, cardContext);
+    const show = metadata?.show;
+    if (!show || !hasExternalIds(show.ids)) return;
+
+    session.showIdentity = show;
+    session.showWatchingCheckStarted = true;
+    void ensureShowWatching(session, show);
+  }
+
   function finalize(session, state, reason) {
     if (!session || session.scrobbleFinalized) return;
     session.scrobbleFinalized = true;
@@ -436,13 +506,27 @@ export function createScrobblingFeature({
 
   function handleVideoEvent(eventName, details) {
     const session = currentSession;
-    if (!session || !enabled() || session.scrobbleFinalized) return;
+    if (!session || session.scrobbleFinalized) return;
     if (typeof provider.isConnected === 'function' && !provider.isConnected()) return;
+
+    if (eventName === 'play') {
+      session.playbackStarted = true;
+
+      // Watchlist membership is independent from playback-progress scrobbling.
+      // Its own setting must work even when progress scrobbling is disabled,
+      // and it does not require episode coordinates.
+      maybeAddShowToWatching(session);
+    }
+
+    if (!enabled()) return;
     const progress = progressFromState(session.latestVideoState);
 
     if (eventName === 'play') {
       if (session.scrobbleActive) return;
-      if (!session.simklItem) session.simklItem = buildSimklItem(session, cardContext);
+      if (!session.simklItem) {
+        const metadata = buildPlaybackMetadata(session, cardContext);
+        session.simklItem = buildSimklItem(session, cardContext, metadata);
+      }
       if (!session.simklItem) {
         if (!session.metadataWarned) {
           session.metadataWarned = true;
@@ -450,7 +534,9 @@ export function createScrobblingFeature({
           log('warn', 'skipped_missing_metadata', {
             sessionId: session.id,
             catalog: context.catalog || 'unknown',
-            reason: context.state === 'ambiguous' ? 'ambiguous_lampa_catalog_context' : 'insufficient_media_metadata'
+            reason: context.state === 'ambiguous'
+              ? 'ambiguous_lampa_catalog_context'
+              : 'insufficient_media_metadata_or_episode_coordinates'
           });
         }
         return;
@@ -459,10 +545,6 @@ export function createScrobblingFeature({
       session.scrobbleActive = true;
       session.lastPlayEventAt = now();
       enqueue(session, 'start', progress);
-      if (autoAddEnabled() && !session.showWatchingCheckStarted && session.simklItem.show) {
-        session.showWatchingCheckStarted = true;
-        ensureShowWatching(session);
-      }
       return;
     }
 
@@ -497,6 +579,11 @@ export function createScrobblingFeature({
         if (currentSession) {
           currentSession.playdata = event.playdata || currentSession.playdata;
           currentSession.activity = event.activity || currentSession.activity;
+          // Some sources expose card/episode metadata on ready, after the
+          // initial HTML video play event. Retry only for an active session.
+          if (currentSession.playbackStarted) {
+            handleVideoEvent('play', currentSession.latestVideoState);
+          }
         }
         break;
       case 'video:play':
@@ -571,3 +658,5 @@ export function createScrobblingFeature({
     })
   });
 }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

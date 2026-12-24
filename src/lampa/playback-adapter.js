@@ -52,7 +52,9 @@ export function subscribeLampaPlayback(Lampa, publish) {
     start: (data) => publish({
       type: 'player:start',
       data: data || null,
-      playdata: readPlayData(Lampa),
+      // The Player listener carries the live start payload. Player.playdata()
+      // may still be stale when the start event fires.
+      playdata: data || readPlayData(Lampa),
       activity: readActivity(Lampa)
     }),
     ready: (data) => publish({
@@ -139,3 +141,5 @@ export function createPlaybackAdapter({ Lampa = null, subscribe = null } = {}) {
     publish
   });
 }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

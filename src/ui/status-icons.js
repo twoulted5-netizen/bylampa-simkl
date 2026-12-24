@@ -8,7 +8,10 @@ export const SIMKL_STATUS_ICONS = Object.freeze({
     '<path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>' +
     '<circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="2"/>',
   plantowatch:
-    '<path d="M6.2 3.25h11.6v17.5L12 17.2l-5.8 3.55V3.25Z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+    '<rect x="3.6" y="4.6" width="16.8" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>' +
+    '<path d="M3.8 9.1h16.4M8 2.8v3.6m8-3.6v3.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' +
+    '<circle cx="16.6" cy="16.2" r="4.2" fill="none" stroke="currentColor" stroke-width="1.7"/>' +
+    '<path d="M16.6 13.9v2.5l1.6 1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
   completed:
     '<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>' +
     '<path d="m7.3 12.2 3.1 3.1 6.4-6.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -36,3 +39,5 @@ export function simklStatusSvg(name) {
     (SIMKL_STATUS_ICONS[name] || SIMKL_STATUS_ICONS.none) +
     '</svg>';
 }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
