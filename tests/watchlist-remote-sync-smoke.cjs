@@ -398,8 +398,6 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
                                     pending++;
                                     setImmediate(() => {
                                         getRequest.result = cubTrackerRow;
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
                                         if (getRequest.onsuccess) getRequest.onsuccess({ target: { result: cubTrackerRow } });
                                         pending--;
                                         maybeComplete();
@@ -800,8 +798,6 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
         assert.ok(mismatchText.includes('The Alan Titchmarsh Show'));
         assert.ok(mismatchText.includes('tt1260502'), 'The movie endpoint must be selected by the matching IMDb ID');
         return {
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
             locale,
             version: versionRuntime[1],
             animeMovieTvIdCollisionResolvedByExplicitReplacement: true,
@@ -1019,5 +1015,3 @@ async function runScenario(locale, legacyUpgrade, cubSync, cubFailure, retryCach
     console.error(error);
     process.exitCode = 1;
 });
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
