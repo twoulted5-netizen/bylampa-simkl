@@ -98,7 +98,7 @@ Initial Watch Later sync batches Lampa-only records by Simkl collection (at most
 
 ## UI and logging
 
-The settings folder name includes the Runtime's current product version and uses an original sync/list icon. The account subscription row shows the plan and the last checked time, retaining the previous value when refresh fails. Watchlist status icons use Simkl's familiar eye, star, check, pause and thumbs-down metaphors; removal has a separate trash icon. Every visible setting, menu, message and error is localized RU+EN from Lampa's configured language. Settings include Client ID, AUTH V2 connection, remembered authorization, account tier, scrobbling, Watching auto-add, completion threshold, manual Watchlist sync and initial sync/conflict resolution.
+The settings folder name includes the Runtime's current product version and uses an original sync/list icon. The account subscription row shows the plan and the last checked time, retaining the previous value when refresh fails. Watchlist status icons use Simkl's familiar eye, bookmark, check, pause and thumbs-down metaphors; removal has a separate trash icon. Every visible setting, menu, message and error is localized RU+EN from Lampa's configured language. Settings include Client ID, AUTH V2 connection, remembered authorization, account tier, scrobbling, Watching auto-add, completion threshold, manual Watchlist sync and initial sync/conflict resolution.
 
 Logs must never include access/refresh token values, device codes or secrets. Error output is redacted and bounded.
 
