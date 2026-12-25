@@ -1,7 +1,7 @@
 /*
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
- * @version 0.1.0-alpha.6
+ * @version 0.1.1-alpha.1
  */
 (() => {
   // src/runtime/logger.js
@@ -256,7 +256,7 @@
   // package.json
   var package_default = {
     name: "lampa-sync",
-    version: "0.1.0-alpha.6",
+    version: "0.1.1-alpha.1",
     private: true,
     description: "Modular Lampa client with provider adapters and synchronization modules",
     type: "module",
@@ -264,7 +264,7 @@
       build: "node scripts/build.mjs",
       test: "node --test tests/*.test.js",
       check: "npm test && node scripts/check-import-boundaries.mjs && npm run build && node --check dist/Lampa-Sync.js && node scripts/check-bundle.mjs",
-      "release:alpha": "npm version prerelease --preid=alpha --no-git-tag-version"
+      "release:alpha": "node scripts/release-alpha.mjs"
     },
     devDependencies: {
       esbuild: "^0.28.2"
@@ -5012,15 +5012,18 @@
   }
 
   // src/lampa/plugin-registration.js
-  var PLUGIN_NAME = "Lampa Sync";
   var INSTALL_HOST = "twoulted5-netizen.github.io";
-  var INSTALL_PATH = "/lampa-sync/lampa-sync.js";
-  function isCurrentPluginUrl(value) {
+  var INSTALL_NAMES = /* @__PURE__ */ new Map([
+    ["/lampa-sync/lampa-sync.js", "Lampa Sync"],
+    ["/lampa-sync/lampa-sync-test.js", "Lampa Sync Test"]
+  ]);
+  function installedPluginName(value) {
     try {
       const url = new URL(String(value || ""));
-      return url.hostname.toLowerCase() === INSTALL_HOST && url.pathname.toLowerCase() === INSTALL_PATH;
+      if (url.hostname.toLowerCase() !== INSTALL_HOST) return null;
+      return INSTALL_NAMES.get(url.pathname.toLowerCase()) || null;
     } catch {
-      return false;
+      return null;
     }
   }
   function setInstalledPluginName(Lampa) {
@@ -5041,10 +5044,11 @@
     let changed = false;
     for (const item of installed) {
       if (!item || typeof item !== "object") continue;
-      if (!isCurrentPluginUrl(item.url || item.link)) continue;
+      const name = installedPluginName(item.url || item.link);
+      if (!name) continue;
       matched = true;
-      if (item.name !== PLUGIN_NAME) {
-        item.name = PLUGIN_NAME;
+      if (item.name !== name) {
+        item.name = name;
         changed = true;
       }
     }

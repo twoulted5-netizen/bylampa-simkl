@@ -2493,15 +2493,16 @@ test('legacy settings and AUTH V2 refresh token migrate with real Lampa Storage 
   assert.equal(auth.rememberEnabled(), true);
 });
 
-test('manual Lampa URL install is given a display name because @name is not read', () => {
+test('manual production and test URL installs receive distinct display names', () => {
   const installed = [
     { url: 'https://twoulted5-netizen.github.io/lampa-sync/Lampa-Sync.js?cache=true', status: 1 },
+    { url: 'https://twoulted5-netizen.github.io/lampa-sync/Lampa-Sync-test.js', status: 1 },
     { url: 'https://example.com/other.js', status: 1, name: 'Other Plugin' }
   ];
   let saved = 0;
   const Lampa = {
     Plugins: {
-      get: () => installed.slice(),
+      get: () => installed,
       save: () => { saved += 1; }
     }
   };
@@ -2509,7 +2510,8 @@ test('manual Lampa URL install is given a display name because @name is not read
   const result = setInstalledPluginName(Lampa);
   assert.deepEqual(result, { matched: true, changed: true });
   assert.equal(installed[0].name, 'Lampa Sync');
-  assert.equal(installed[1].name, 'Other Plugin');
+  assert.equal(installed[1].name, 'Lampa Sync Test');
+  assert.equal(installed[2].name, 'Other Plugin');
   assert.equal(saved, 1);
 });
 

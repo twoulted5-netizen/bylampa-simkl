@@ -1,9 +1,10 @@
-name: Build and deploy Lampa Sync
+name: Build and deploy Lampa Sync channels
 
 on:
   push:
     branches:
       - main
+      - refactor/settings-provider-boundaries
     paths:
       - "src/**"
       - "scripts/**"
@@ -11,6 +12,9 @@ on:
       - "package-lock.json"
       - ".github/workflows/deploy-pages.yml"
   workflow_dispatch:
+
+env:
+  TEST_REF: ${{ github.ref_name == 'main' && 'refactor/settings-provider-boundaries' || github.ref_name }}
 
 permissions:
   contents: read
@@ -24,17 +28,23 @@ concurrency:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Configure Git SHA-256 object format
-        run: git config --global init.defaultObjectFormat sha256
-
-      - name: Check out source
+      - name: Check out production source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: main
+          path: production
+          persist-credentials: false
+
+      - name: Check out test source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.TEST_REF }}
+          path: test
           persist-credentials: false
 
       - name: Show build toolchain
@@ -42,22 +52,48 @@ jobs:
           node --version
           npm --version
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install production dependencies and verify
+        working-directory: production
+        run: |
+          npm ci
+          npm run check
 
-      - name: Run tests, build and bundle metadata checks
-        run: npm run check
+      - name: Install test dependencies and verify
+        working-directory: test
+        run: |
+          npm ci
+          npm run check
 
-      - name: Prepare the single Pages artifact
+      - name: Build separate test-channel bundle
+        working-directory: test
+        env:
+          LAMPA_SYNC_PLUGIN_NAME: Lampa Sync Test
+          LAMPA_SYNC_OUTPUT: dist/Lampa-Sync-test.js
+        run: npm run build
+
+      - name: Prepare both permanent Pages URLs
         run: |
           set -euo pipefail
           rm -rf _site
           mkdir -p _site
-          test -s dist/Lampa-Sync.js
-          cp dist/Lampa-Sync.js _site/Lampa-Sync.js
+          test -s production/dist/Lampa-Sync.js
+          test -s test/dist/Lampa-Sync-test.js
+          cp production/dist/Lampa-Sync.js _site/Lampa-Sync.js
+          cp test/dist/Lampa-Sync-test.js _site/Lampa-Sync-test.js
           touch _site/.nojekyll
           node --check _site/Lampa-Sync.js
-          sha256sum _site/Lampa-Sync.js
+          node --check _site/Lampa-Sync-test.js
+          grep -Fq '@name Lampa Sync' _site/Lampa-Sync.js
+          grep -Fq '@name Lampa Sync Test' _site/Lampa-Sync-test.js
+          production_version="$(node -p "require('./production/package.json').version")"
+          test_version="$(node -p "require('./test/package.json').version")"
+          grep -Fq "@version ${production_version}" _site/Lampa-Sync.js
+          grep -Fq "@version ${test_version}" _site/Lampa-Sync-test.js
+          if ! [[ "${test_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
+            echo "Test channel must use <release>-alpha.<number>; got ${test_version}" >&2
+            exit 1
+          fi
+          sha256sum _site/Lampa-Sync.js _site/Lampa-Sync-test.js
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
@@ -68,49 +104,37 @@ jobs:
           name: github-pages-${{ github.run_attempt }}
           path: _site
 
-      # The deployment action can begin before the artifact metadata is visible
-      # to its internal API. Keep the repository's known propagation buffer.
       - name: Wait for Pages artifact metadata
         run: sleep 60
 
-      - name: Deploy the single Lampa Sync bundle
+      - name: Deploy both channels
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
 
-      - name: Verify published bundle, MIME type and bytes
+      - name: Verify both published bundles, MIME types and bytes
         env:
           PAGES_URL: ${{ steps.deployment.outputs.page_url }}
         run: |
           set -euo pipefail
-          published_url="${PAGES_URL%/}/Lampa-Sync.js"
-
-          curl --fail --silent --show-error --location \
-            --retry 10 --retry-all-errors --retry-delay 3 \
-            --dump-header /tmp/pages-headers.txt \
-            --output /tmp/published-Lampa-Sync.js \
-            "${published_url}"
-
-          content_type="$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); value=$0 } END { print tolower(value) }' /tmp/pages-headers.txt)"
-          case "${content_type}" in
-            *javascript*) ;;
-            *)
-              echo "Unexpected Content-Type: ${content_type}" >&2
+          for file in Lampa-Sync.js Lampa-Sync-test.js; do
+            published_url="${PAGES_URL%/}/${file}"
+            curl --fail --silent --show-error --location \
+              --retry 10 --retry-all-errors --retry-delay 3 \
+              --dump-header "/tmp/${file}.headers" \
+              --output "/tmp/${file}" \
+              "${published_url}"
+            content_type="$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); value=$0 } END { print tolower(value) }' "/tmp/${file}.headers")"
+            case "${content_type}" in
+              *javascript*) ;;
+              *) echo "Unexpected Content-Type for ${file}: ${content_type}" >&2; exit 1 ;;
+            esac
+            cmp --silent "_site/${file}" "/tmp/${file}" || {
+              echo "Published ${file} differs from verified build artifact" >&2
               exit 1
-              ;;
-          esac
-
-          cmp --silent _site/Lampa-Sync.js /tmp/published-Lampa-Sync.js || {
-            echo "Published JavaScript differs from the verified build artifact" >&2
-            exit 1
-          }
-
-          node --check /tmp/published-Lampa-Sync.js
-          grep -Fq '@name Lampa Sync' /tmp/published-Lampa-Sync.js
-          expected_version="$(node --input-type=module -e "import fs from 'node:fs'; console.log(JSON.parse(fs.readFileSync('package.json', 'utf8')).version)")"
-          grep -Fq "@version ${expected_version}" /tmp/published-Lampa-Sync.js
-
-          echo "Verified: ${published_url}"
-          echo "Content-Type: ${content_type}"
-          sha256sum _site/Lampa-Sync.js /tmp/published-Lampa-Sync.js
+            }
+            node --check "/tmp/${file}"
+            echo "Verified: ${published_url} (${content_type})"
+            sha256sum "_site/${file}" "/tmp/${file}"
+          done

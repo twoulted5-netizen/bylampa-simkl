@@ -2,12 +2,12 @@
 
 A single Lampa plugin integrating Simkl AUTH V2, playback scrobbling and bidirectional Watchlist synchronization with Lampa Watch Later.
 
-**Status:** 0.1.0-alpha.5 — private single-user alpha. The plugin is published on GitHub Pages; real-device Lampa validation is not yet complete.
+**Release channels:** the production install address serves the current production build; the test install address always serves the latest build from `refactor/settings-provider-boundaries`.
 
 ## Scope
 
 - One active provider: Simkl.
-- One installable bundle: Lampa-Sync.js.
+- One production bundle and one separately named test bundle.
 - AUTH V2 Device Authorization, optional remembered refresh token, account-tier and daily API-quota display. The quota is read from existing AUTH V2 response headers; no polling request is made.
 - Playback scrobbling with a configurable 50–100% completion threshold (default 80%).
 - Optional automatic addition of newly played shows to Simkl Watching, independent of playback-progress scrobbling.
@@ -19,11 +19,17 @@ There is no client-side multi-provider mode. Trakt and server-side broker functi
 
 ## Installation
 
-The old bylampa-simkl install URLs are retired at cutover. The new installation address is:
+**Production:**
 
 https://twoulted5-netizen.github.io/lampa-sync/Lampa-Sync.js
 
-The plugin is published at this URL. This remains a private alpha; do not treat it as a stable release until validation on the live Lampa client is complete.
+**Test channel (persistent URL):**
+
+https://twoulted5-netizen.github.io/lampa-sync/Lampa-Sync-test.js
+
+Both channels intentionally use the same local settings and storage keys. Do not enable both copies simultaneously: disable one before enabling the other. This lets the user switch channels in Lampa without changing plugin URLs or migrating settings.
+
+The test channel is built from `refactor/settings-provider-boundaries` and is versioned as `<next-release>-alpha.<number>` (for example, `0.1.1-alpha.1`). The production release drops the alpha suffix (for example, `0.1.1`). The next test iteration increments only the alpha number (`0.1.1-alpha.2`).
 
 ## Development
 
@@ -32,9 +38,11 @@ Requirements: Node.js 22+ and npm.
     npm ci
     npm run check
 
-npm run check runs the unit/contract/regression suite, builds dist/Lampa-Sync.js, checks bundle syntax and verifies package.json as the single source for Runtime, Simkl app-version and plugin metadata.
+`npm run check` runs the unit/contract/regression suite, import-boundary checks, builds `dist/Lampa-Sync.js`, checks bundle syntax and verifies package.json as the single source for Runtime, Simkl app-version and plugin metadata.
 
-History extraction is retained only as a developer utility under tools/history-extractor.dev.js. It is not included in the installable bundle or Pages publication.
+`npm run release:alpha` prepares the next test version: from a stable version it starts at `-alpha.1`; from an alpha version it increments the alpha number. Commit both `package.json` and `package-lock.json`.
+
+History extraction is retained only as a developer utility under tools/history-extractor.dev.js. It is not included in either installable bundle or Pages publication.
 
 ## Breaking-change policy
 
@@ -44,4 +52,4 @@ See ARCHITECTURE.md and docs/legacy-identifier-map.md for implementation and mig
 
 ## Versioning and releases
 
-package.json is the single source of truth for the plugin version. Before opening a PR that changes plugin code, build scripts, or the Pages deployment workflow, run npm run release:alpha once and commit both package.json and package-lock.json. This advances the alpha prerelease (for example, 0.1.0-alpha.2 to 0.1.0-alpha.3). Runtime display, Simkl app-version, and the generated plugin header all read this value. PR CI rejects deployable changes unless the version is greater than the base branch; Pages verifies the downloaded bundle against the version in package.json. Do not edit version strings in source files or workflows.
+`package.json` is the single source of truth for the plugin version. Test builds use SemVer prereleases such as `0.1.1-alpha.1`; production builds use the corresponding release version such as `0.1.1`. Runtime display, Simkl app-version, and the generated plugin header all read this value. PR CI rejects deployable changes unless the version is greater than the base branch. The Pages workflow builds and verifies both channels independently, then publishes both fixed URLs in the same deployment. Do not edit version strings in source files or workflows.

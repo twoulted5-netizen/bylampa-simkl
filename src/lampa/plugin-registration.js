@@ -1,19 +1,21 @@
-const PLUGIN_NAME = 'Lampa Sync';
 const INSTALL_HOST = 'twoulted5-netizen.github.io';
-const INSTALL_PATH = '/lampa-sync/lampa-sync.js';
+const INSTALL_NAMES = new Map([
+  ['/lampa-sync/lampa-sync.js', 'Lampa Sync'],
+  ['/lampa-sync/lampa-sync-test.js', 'Lampa Sync Test']
+]);
 
-function isCurrentPluginUrl(value) {
+function installedPluginName(value) {
   try {
     const url = new URL(String(value || ''));
-    return url.hostname.toLowerCase() === INSTALL_HOST &&
-      url.pathname.toLowerCase() === INSTALL_PATH;
+    if (url.hostname.toLowerCase() !== INSTALL_HOST) return null;
+    return INSTALL_NAMES.get(url.pathname.toLowerCase()) || null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 // Lampa's manual Add plugin flow stores only { url, status }; it does not
-// read @name from the JS header. Restore the display name in its own registry.
+// read @name from the JS header. Restore the appropriate channel name.
 export function setInstalledPluginName(Lampa) {
   const pluginsApi = Lampa?.Plugins;
   let installed = null;
@@ -33,10 +35,11 @@ export function setInstalledPluginName(Lampa) {
   let changed = false;
   for (const item of installed) {
     if (!item || typeof item !== 'object') continue;
-    if (!isCurrentPluginUrl(item.url || item.link)) continue;
+    const name = installedPluginName(item.url || item.link);
+    if (!name) continue;
     matched = true;
-    if (item.name !== PLUGIN_NAME) {
-      item.name = PLUGIN_NAME;
+    if (item.name !== name) {
+      item.name = name;
       changed = true;
     }
   }
