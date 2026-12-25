@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Project workflow
+    url: https://github.com/twoulted5-netizen/lampa-sync/blob/main/WORKFLOW.md
+    about: Read how Lampa Sync tasks are tracked, verified and closed.
