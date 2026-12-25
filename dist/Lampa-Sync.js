@@ -263,7 +263,7 @@
     scripts: {
       build: "node scripts/build.mjs",
       test: "node --test tests/*.test.js",
-      check: "npm test && npm run build && node --check dist/Lampa-Sync.js && node scripts/check-bundle.mjs",
+      check: "npm test && node scripts/check-import-boundaries.mjs && npm run build && node --check dist/Lampa-Sync.js && node scripts/check-bundle.mjs",
       "release:alpha": "npm version prerelease --preid=alpha --no-git-tag-version"
     },
     devDependencies: {
@@ -955,6 +955,42 @@
       }
     };
     return assertProvider(provider);
+  }
+
+  // src/providers/simkl/account.js
+  var ACCOUNT_PLANS = /* @__PURE__ */ new Set(["free", "pro", "vip"]);
+  function createSimklAccountService({ auth, provider, now = () => Date.now() } = {}) {
+    if (!auth || typeof auth.isConnected !== "function" || typeof auth.setAccountStatus !== "function") {
+      throw new TypeError("Simkl AUTH V2 adapter is required");
+    }
+    if (!provider || typeof provider.request !== "function") {
+      throw new TypeError("Simkl provider adapter is required");
+    }
+    async function refresh() {
+      if (!auth.isConnected()) return null;
+      const data = await provider.request("GET", "/users/settings", null, {
+        cacheKey: null,
+        cacheTtlMs: 0,
+        retryReadOnce: true
+      });
+      const account = data == null ? void 0 : data.account;
+      const accountId = Number(account == null ? void 0 : account.id);
+      const plan = String((account == null ? void 0 : account.type) || "").toLowerCase();
+      if (!Number.isFinite(accountId) || accountId <= 0 || !ACCOUNT_PLANS.has(plan)) {
+        throw new Error("Simkl returned an invalid account settings response");
+      }
+      return auth.setAccountStatus({
+        account_id: accountId,
+        plan,
+        checked_at: new Date(now()).toISOString()
+      });
+    }
+    return Object.freeze({
+      id: "simkl-account",
+      refresh,
+      getStatus: () => auth.getAccountStatus(),
+      getAccountId: () => auth.getAccountId()
+    });
   }
 
   // src/lampa/favorites-adapter.js
@@ -4029,6 +4065,12 @@
   var TEXT2 = {
     en: {
       component: "Lampa Sync",
+      accountPage: "Simkl account",
+      playbackPage: "Playback",
+      watchlistPage: "Watchlist",
+      openAccount: "Simkl account",
+      openPlayback: "Playback",
+      openWatchlist: "Watchlist",
       clientId: "Simkl Client ID",
       clientIdDesc: "Public Client ID for Simkl AUTH V2.",
       unset: "Not set",
@@ -4078,6 +4120,12 @@
     },
     ru: {
       component: "Lampa Sync",
+      accountPage: "\u0410\u043A\u043A\u0430\u0443\u043D\u0442 Simkl",
+      playbackPage: "\u0412\u043E\u0441\u043F\u0440\u043E\u0438\u0437\u0432\u0435\u0434\u0435\u043D\u0438\u0435",
+      watchlistPage: "\u0421\u043F\u0438\u0441\u043E\u043A \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u0430",
+      openAccount: "\u0410\u043A\u043A\u0430\u0443\u043D\u0442 Simkl",
+      openPlayback: "\u0412\u043E\u0441\u043F\u0440\u043E\u0438\u0437\u0432\u0435\u0434\u0435\u043D\u0438\u0435",
+      openWatchlist: "\u0421\u043F\u0438\u0441\u043E\u043A \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u0430",
       clientId: "Simkl Client ID",
       clientIdDesc: "\u041F\u0443\u0431\u043B\u0438\u0447\u043D\u044B\u0439 Client ID \u0434\u043B\u044F Simkl AUTH V2.",
       unset: "\u041D\u0435 \u0437\u0430\u0434\u0430\u043D",
@@ -4127,6 +4175,9 @@
     }
   };
   var COMPONENT = "lampa_sync_settings";
+  var ACCOUNT_COMPONENT = "lampa_sync_settings_account";
+  var PLAYBACK_COMPONENT = "lampa_sync_settings_playback";
+  var WATCHLIST_COMPONENT = "lampa_sync_settings_watchlist";
   var KEYS = {
     remember: "lampa_sync_remember_auth",
     scrobble: "lampa_sync_scrobble_enabled",
@@ -4445,11 +4496,31 @@
       }
     }
     function addParam(name, type, title, description, onChange = null, extra = {}) {
+      const { component = COMPONENT, ...paramExtra } = extra;
       Lampa.SettingsApi.addParam({
-        component: COMPONENT,
-        param: { name, type, ...extra },
+        component,
+        param: { name, type, ...paramExtra },
         field: { name: title, description: description || "" },
         ...onChange ? { onChange } : {}
+      });
+    }
+    function openSettings(component) {
+      var _a, _b;
+      try {
+        (_b = (_a = Lampa.Settings) == null ? void 0 : _a.create) == null ? void 0 : _b.call(_a, component);
+      } catch (error) {
+        log("warn", "navigation_failed", { component, message: String((error == null ? void 0 : error.message) || error).slice(0, 180) });
+      }
+    }
+    function addNavigationParam(name, title, component) {
+      Lampa.SettingsApi.addParam({
+        component: COMPONENT,
+        param: { name, type: "static", default: false },
+        field: { name: title, description: "" },
+        onRender: (item) => {
+          var _a;
+          return (_a = item == null ? void 0 : item.on) == null ? void 0 : _a.call(item, "hover:enter click", () => openSettings(component));
+        }
       });
     }
     function start() {
@@ -4466,43 +4537,51 @@
       }
       started = true;
       try {
-        (_c = settings.removeComponent) == null ? void 0 : _c.call(settings, COMPONENT);
+        for (const component of [COMPONENT, ACCOUNT_COMPONENT, PLAYBACK_COMPONENT, WATCHLIST_COMPONENT]) {
+          (_c = settings.removeComponent) == null ? void 0 : _c.call(settings, component);
+        }
         settings.addComponent({
           component: COMPONENT,
           name: settingsComponentName((_d = getRuntime()) == null ? void 0 : _d.version, t("component")),
           icon: SETTINGS_COMPONENT_ICON
         });
+        settings.addComponent({ component: ACCOUNT_COMPONENT, name: t("accountPage") });
+        settings.addComponent({ component: PLAYBACK_COMPONENT, name: t("playbackPage") });
+        settings.addComponent({ component: WATCHLIST_COMPONENT, name: t("watchlistPage") });
+        addNavigationParam("lampa_sync_open_account", t("openAccount"), ACCOUNT_COMPONENT);
+        addNavigationParam("lampa_sync_open_playback", t("openPlayback"), PLAYBACK_COMPONENT);
+        addNavigationParam("lampa_sync_open_watchlist", t("openWatchlist"), WATCHLIST_COMPONENT);
         settings.addParam({
-          component: COMPONENT,
+          component: ACCOUNT_COMPONENT,
           param: { name: "lampa_sync_client_id", type: "button" },
           field: { name: t("clientId"), description: t("clientIdDesc") },
           onRender: renderClientId,
           onChange: editClientId
         });
-        addParam("lampa_sync_connect", "button", t("connect"), t("connectDesc"), connect);
+        addParam("lampa_sync_connect", "button", t("connect"), t("connectDesc"), connect, { component: ACCOUNT_COMPONENT });
         settings.addParam({
-          component: COMPONENT,
+          component: ACCOUNT_COMPONENT,
           param: { name: "lampa_sync_account_status", type: "static", default: false },
           field: { name: t("account"), description: " " },
           onRender: renderAccount
         });
         settings.addParam({
-          component: COMPONENT,
+          component: ACCOUNT_COMPONENT,
           param: { name: "lampa_sync_api_quota", type: "static", default: false },
           field: { name: t("apiQuota"), description: " " },
           onRender: renderRateLimit
         });
-        addParam("lampa_sync_refresh_account", "button", t("refreshAccount"), "", refreshAccount);
+        addParam("lampa_sync_refresh_account", "button", t("refreshAccount"), "", refreshAccount, { component: ACCOUNT_COMPONENT });
         addParam(KEYS.remember, "trigger", t("remember"), t("rememberDesc"), (value) => {
           const enabled = value === true || value === "true";
           getRuntime().setRememberAuthorization(enabled);
-        }, { default: false });
+        }, { default: false, component: ACCOUNT_COMPONENT });
         addParam("lampa_sync_disconnect", "button", t("disconnect"), "", () => {
           getRuntime().disconnect();
           setAccountStatusState({ loading: false, error: false });
           updateAccount();
           notify(t("accountMissing"));
-        });
+        }, { component: ACCOUNT_COMPONENT });
         addParam(KEYS.scrobble, "trigger", t("scrobble"), t("scrobbleDesc"), (value) => {
           const enabled = value === true || value === "true";
           if (enabled && !getRuntime().getState().connected) {
@@ -4511,16 +4590,17 @@
             return;
           }
           storage.set(KEYS.scrobble, enabled);
-        }, { default: false });
+        }, { default: false, component: PLAYBACK_COMPONENT });
         addParam(KEYS.autoWatching, "trigger", t("autoWatching"), t("autoWatchingDesc"), (value) => {
           storage.set(KEYS.autoWatching, value === true || value === "true");
-        }, { default: true });
+        }, { default: true, component: PLAYBACK_COMPONENT });
         addParam(KEYS.threshold, "select", t("threshold"), t("thresholdDesc"), null, {
           values: { 50: "50%", 60: "60%", 70: "70%", 80: "80%", 85: "85%", 90: "90%", 95: "95%", 100: "100%" },
-          default: 80
+          default: 80,
+          component: PLAYBACK_COMPONENT
         });
-        addParam("lampa_sync_watchlist_now", "button", t("syncNow"), "", manualSync);
-        addParam("lampa_sync_initial_watchlater", "button", t("initialSync"), t("initialSyncDesc"), initialSync);
+        addParam("lampa_sync_watchlist_now", "button", t("syncNow"), "", manualSync, { component: WATCHLIST_COMPONENT });
+        addParam("lampa_sync_initial_watchlater", "button", t("initialSync"), t("initialSyncDesc"), initialSync, { component: WATCHLIST_COMPONENT });
         if (typeof (root == null ? void 0 : root.setInterval) === "function") {
           rateLimitTimer = root.setInterval(updateRateLimit, 6e4);
         }
@@ -4534,9 +4614,11 @@
       var _a, _b;
       if (!started) return;
       if (authModalOpen) cancelAuthorization();
-      try {
-        (_b = (_a = Lampa.SettingsApi).removeComponent) == null ? void 0 : _b.call(_a, COMPONENT);
-      } catch {
+      for (const component of [COMPONENT, ACCOUNT_COMPONENT, PLAYBACK_COMPONENT, WATCHLIST_COMPONENT]) {
+        try {
+          (_b = (_a = Lampa.SettingsApi).removeComponent) == null ? void 0 : _b.call(_a, component);
+        } catch {
+        }
       }
       accountItem = null;
       rateLimitItem = null;
@@ -4677,6 +4759,7 @@
     });
     auth = createSimklAuthAdapter({ storage, http });
     const provider = createSimklProviderAdapter({ http, auth, governor });
+    const account = createSimklAccountService({ auth, provider });
     const favorites = createFavoritesAdapter(Lampa);
     const cardContext = createCardContextAdapter();
     const playback = createPlaybackAdapter({ Lampa });
@@ -4717,22 +4800,7 @@
       }
       (_b = settingsUI == null ? void 0 : settingsUI.setAccountStatusState) == null ? void 0 : _b.call(settingsUI, { loading: true, error: false });
       try {
-        const data = await provider.request("GET", "/users/settings", null, {
-          cacheKey: null,
-          cacheTtlMs: 0,
-          retryReadOnce: true
-        });
-        const account = data == null ? void 0 : data.account;
-        const accountId = Number(account == null ? void 0 : account.id);
-        const plan = String((account == null ? void 0 : account.type) || "").toLowerCase();
-        if (!Number.isFinite(accountId) || accountId <= 0 || !["free", "pro", "vip"].includes(plan)) {
-          throw new Error("Simkl returned an invalid account settings response");
-        }
-        const status = auth.setAccountStatus({
-          account_id: accountId,
-          plan,
-          checked_at: (/* @__PURE__ */ new Date()).toISOString()
-        });
+        const status = await account.refresh();
         (_c = settingsUI == null ? void 0 : settingsUI.setAccountStatusState) == null ? void 0 : _c.call(settingsUI, { loading: false, error: false });
         return status;
       } catch (error) {
@@ -4751,7 +4819,7 @@
           provider: provider.id,
           connected: auth.isConnected(),
           accountId: auth.getAccountId() || null,
-          accountStatus: auth.getAccountStatus(),
+          accountStatus: account.getStatus(),
           rateLimitStatus: auth.isConnected() && rateLimitStatus ? { ...rateLimitStatus } : null,
           authRestoreState,
           watchlistSync: watchlistSync.getState(),

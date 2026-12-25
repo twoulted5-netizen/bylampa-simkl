@@ -2668,3 +2668,83 @@ test('Settings component registration uses the current runtime version and compo
   assert.ok(params.some((entry) => entry.param.name === 'lampa_sync_account_status'));
   assert.ok(params.some((entry) => entry.param.name === 'lampa_sync_api_quota'));
 });
+
+test('Settings are split into native root navigation and three subpages', async () => {
+  const { createSettingsUI } = await import('../src/ui/settings-ui.js');
+  const components = [];
+  const params = [];
+  let opened = null;
+  const Lampa = {
+    Storage: { get: (_key, fallback) => fallback },
+    Settings: { create: (component) => { opened = component; } },
+    SettingsApi: {
+      removeComponent() {},
+      addComponent(value) { components.push(value); },
+      addParam(value) { params.push(value); }
+    }
+  };
+  const ui = createSettingsUI({
+    Lampa,
+    root: {},
+    storage: fakeStorage({}),
+    getRuntime: () => ({
+      version: '0.1.0-alpha.5',
+      getSettings: () => ({ clientId: '' }),
+      getState: () => ({ connected: false, accountStatus: null })
+    })
+  });
+
+  ui.start();
+  assert.deepEqual(components.map((entry) => entry.component), [
+    'lampa_sync_settings',
+    'lampa_sync_settings_account',
+    'lampa_sync_settings_playback',
+    'lampa_sync_settings_watchlist'
+  ]);
+  const byComponent = (component) => params.filter((entry) => entry.component === component);
+  assert.deepEqual(byComponent('lampa_sync_settings').map((entry) => entry.param.name), [
+    'lampa_sync_open_account', 'lampa_sync_open_playback', 'lampa_sync_open_watchlist'
+  ]);
+  assert.deepEqual(byComponent('lampa_sync_settings_account').map((entry) => entry.param.name), [
+    'lampa_sync_client_id', 'lampa_sync_connect', 'lampa_sync_account_status',
+    'lampa_sync_api_quota', 'lampa_sync_refresh_account', 'lampa_sync_remember_auth',
+    'lampa_sync_disconnect'
+  ]);
+  assert.ok(byComponent('lampa_sync_settings_playback').some((entry) => entry.param.name === 'lampa_sync_scrobble_enabled'));
+  assert.ok(byComponent('lampa_sync_settings_watchlist').some((entry) => entry.param.name === 'lampa_sync_watchlist_now'));
+
+  const navigation = params.find((entry) => entry.param.name === 'lampa_sync_open_playback');
+  navigation.onRender({ on: (_events, callback) => callback() });
+  assert.equal(opened, 'lampa_sync_settings_playback');
+});
+
+test('Simkl account service owns account endpoint parsing and preserves the service contract', async () => {
+  const { createSimklAccountService } = await import('../src/providers/simkl/account.js');
+  const calls = [];
+  let status = null;
+  const auth = {
+    isConnected: () => true,
+    setAccountStatus: (value) => { status = value; return value; },
+    getAccountStatus: () => status,
+    getAccountId: () => status?.account_id ? String(status.account_id) : ''
+  };
+  const service = createSimklAccountService({
+    auth,
+    provider: { request: async (...args) => { calls.push(args); return { account: { id: 123, type: 'VIP' } }; } },
+    now: () => Date.parse('2026-12-25T10:15:00.000Z')
+  });
+
+  assert.deepEqual(await service.refresh(), {
+    account_id: 123,
+    plan: 'vip',
+    checked_at: '2026-12-25T10:15:00.000Z'
+  });
+  assert.deepEqual(calls[0].slice(0, 2), ['GET', '/users/settings']);
+  assert.equal(service.getStatus().plan, 'vip');
+
+  const invalid = createSimklAccountService({
+    auth,
+    provider: { request: async () => ({ account: { id: 123, type: 'enterprise' } }) }
+  });
+  await assert.rejects(invalid.refresh, /invalid account settings response/);
+});

@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.js",
-    "check": "npm test && npm run build && node --check dist/Lampa-Sync.js && node scripts/check-bundle.mjs",
+    "check": "npm test && node scripts/check-import-boundaries.mjs && npm run build && node --check dist/Lampa-Sync.js && node scripts/check-bundle.mjs",
     "release:alpha": "npm version prerelease --preid=alpha --no-git-tag-version"
   },
   "devDependencies": {
