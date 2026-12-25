@@ -70,5 +70,3 @@ test('Lampa activity adapter reports the initial Later view and tolerates a miss
   assert.deepEqual(changes, [{ watchLaterActive: true, initial: true }]);
   unsubscribe();
 });
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

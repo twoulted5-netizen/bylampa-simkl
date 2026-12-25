@@ -52,5 +52,3 @@ export function createLampaActivityAdapter({ Lampa, intervalMs = 1000 } = {}) {
     refreshWatchLater
   });
 }
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
