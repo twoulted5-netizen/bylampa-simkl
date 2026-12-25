@@ -28,6 +28,21 @@ src/infrastructure owns HTTP transport, the shared request governor, and the Sim
 
 src/features contains Scrobbling and Watchlist domain services. src/ui is a separate RU/EN presentation layer. src/sync owns module lifecycle and provider identity resolution.
 
+Import-layer boundaries are checked by `scripts/check-import-boundaries.mjs` and are part of `npm run check`. The allowed direction is:
+
+```text
+runtime -> sync, features, providers, lampa, ui, infrastructure, shared
+features -> sync, providers, lampa, shared
+sync -> providers, shared
+providers -> providers, infrastructure, shared
+lampa -> lampa, shared
+ui -> ui, shared
+infrastructure -> infrastructure, shared
+shared -> shared
+```
+
+Same-layer imports are allowed. `src/version.js` is the only shared module. There are no cross-layer exceptions; dependency injection is used where a lower layer needs runtime-owned services. The checker parses local static ES imports, reports forbidden edges and unresolved imports, and rejects every cycle in the actual source graph.
+
 ## Identity rules
 
 The following are different dimensions and must never be collapsed:

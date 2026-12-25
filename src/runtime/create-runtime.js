@@ -9,6 +9,7 @@ import { nextSimklQuotaResetAt } from '../infrastructure/simkl-rate-limit.js';
 import { createRequestGovernor } from '../infrastructure/request-governor.js';
 import { createSimklAuthAdapter } from '../providers/simkl/auth.js';
 import { createSimklProviderAdapter } from '../providers/simkl/adapter.js';
+import { createSimklAccountService } from '../providers/simkl/account.js';
 import { createFavoritesAdapter } from '../lampa/favorites-adapter.js';
 import { createPlaybackAdapter } from '../lampa/playback-adapter.js';
 import { createLampaMediaResolver } from '../lampa/media-resolver.js';
@@ -74,6 +75,7 @@ export function createRuntime({
   });
   auth = createSimklAuthAdapter({ storage, http });
   const provider = createSimklProviderAdapter({ http, auth, governor });
+  const account = createSimklAccountService({ auth, provider });
   const favorites = createFavoritesAdapter(Lampa);
   const cardContext = createCardContextAdapter();
   const playback = createPlaybackAdapter({ Lampa });
@@ -96,28 +98,13 @@ export function createRuntime({
   let authRestoreState = 'not-attempted';
 
   async function refreshAccountStatus() {
-    if (!auth.isConnected()) {
+    if (!provider.isConnected()) {
       settingsUI?.setAccountStatusState?.({ loading: false, error: false });
       return null;
     }
     settingsUI?.setAccountStatusState?.({ loading: true, error: false });
     try {
-      const data = await provider.request('GET', '/users/settings', null, {
-        cacheKey: null,
-        cacheTtlMs: 0,
-        retryReadOnce: true
-      });
-      const account = data?.account;
-      const accountId = Number(account?.id);
-      const plan = String(account?.type || '').toLowerCase();
-      if (!Number.isFinite(accountId) || accountId <= 0 || !['free', 'pro', 'vip'].includes(plan)) {
-        throw new Error('Simkl returned an invalid account settings response');
-      }
-      const status = auth.setAccountStatus({
-        account_id: accountId,
-        plan,
-        checked_at: new Date().toISOString()
-      });
+      const status = await account.refresh();
       settingsUI?.setAccountStatusState?.({ loading: false, error: false });
       return status;
     } catch (error) {
@@ -135,10 +122,10 @@ export function createRuntime({
         started,
         state: startupState,
         provider: provider.id,
-        connected: auth.isConnected(),
-        accountId: auth.getAccountId() || null,
-        accountStatus: auth.getAccountStatus(),
-        rateLimitStatus: auth.isConnected() && rateLimitStatus ? { ...rateLimitStatus } : null,
+        connected: provider.isConnected(),
+        accountId: account.getAccountId() || null,
+        accountStatus: account.getStatus(),
+        rateLimitStatus: provider.isConnected() && rateLimitStatus ? { ...rateLimitStatus } : null,
         authRestoreState,
         watchlistSync: watchlistSync.getState(),
         migration: migrationReport ? {
@@ -269,7 +256,7 @@ export function createRuntime({
     try {
       const restored = await auth.restore();
       authRestoreState = restored.state;
-      if (auth.isConnected()) {
+      if (provider.isConnected()) {
         try { await refreshAccountStatus(); }
         catch (accountError) {
           runtimeLogger.warn('account_status_refresh_failed', {
@@ -281,7 +268,7 @@ export function createRuntime({
       }
     } catch (error) {
       authRestoreState = 'restore-failed';
-      settingsUI?.setAccountStatusState?.({ loading: false, error: auth.isConnected() });
+      settingsUI?.setAccountStatusState?.({ loading: false, error: provider.isConnected() });
       runtimeLogger.warn('auth_restore_failed', {
         status: Number(error?.status) || 0,
         code: String(error?.apiCode || error?.code || ''),
@@ -304,7 +291,7 @@ export function createRuntime({
     runtimeLogger.info('runtime_started', {
       version: LAMPA_SYNC_VERSION,
       provider: provider.id,
-      connected: auth.isConnected(),
+      connected: provider.isConnected(),
       authRestoreState
     });
     return api.getState();

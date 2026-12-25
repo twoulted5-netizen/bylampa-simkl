@@ -3,6 +3,12 @@ import { accountStatusDescription, rateLimitDescription, SETTINGS_COMPONENT_ICON
 const TEXT = {
   en: {
     component: 'Lampa Sync',
+    accountPage: 'Simkl account',
+    playbackPage: 'Playback',
+    watchlistPage: 'Watchlist',
+    openAccount: 'Simkl account',
+    openPlayback: 'Playback',
+    openWatchlist: 'Watchlist',
     clientId: 'Simkl Client ID',
     clientIdDesc: 'Public Client ID for Simkl AUTH V2.',
     unset: 'Not set',
@@ -52,6 +58,12 @@ const TEXT = {
   },
   ru: {
     component: 'Lampa Sync',
+    accountPage: 'Аккаунт Simkl',
+    playbackPage: 'Воспроизведение',
+    watchlistPage: 'Список просмотра',
+    openAccount: 'Аккаунт Simkl',
+    openPlayback: 'Воспроизведение',
+    openWatchlist: 'Список просмотра',
     clientId: 'Simkl Client ID',
     clientIdDesc: 'Публичный Client ID для Simkl AUTH V2.',
     unset: 'Не задан',
@@ -102,6 +114,9 @@ const TEXT = {
 };
 
 const COMPONENT = 'lampa_sync_settings';
+const ACCOUNT_COMPONENT = 'lampa_sync_settings_account';
+const PLAYBACK_COMPONENT = 'lampa_sync_settings_playback';
+const WATCHLIST_COMPONENT = 'lampa_sync_settings_watchlist';
 const KEYS = {
   remember: 'lampa_sync_remember_auth',
   scrobble: 'lampa_sync_scrobble_enabled',
@@ -413,12 +428,27 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
   }
 
   function addParam(name, type, title, description, onChange = null, extra = {}) {
+    const { component = COMPONENT, ...paramExtra } = extra;
     Lampa.SettingsApi.addParam({
-      component: COMPONENT,
-      param: { name, type, ...extra },
+      component,
+      param: { name, type, ...paramExtra },
       field: { name: title, description: description || '' },
       ...(onChange ? { onChange } : {})
     });
+  }
+
+  function openSettings(component) {
+    try {
+      Lampa.Settings?.create?.(component, {
+        onBack: () => Lampa.Settings?.create?.(COMPONENT)
+      });
+    } catch (error) {
+      log('warn', 'navigation_failed', { component, message: String(error?.message || error).slice(0, 180) });
+    }
+  }
+
+  function addNavigationParam(name, title, component) {
+    addParam(name, 'button', title, '', () => openSettings(component));
   }
 
   function start() {
@@ -431,44 +461,55 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
     }
     started = true;
     try {
-      settings.removeComponent?.(COMPONENT);
+      for (const component of [COMPONENT, ACCOUNT_COMPONENT, PLAYBACK_COMPONENT, WATCHLIST_COMPONENT]) {
+        settings.removeComponent?.(component);
+      }
       settings.addComponent({
         component: COMPONENT,
         name: settingsComponentName(getRuntime()?.version, t('component')),
         icon: SETTINGS_COMPONENT_ICON
       });
 
+      // Lampa's native subpage pattern: templates are hidden from the main
+      // settings list and opened from button parameters via Settings.create.
+      for (const component of [ACCOUNT_COMPONENT, PLAYBACK_COMPONENT, WATCHLIST_COMPONENT]) {
+        Lampa.Template?.add?.('settings_' + component, '<div></div>');
+      }
+      addNavigationParam('lampa_sync_open_account', t('openAccount'), ACCOUNT_COMPONENT);
+      addNavigationParam('lampa_sync_open_playback', t('openPlayback'), PLAYBACK_COMPONENT);
+      addNavigationParam('lampa_sync_open_watchlist', t('openWatchlist'), WATCHLIST_COMPONENT);
+
       settings.addParam({
-        component: COMPONENT,
+        component: ACCOUNT_COMPONENT,
         param: { name: 'lampa_sync_client_id', type: 'button' },
         field: { name: t('clientId'), description: t('clientIdDesc') },
         onRender: renderClientId,
         onChange: editClientId
       });
-      addParam('lampa_sync_connect', 'button', t('connect'), t('connectDesc'), connect);
+      addParam('lampa_sync_connect', 'button', t('connect'), t('connectDesc'), connect, { component: ACCOUNT_COMPONENT });
       settings.addParam({
-        component: COMPONENT,
+        component: ACCOUNT_COMPONENT,
         param: { name: 'lampa_sync_account_status', type: 'static', default: false },
         field: { name: t('account'), description: ' ' },
         onRender: renderAccount
       });
       settings.addParam({
-        component: COMPONENT,
+        component: ACCOUNT_COMPONENT,
         param: { name: 'lampa_sync_api_quota', type: 'static', default: false },
         field: { name: t('apiQuota'), description: ' ' },
         onRender: renderRateLimit
       });
-      addParam('lampa_sync_refresh_account', 'button', t('refreshAccount'), '', refreshAccount);
+      addParam('lampa_sync_refresh_account', 'button', t('refreshAccount'), '', refreshAccount, { component: ACCOUNT_COMPONENT });
       addParam(KEYS.remember, 'trigger', t('remember'), t('rememberDesc'), (value) => {
         const enabled = value === true || value === 'true';
         getRuntime().setRememberAuthorization(enabled);
-      }, { default: false });
+      }, { default: false, component: ACCOUNT_COMPONENT });
       addParam('lampa_sync_disconnect', 'button', t('disconnect'), '', () => {
         getRuntime().disconnect();
         setAccountStatusState({ loading: false, error: false });
         updateAccount();
         notify(t('accountMissing'));
-      });
+      }, { component: ACCOUNT_COMPONENT });
       addParam(KEYS.scrobble, 'trigger', t('scrobble'), t('scrobbleDesc'), (value) => {
         const enabled = value === true || value === 'true';
         if (enabled && !getRuntime().getState().connected) {
@@ -477,16 +518,17 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
           return;
         }
         storage.set(KEYS.scrobble, enabled);
-      }, { default: false });
+      }, { default: false, component: PLAYBACK_COMPONENT });
       addParam(KEYS.autoWatching, 'trigger', t('autoWatching'), t('autoWatchingDesc'), (value) => {
         storage.set(KEYS.autoWatching, value === true || value === 'true');
-      }, { default: true });
+      }, { default: true, component: PLAYBACK_COMPONENT });
       addParam(KEYS.threshold, 'select', t('threshold'), t('thresholdDesc'), null, {
         values: { 50: '50%', 60: '60%', 70: '70%', 80: '80%', 85: '85%', 90: '90%', 95: '95%', 100: '100%' },
-        default: 80
+        default: 80,
+        component: PLAYBACK_COMPONENT
       });
-      addParam('lampa_sync_watchlist_now', 'button', t('syncNow'), '', manualSync);
-      addParam('lampa_sync_initial_watchlater', 'button', t('initialSync'), t('initialSyncDesc'), initialSync);
+      addParam('lampa_sync_watchlist_now', 'button', t('syncNow'), '', manualSync, { component: WATCHLIST_COMPONENT });
+      addParam('lampa_sync_initial_watchlater', 'button', t('initialSync'), t('initialSyncDesc'), initialSync, { component: WATCHLIST_COMPONENT });
       if (typeof root?.setInterval === 'function') {
         rateLimitTimer = root.setInterval(updateRateLimit, 60_000);
       }

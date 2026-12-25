@@ -2493,15 +2493,16 @@ test('legacy settings and AUTH V2 refresh token migrate with real Lampa Storage 
   assert.equal(auth.rememberEnabled(), true);
 });
 
-test('manual Lampa URL install is given a display name because @name is not read', () => {
+test('manual production and test URL installs receive distinct display names', () => {
   const installed = [
     { url: 'https://twoulted5-netizen.github.io/lampa-sync/Lampa-Sync.js?cache=true', status: 1 },
+    { url: 'https://twoulted5-netizen.github.io/lampa-sync/Lampa-Sync-test.js', status: 1 },
     { url: 'https://example.com/other.js', status: 1, name: 'Other Plugin' }
   ];
   let saved = 0;
   const Lampa = {
     Plugins: {
-      get: () => installed.slice(),
+      get: () => installed,
       save: () => { saved += 1; }
     }
   };
@@ -2509,7 +2510,8 @@ test('manual Lampa URL install is given a display name because @name is not read
   const result = setInstalledPluginName(Lampa);
   assert.deepEqual(result, { matched: true, changed: true });
   assert.equal(installed[0].name, 'Lampa Sync');
-  assert.equal(installed[1].name, 'Other Plugin');
+  assert.equal(installed[1].name, 'Lampa Sync Test');
+  assert.equal(installed[2].name, 'Other Plugin');
   assert.equal(saved, 1);
 });
 
@@ -2667,4 +2669,98 @@ test('Settings component registration uses the current runtime version and compo
   assert.equal(components[0].icon, SETTINGS_COMPONENT_ICON);
   assert.ok(params.some((entry) => entry.param.name === 'lampa_sync_account_status'));
   assert.ok(params.some((entry) => entry.param.name === 'lampa_sync_api_quota'));
+});
+
+test('Settings are split into native root navigation and three subpages', async () => {
+  const { createSettingsUI } = await import('../src/ui/settings-ui.js');
+  const components = [];
+  const params = [];
+  const templates = [];
+  const navigations = [];
+  const Lampa = {
+    Storage: { get: (_key, fallback) => fallback },
+    Template: { add: (...args) => templates.push(args) },
+    Settings: { create: (component, options) => navigations.push({ component, options }) },
+    SettingsApi: {
+      removeComponent() {},
+      addComponent(value) { components.push(value); },
+      addParam(value) { params.push(value); }
+    }
+  };
+  const ui = createSettingsUI({
+    Lampa,
+    root: {},
+    storage: fakeStorage({}),
+    getRuntime: () => ({
+      version: '0.1.0-alpha.5',
+      getSettings: () => ({ clientId: '' }),
+      getState: () => ({ connected: false, accountStatus: null })
+    })
+  });
+
+  ui.start();
+  assert.deepEqual(components.map((entry) => entry.component), ['lampa_sync_settings']);
+  assert.deepEqual(templates, [
+    ['settings_lampa_sync_settings_account', '<div></div>'],
+    ['settings_lampa_sync_settings_playback', '<div></div>'],
+    ['settings_lampa_sync_settings_watchlist', '<div></div>']
+  ]);
+  const byComponent = (component) => params.filter((entry) => entry.component === component);
+  assert.deepEqual(byComponent('lampa_sync_settings').map((entry) => entry.param.name), [
+    'lampa_sync_open_account', 'lampa_sync_open_playback', 'lampa_sync_open_watchlist'
+  ]);
+  assert.deepEqual(byComponent('lampa_sync_settings_account').map((entry) => entry.param.name), [
+    'lampa_sync_client_id', 'lampa_sync_connect', 'lampa_sync_account_status',
+    'lampa_sync_api_quota', 'lampa_sync_refresh_account', 'lampa_sync_remember_auth',
+    'lampa_sync_disconnect'
+  ]);
+  assert.deepEqual(byComponent('lampa_sync_settings_playback').map((entry) => entry.param.name), [
+    'lampa_sync_scrobble_enabled', 'lampa_sync_auto_add_show_watching', 'lampa_sync_scrobble_completion_percent'
+  ]);
+  assert.deepEqual(byComponent('lampa_sync_settings_watchlist').map((entry) => entry.param.name), [
+    'lampa_sync_watchlist_now', 'lampa_sync_initial_watchlater'
+  ]);
+  assert.equal(byComponent('lampa_sync_settings_account').find((entry) => entry.param.name === 'lampa_sync_remember_auth').param.default, false);
+  assert.equal(byComponent('lampa_sync_settings_playback').find((entry) => entry.param.name === 'lampa_sync_scrobble_enabled').param.default, false);
+  assert.equal(byComponent('lampa_sync_settings_playback').find((entry) => entry.param.name === 'lampa_sync_auto_add_show_watching').param.default, true);
+  assert.equal(byComponent('lampa_sync_settings_playback').find((entry) => entry.param.name === 'lampa_sync_scrobble_completion_percent').param.default, 80);
+
+  const navigation = params.find((entry) => entry.param.name === 'lampa_sync_open_playback');
+  assert.equal(navigation.param.type, 'button');
+  navigation.onChange();
+  assert.equal(navigations[0].component, 'lampa_sync_settings_playback');
+  assert.equal(typeof navigations[0].options.onBack, 'function');
+  navigations[0].options.onBack();
+  assert.equal(navigations[1].component, 'lampa_sync_settings');
+});
+
+test('Simkl account service owns account endpoint parsing and preserves the service contract', async () => {
+  const { createSimklAccountService } = await import('../src/providers/simkl/account.js');
+  const calls = [];
+  let status = null;
+  const auth = {
+    isConnected: () => true,
+    setAccountStatus: (value) => { status = value; return value; },
+    getAccountStatus: () => status,
+    getAccountId: () => status?.account_id ? String(status.account_id) : ''
+  };
+  const service = createSimklAccountService({
+    auth,
+    provider: { request: async (...args) => { calls.push(args); return { account: { id: 123, type: 'VIP' } }; } },
+    now: () => Date.parse('2026-12-25T10:15:00.000Z')
+  });
+
+  assert.deepEqual(await service.refresh(), {
+    account_id: 123,
+    plan: 'vip',
+    checked_at: '2026-12-25T10:15:00.000Z'
+  });
+  assert.deepEqual(calls[0].slice(0, 2), ['GET', '/users/settings']);
+  assert.equal(service.getStatus().plan, 'vip');
+
+  const invalid = createSimklAccountService({
+    auth,
+    provider: { request: async () => ({ account: { id: 123, type: 'enterprise' } }) }
+  });
+  await assert.rejects(invalid.refresh, /invalid account settings response/);
 });
