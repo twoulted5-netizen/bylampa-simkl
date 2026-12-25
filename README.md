@@ -33,6 +33,8 @@ The test channel is built from `refactor/settings-provider-boundaries` and is ve
 
 ## Development
 
+Work tracking: [GitHub Issues](https://github.com/twoulted5-netizen/lampa-sync/issues) is the single project backlog. See [WORKFLOW.md](./WORKFLOW.md) for issue lifecycle, session handoff and acceptance rules. Notion stores durable decisions, not a duplicate task list.
+
 Requirements: Node.js 22+ and npm.
 
     npm ci
