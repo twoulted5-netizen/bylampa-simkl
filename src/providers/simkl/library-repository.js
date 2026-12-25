@@ -217,7 +217,7 @@ export function createSimklLibraryRepository({
     return Object.fromEntries(collections.map((collection) => [collection, cache[collection]]));
   }
 
-  async function getCollection(collection, { forceFull = false, activitiesSnapshot = null } = {}) {
+  async function getCollection(collection, { forceFull = false, refreshActivities = false, activitiesSnapshot = null } = {}) {
     if (!COLLECTIONS.includes(collection)) throw new TypeError('Unknown Simkl collection');
     const id = accountId();
     const key = id + ':' + collection;
@@ -225,7 +225,7 @@ export function createSimklLibraryRepository({
 
     const task = (async () => {
       const cache = readCache();
-      const activities = activitiesSnapshot || await getActivities(forceFull);
+      const activities = activitiesSnapshot || await getActivities(forceFull || refreshActivities);
       assertAccount(id);
       if (forceFull || !isObject(cache[snapshotKey(collection)])) {
         return loadFullCollection(collection, cache, activities, id);
@@ -256,7 +256,7 @@ export function createSimklLibraryRepository({
 
     const task = (async () => {
       const cache = readCache();
-      const activities = options.activitiesSnapshot || await getActivities(Boolean(options.forceFull));
+      const activities = options.activitiesSnapshot || await getActivities(Boolean(options.forceFull || options.refreshActivities));
       assertAccount(id);
       const needsFull = Boolean(options.forceFull) ||
         unique.some((collection) => !isObject(cache[snapshotKey(collection)]) || !Array.isArray(cache[collection]));
@@ -309,3 +309,5 @@ export function createSimklLibraryRepository({
     getAccountId: accountId
   });
 }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

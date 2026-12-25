@@ -209,6 +209,7 @@ export function createScrobblingFeature({
   cardContext,
   playback = null,
   logger = null,
+  onScrobbleStop = null,
   now = () => Date.now(),
   setTimer = setTimeout,
   clearTimer = clearTimeout
@@ -355,6 +356,8 @@ export function createScrobblingFeature({
     body.progress = Math.max(0, Math.min(100, Math.round(item.progress * 100) / 100));
     const minProgress = item.action === 'pause' ? '' : '?min_progress=' + completionPercent();
     const path = '/scrobble/' + item.action + minProgress;
+    let stopConfirmed = false;
+    let stopResponse = null;
 
     try {
       const response = await provider.request('POST', path, body, {
@@ -362,6 +365,10 @@ export function createScrobblingFeature({
         onDispatch: () => { lastRequestAt = now(); }
       });
       item.session.lastAction = item.action;
+      if (item.action === 'stop') {
+        stopConfirmed = true;
+        stopResponse = response;
+      }
       log('info', item.action, {
         sessionId: item.session.id,
         progress: body.progress,
@@ -371,6 +378,7 @@ export function createScrobblingFeature({
     } catch (error) {
       if (item.action === 'stop' && Number(error.status) === 409) {
         item.session.lastAction = 'stop';
+        stopConfirmed = true;
         log('info', 'already_finalized', { sessionId: item.session.id, progress: body.progress });
       } else {
         const rateLimited = Number(error.status) === 400 &&
@@ -396,6 +404,18 @@ export function createScrobblingFeature({
       if (item.followUp) upsertPending(item.followUp, false);
       inFlight = null;
       scheduleDrain();
+    }
+
+    if (stopConfirmed && typeof onScrobbleStop === 'function') {
+      try {
+        await onScrobbleStop({ progress: body.progress, response: stopResponse });
+      } catch (error) {
+        log('warn', 'watchlist_refresh_after_stop_failed', {
+          status: Number(error?.status) || 0,
+          code: String(error?.apiCode || error?.code || ''),
+          message: String(error?.message || 'unknown').slice(0, 180)
+        });
+      }
     }
   }
 
@@ -658,3 +678,5 @@ export function createScrobblingFeature({
     })
   });
 }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
