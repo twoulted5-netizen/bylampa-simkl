@@ -2673,10 +2673,12 @@ test('Settings are split into native root navigation and three subpages', async 
   const { createSettingsUI } = await import('../src/ui/settings-ui.js');
   const components = [];
   const params = [];
-  let opened = null;
+  const templates = [];
+  const navigations = [];
   const Lampa = {
     Storage: { get: (_key, fallback) => fallback },
-    Settings: { create: (component) => { opened = component; } },
+    Template: { add: (...args) => templates.push(args) },
+    Settings: { create: (component, options) => navigations.push({ component, options }) },
     SettingsApi: {
       removeComponent() {},
       addComponent(value) { components.push(value); },
@@ -2695,11 +2697,11 @@ test('Settings are split into native root navigation and three subpages', async 
   });
 
   ui.start();
-  assert.deepEqual(components.map((entry) => entry.component), [
-    'lampa_sync_settings',
-    'lampa_sync_settings_account',
-    'lampa_sync_settings_playback',
-    'lampa_sync_settings_watchlist'
+  assert.deepEqual(components.map((entry) => entry.component), ['lampa_sync_settings']);
+  assert.deepEqual(templates, [
+    ['settings_lampa_sync_settings_account', '<div></div>'],
+    ['settings_lampa_sync_settings_playback', '<div></div>'],
+    ['settings_lampa_sync_settings_watchlist', '<div></div>']
   ]);
   const byComponent = (component) => params.filter((entry) => entry.component === component);
   assert.deepEqual(byComponent('lampa_sync_settings').map((entry) => entry.param.name), [
@@ -2710,12 +2712,24 @@ test('Settings are split into native root navigation and three subpages', async 
     'lampa_sync_api_quota', 'lampa_sync_refresh_account', 'lampa_sync_remember_auth',
     'lampa_sync_disconnect'
   ]);
-  assert.ok(byComponent('lampa_sync_settings_playback').some((entry) => entry.param.name === 'lampa_sync_scrobble_enabled'));
-  assert.ok(byComponent('lampa_sync_settings_watchlist').some((entry) => entry.param.name === 'lampa_sync_watchlist_now'));
+  assert.deepEqual(byComponent('lampa_sync_settings_playback').map((entry) => entry.param.name), [
+    'lampa_sync_scrobble_enabled', 'lampa_sync_auto_add_show_watching', 'lampa_sync_scrobble_completion_percent'
+  ]);
+  assert.deepEqual(byComponent('lampa_sync_settings_watchlist').map((entry) => entry.param.name), [
+    'lampa_sync_watchlist_now', 'lampa_sync_initial_watchlater'
+  ]);
+  assert.equal(byComponent('lampa_sync_settings_account').find((entry) => entry.param.name === 'lampa_sync_remember_auth').param.default, false);
+  assert.equal(byComponent('lampa_sync_settings_playback').find((entry) => entry.param.name === 'lampa_sync_scrobble_enabled').param.default, false);
+  assert.equal(byComponent('lampa_sync_settings_playback').find((entry) => entry.param.name === 'lampa_sync_auto_add_show_watching').param.default, true);
+  assert.equal(byComponent('lampa_sync_settings_playback').find((entry) => entry.param.name === 'lampa_sync_scrobble_completion_percent').param.default, 80);
 
   const navigation = params.find((entry) => entry.param.name === 'lampa_sync_open_playback');
-  navigation.onRender({ on: (_events, callback) => callback() });
-  assert.equal(opened, 'lampa_sync_settings_playback');
+  assert.equal(navigation.param.type, 'button');
+  navigation.onChange();
+  assert.equal(navigations[0].component, 'lampa_sync_settings_playback');
+  assert.equal(typeof navigations[0].options.onBack, 'function');
+  navigations[0].options.onBack();
+  assert.equal(navigations[1].component, 'lampa_sync_settings');
 });
 
 test('Simkl account service owns account endpoint parsing and preserves the service contract', async () => {

@@ -34,3 +34,9 @@ test('boundary checker rejects an import cycle', () => {
   assert.equal(result.ok, false);
   assert.match(result.errors.join('\n'), /Import cycle/);
 });
+
+test('boundary checker rejects unresolved local imports', () => {
+  const result = checkImportGraph({ 'src/runtime/a.js': "import './missing.js';" });
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join('\n'), /Unresolved local import/);
+});

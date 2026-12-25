@@ -98,7 +98,7 @@ export function createRuntime({
   let authRestoreState = 'not-attempted';
 
   async function refreshAccountStatus() {
-    if (!auth.isConnected()) {
+    if (!provider.isConnected()) {
       settingsUI?.setAccountStatusState?.({ loading: false, error: false });
       return null;
     }
@@ -122,10 +122,10 @@ export function createRuntime({
         started,
         state: startupState,
         provider: provider.id,
-        connected: auth.isConnected(),
-        accountId: auth.getAccountId() || null,
+        connected: provider.isConnected(),
+        accountId: account.getAccountId() || null,
         accountStatus: account.getStatus(),
-        rateLimitStatus: auth.isConnected() && rateLimitStatus ? { ...rateLimitStatus } : null,
+        rateLimitStatus: provider.isConnected() && rateLimitStatus ? { ...rateLimitStatus } : null,
         authRestoreState,
         watchlistSync: watchlistSync.getState(),
         migration: migrationReport ? {
@@ -256,7 +256,7 @@ export function createRuntime({
     try {
       const restored = await auth.restore();
       authRestoreState = restored.state;
-      if (auth.isConnected()) {
+      if (provider.isConnected()) {
         try { await refreshAccountStatus(); }
         catch (accountError) {
           runtimeLogger.warn('account_status_refresh_failed', {
@@ -268,7 +268,7 @@ export function createRuntime({
       }
     } catch (error) {
       authRestoreState = 'restore-failed';
-      settingsUI?.setAccountStatusState?.({ loading: false, error: auth.isConnected() });
+      settingsUI?.setAccountStatusState?.({ loading: false, error: provider.isConnected() });
       runtimeLogger.warn('auth_restore_failed', {
         status: Number(error?.status) || 0,
         code: String(error?.apiCode || error?.code || ''),
@@ -291,7 +291,7 @@ export function createRuntime({
     runtimeLogger.info('runtime_started', {
       version: LAMPA_SYNC_VERSION,
       provider: provider.id,
-      connected: auth.isConnected(),
+      connected: provider.isConnected(),
       authRestoreState
     });
     return api.getState();

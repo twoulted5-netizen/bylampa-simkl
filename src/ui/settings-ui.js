@@ -438,18 +438,17 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
   }
 
   function openSettings(component) {
-    try { Lampa.Settings?.create?.(component); } catch (error) {
+    try {
+      Lampa.Settings?.create?.(component, {
+        onBack: () => Lampa.Settings?.create?.(COMPONENT)
+      });
+    } catch (error) {
       log('warn', 'navigation_failed', { component, message: String(error?.message || error).slice(0, 180) });
     }
   }
 
   function addNavigationParam(name, title, component) {
-    Lampa.SettingsApi.addParam({
-      component: COMPONENT,
-      param: { name, type: 'static', default: false },
-      field: { name: title, description: '' },
-      onRender: (item) => item?.on?.('hover:enter click', () => openSettings(component))
-    });
+    addParam(name, 'button', title, '', () => openSettings(component));
   }
 
   function start() {
@@ -471,9 +470,11 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
         icon: SETTINGS_COMPONENT_ICON
       });
 
-      settings.addComponent({ component: ACCOUNT_COMPONENT, name: t('accountPage') });
-      settings.addComponent({ component: PLAYBACK_COMPONENT, name: t('playbackPage') });
-      settings.addComponent({ component: WATCHLIST_COMPONENT, name: t('watchlistPage') });
+      // Lampa's native subpage pattern: templates are hidden from the main
+      // settings list and opened from button parameters via Settings.create.
+      for (const component of [ACCOUNT_COMPONENT, PLAYBACK_COMPONENT, WATCHLIST_COMPONENT]) {
+        Lampa.Template?.add?.('settings_' + component, '<div></div>');
+      }
       addNavigationParam('lampa_sync_open_account', t('openAccount'), ACCOUNT_COMPONENT);
       addNavigationParam('lampa_sync_open_playback', t('openPlayback'), PLAYBACK_COMPONENT);
       addNavigationParam('lampa_sync_open_watchlist', t('openWatchlist'), WATCHLIST_COMPONENT);
@@ -541,9 +542,7 @@ export function createSettingsUI({ Lampa, root = typeof window !== 'undefined' ?
   function stop() {
     if (!started) return;
     if (authModalOpen) cancelAuthorization();
-    for (const component of [COMPONENT, ACCOUNT_COMPONENT, PLAYBACK_COMPONENT, WATCHLIST_COMPONENT]) {
-      try { Lampa.SettingsApi.removeComponent?.(component); } catch {}
-    }
+    try { Lampa.SettingsApi.removeComponent?.(COMPONENT); } catch {}
     accountItem = null;
     rateLimitItem = null;
     if (rateLimitTimer !== null && typeof root?.clearInterval === 'function') {

@@ -1,7 +1,7 @@
 /*
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
- * @version 0.1.0-alpha.5
+ * @version 0.1.0-alpha.6
  */
 (() => {
   // src/runtime/logger.js
@@ -256,7 +256,7 @@
   // package.json
   var package_default = {
     name: "lampa-sync",
-    version: "0.1.0-alpha.5",
+    version: "0.1.0-alpha.6",
     private: true,
     description: "Modular Lampa client with provider adapters and synchronization modules",
     type: "module",
@@ -4507,24 +4507,21 @@
     function openSettings(component) {
       var _a, _b;
       try {
-        (_b = (_a = Lampa.Settings) == null ? void 0 : _a.create) == null ? void 0 : _b.call(_a, component);
+        (_b = (_a = Lampa.Settings) == null ? void 0 : _a.create) == null ? void 0 : _b.call(_a, component, {
+          onBack: () => {
+            var _a2, _b2;
+            return (_b2 = (_a2 = Lampa.Settings) == null ? void 0 : _a2.create) == null ? void 0 : _b2.call(_a2, COMPONENT);
+          }
+        });
       } catch (error) {
         log("warn", "navigation_failed", { component, message: String((error == null ? void 0 : error.message) || error).slice(0, 180) });
       }
     }
     function addNavigationParam(name, title, component) {
-      Lampa.SettingsApi.addParam({
-        component: COMPONENT,
-        param: { name, type: "static", default: false },
-        field: { name: title, description: "" },
-        onRender: (item) => {
-          var _a;
-          return (_a = item == null ? void 0 : item.on) == null ? void 0 : _a.call(item, "hover:enter click", () => openSettings(component));
-        }
-      });
+      addParam(name, "button", title, "", () => openSettings(component));
     }
     function start() {
-      var _a, _b, _c, _d;
+      var _a, _b, _c, _d, _e, _f;
       if (started) return true;
       const settings = Lampa == null ? void 0 : Lampa.SettingsApi;
       if (!settings || typeof settings.addComponent !== "function" || typeof settings.addParam !== "function") {
@@ -4545,9 +4542,9 @@
           name: settingsComponentName((_d = getRuntime()) == null ? void 0 : _d.version, t("component")),
           icon: SETTINGS_COMPONENT_ICON
         });
-        settings.addComponent({ component: ACCOUNT_COMPONENT, name: t("accountPage") });
-        settings.addComponent({ component: PLAYBACK_COMPONENT, name: t("playbackPage") });
-        settings.addComponent({ component: WATCHLIST_COMPONENT, name: t("watchlistPage") });
+        for (const component of [ACCOUNT_COMPONENT, PLAYBACK_COMPONENT, WATCHLIST_COMPONENT]) {
+          (_f = (_e = Lampa.Template) == null ? void 0 : _e.add) == null ? void 0 : _f.call(_e, "settings_" + component, "<div></div>");
+        }
         addNavigationParam("lampa_sync_open_account", t("openAccount"), ACCOUNT_COMPONENT);
         addNavigationParam("lampa_sync_open_playback", t("openPlayback"), PLAYBACK_COMPONENT);
         addNavigationParam("lampa_sync_open_watchlist", t("openWatchlist"), WATCHLIST_COMPONENT);
@@ -4614,11 +4611,9 @@
       var _a, _b;
       if (!started) return;
       if (authModalOpen) cancelAuthorization();
-      for (const component of [COMPONENT, ACCOUNT_COMPONENT, PLAYBACK_COMPONENT, WATCHLIST_COMPONENT]) {
-        try {
-          (_b = (_a = Lampa.SettingsApi).removeComponent) == null ? void 0 : _b.call(_a, component);
-        } catch {
-        }
+      try {
+        (_b = (_a = Lampa.SettingsApi).removeComponent) == null ? void 0 : _b.call(_a, COMPONENT);
+      } catch {
       }
       accountItem = null;
       rateLimitItem = null;
@@ -4794,7 +4789,7 @@
     let authRestoreState = "not-attempted";
     async function refreshAccountStatus() {
       var _a2, _b, _c, _d;
-      if (!auth.isConnected()) {
+      if (!provider.isConnected()) {
         (_a2 = settingsUI == null ? void 0 : settingsUI.setAccountStatusState) == null ? void 0 : _a2.call(settingsUI, { loading: false, error: false });
         return null;
       }
@@ -4817,10 +4812,10 @@
           started,
           state: startupState,
           provider: provider.id,
-          connected: auth.isConnected(),
-          accountId: auth.getAccountId() || null,
+          connected: provider.isConnected(),
+          accountId: account.getAccountId() || null,
           accountStatus: account.getStatus(),
-          rateLimitStatus: auth.isConnected() && rateLimitStatus ? { ...rateLimitStatus } : null,
+          rateLimitStatus: provider.isConnected() && rateLimitStatus ? { ...rateLimitStatus } : null,
           authRestoreState,
           watchlistSync: watchlistSync.getState(),
           migration: migrationReport ? {
@@ -4937,7 +4932,7 @@
       try {
         const restored = await auth.restore();
         authRestoreState = restored.state;
-        if (auth.isConnected()) {
+        if (provider.isConnected()) {
           try {
             await refreshAccountStatus();
           } catch (accountError) {
@@ -4950,7 +4945,7 @@
         }
       } catch (error) {
         authRestoreState = "restore-failed";
-        (_c = settingsUI == null ? void 0 : settingsUI.setAccountStatusState) == null ? void 0 : _c.call(settingsUI, { loading: false, error: auth.isConnected() });
+        (_c = settingsUI == null ? void 0 : settingsUI.setAccountStatusState) == null ? void 0 : _c.call(settingsUI, { loading: false, error: provider.isConnected() });
         runtimeLogger.warn("auth_restore_failed", {
           status: Number(error == null ? void 0 : error.status) || 0,
           code: String((error == null ? void 0 : error.apiCode) || (error == null ? void 0 : error.code) || ""),
@@ -4971,7 +4966,7 @@
       runtimeLogger.info("runtime_started", {
         version: LAMPA_SYNC_VERSION,
         provider: provider.id,
-        connected: auth.isConnected(),
+        connected: provider.isConnected(),
         authRestoreState
       });
       return api.getState();
