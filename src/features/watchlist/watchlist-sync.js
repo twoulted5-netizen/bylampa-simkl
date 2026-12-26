@@ -79,6 +79,8 @@ export function createWatchlistSyncFeature({
   let trailingPollOptions = null;
   let startupTimer = null;
   let resumeTimer = null;
+  let laterRefreshTimer = null;
+  let laterViewActive = false;
   let unsubscribePlayback = null;
   let unsubscribeActivity = null;
   let visibilityHandler = null;
@@ -102,6 +104,20 @@ export function createWatchlistSyncFeature({
       resumeTimer = null;
       return poll(options);
     }, delayMs);
+  }
+
+  function scheduleLaterRefresh() {
+    if (laterRefreshTimer !== null) clearTimer(laterRefreshTimer);
+    laterRefreshTimer = null;
+    if (!started || !laterViewActive) return;
+    laterRefreshTimer = setTimer(async () => {
+      laterRefreshTimer = null;
+      if (!started || !laterViewActive) return;
+      if (!root?.document?.hidden && accountId()) {
+        await poll({ refreshActivities: true });
+      }
+      scheduleLaterRefresh();
+    }, focusIntervalMs);
   }
 
   function accountId() {
@@ -412,7 +428,9 @@ export function createWatchlistSyncFeature({
     started = true;
     unsubscribePlayback = playback.onEvent(onPlaybackEvent);
     unsubscribeActivity = activity?.onChange?.((change) => {
-      if (!change?.watchLaterActive) return;
+      laterViewActive = change?.watchLaterActive === true;
+      scheduleLaterRefresh();
+      if (!laterViewActive) return;
       log('info', 'later_view_opened', { refreshActivities: true, initial: change.initial === true });
       return poll({ refreshActivities: true });
     }) || null;
@@ -431,8 +449,11 @@ export function createWatchlistSyncFeature({
     if (!started) return;
     if (startupTimer !== null) clearTimer(startupTimer);
     if (resumeTimer !== null) clearTimer(resumeTimer);
+    if (laterRefreshTimer !== null) clearTimer(laterRefreshTimer);
     startupTimer = null;
     resumeTimer = null;
+    laterRefreshTimer = null;
+    laterViewActive = false;
     if (root?.document?.removeEventListener && visibilityHandler) {
       root.document.removeEventListener('visibilitychange', visibilityHandler);
     }
@@ -454,6 +475,7 @@ export function createWatchlistSyncFeature({
     getState: () => ({
       started,
       playerActive,
+      laterViewActive,
       pendingPoll,
       queuedPoll: trailingPollOptions ? { ...trailingPollOptions } : null,
       lastPollAt,
