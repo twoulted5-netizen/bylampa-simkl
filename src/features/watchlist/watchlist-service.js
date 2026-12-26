@@ -1,5 +1,5 @@
 import { normalizeLampaCard } from '../../lampa/card-context.js';
-import { resolveProviderIdentity } from '../../sync/identity-resolver.js';
+import { resolveMediaIdentity } from '../../shared/media-identity-resolver.js';
 
 const COLLECTION_BY_CATALOG = Object.freeze({ anime: 'anime', movies: 'movies', shows: 'shows' });
 const COLLECTIONS = ['movies', 'shows', 'anime'];
@@ -23,29 +23,6 @@ function externalKey(ids) {
     .map((key) => key + ':' + String(ids[key])).join('|');
 }
 
-function normalizedTitle(value) {
-  return String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-}
-
-function titleAndYearMatch(left, right) {
-  const leftTitles = [left?.title, left?.name, left?.original_title, left?.original_name].map(normalizedTitle).filter(Boolean);
-  const rightTitles = [right?.title, right?.name, right?.original_title, right?.original_name].map(normalizedTitle).filter(Boolean);
-  if (!leftTitles.some((title) => rightTitles.includes(title))) return false;
-  const leftYear = Number.parseInt(left?.year || left?.release_date?.slice?.(0, 4) || left?.first_air_date?.slice?.(0, 4), 10) || null;
-  const rightYear = Number.parseInt(right?.year || right?.release_date?.slice?.(0, 4) || right?.first_air_date?.slice?.(0, 4), 10) || null;
-  return !(leftYear && rightYear && leftYear !== rightYear);
-}
-
-function externalIdsMatch(left, right) {
-  const a = left || {};
-  const b = right || {};
-  return Object.entries(a).some(([namespace, value]) =>
-    namespace !== 'simkl' && namespace !== 'simkl_id' && value !== null && typeof value !== 'undefined' && value !== '' &&
-    b[namespace] !== null && typeof b[namespace] !== 'undefined' && b[namespace] !== '' &&
-    String(value).toLowerCase() === String(b[namespace]).toLowerCase()
-  );
-}
-
 function lampaFavoriteCollection(card) {
   const format = String(card.mediaFormat || '').toLowerCase();
   if (format === 'movie' || format === 'film') return 'movies';
@@ -64,6 +41,8 @@ function candidateIdentity(entry, collection) {
       .map(([key, value]) => [key.toLowerCase(), String(value)])),
     title: media.title || media.name || '',
     year: Number.parseInt(media.year, 10) || null,
+    runtime: Number.parseFloat(media.runtime || media.duration || '') || null,
+    mediaFormat: collection === 'movies' || (collection === 'anime' && String(entry?.anime_type || '').toLowerCase() === 'movie') ? 'movie' : 'tv',
     status: entry.status || null
   };
 }
@@ -76,12 +55,14 @@ function normalizedTarget(normalized, collection) {
         value !== null && typeof value !== 'undefined' && value !== '')
       .map(([key, value]) => [key.toLowerCase(), String(value)])),
     title: normalized.title,
-    year: normalized.year || null
+    year: normalized.year || null,
+    runtime: normalized.runtime || null,
+    mediaFormat: normalized.mediaFormat || 'unknown'
   };
 }
 
 export function createWatchlistService({
-  provider, library, storage, favorites, cardContext, statusService, logger = null
+  provider, library, storage, favorites, cardContext, statusService, enrichCardIdentity = null, logger = null
 } = {}) {
   if (!provider || typeof provider.request !== 'function') throw new TypeError('Provider adapter is required');
   if (!library || typeof library.getCollections !== 'function') throw new TypeError('Simkl library repository is required');
@@ -184,7 +165,8 @@ export function createWatchlistService({
         catalog,
         ids: { ...(normalized.ids || {}), ...(linked.ids || {}) },
         year: normalized.year || linked.year || null,
-        title: normalized.title || linked.title || ''
+        title: normalized.title || linked.title || '',
+        runtime: normalized.runtime || linked.runtime || null
       };
     } else if (!collection) {
       const ids = normalized.ids || {};
@@ -202,7 +184,7 @@ export function createWatchlistService({
       const identity = candidateIdentity(entry, collection);
       if (identity) candidates.push({ identity, entry });
     }
-    const result = resolveProviderIdentity(target, candidates.map((item) => item.identity));
+    const result = resolveMediaIdentity(target, candidates.map((item) => item.identity));
     if (result.state === 'resolved') {
       const found = candidates.find((item) => item.identity === result.candidate);
       return { state: 'resolved', collection, identity: found.identity, entry: found.entry };
@@ -211,7 +193,7 @@ export function createWatchlistService({
   }
 
   async function resolveCard(card, { load = true } = {}) {
-    const { normalized, context, collection: hint } = normalizeCard(card);
+    let { normalized, context, collection: hint } = normalizeCard(card);
     const collections = hint ? [hint] : COLLECTIONS;
     const itemsByCollection = load
       ? await library.getCollections(collections)
@@ -221,12 +203,32 @@ export function createWatchlistService({
     const ambiguous = [];
     const identityConflicts = [];
     for (const collection of collections) {
-      const target = normalizedTarget(normalized, collection);
-      const result = resolveCandidate(target, collection, itemsByCollection[collection]);
+      let target = normalizedTarget(normalized, collection);
+      let rows = itemsByCollection[collection];
+      let result = resolveCandidate(target, collection, rows);
+      if (result.state === 'ambiguous' && !normalized.runtime && typeof enrichCardIdentity === 'function') {
+        try {
+          const enrichedCard = await enrichCardIdentity(card, collection);
+          const enrichedNormalized = normalizeLampaCard(enrichedCard, context);
+          if (enrichedNormalized.runtime) {
+            normalized = enrichedNormalized;
+            target = normalizedTarget(normalized, collection);
+            result = resolveCandidate(target, collection, rows);
+          }
+        } catch (error) {
+          log('warn', 'card_identity_enrichment_failed', {
+            collection,
+            message: String(error?.message || 'unknown').slice(0, 160)
+          });
+        }
+      }
+      if (result.state === 'ambiguous' && typeof library.enrichIdentityCandidates === 'function') {
+        rows = await library.enrichIdentityCandidates(collection, rows, target);
+        result = resolveCandidate(target, collection, rows);
+      }
       if (result.state === 'resolved') matches.push(result);
       else if (result.state === 'ambiguous') ambiguous.push({ collection, candidates: result.candidates || [] });
-      else if (result.state === 'not-found' &&
-        (result.method === 'external-id-year-mismatch' || result.method === 'external-id-title-year')) {
+      else if (result.state === 'not-found' && result.method === 'external-id-metadata') {
         identityConflicts.push({ collection, method: result.method });
       }
     }
@@ -243,7 +245,8 @@ export function createWatchlistService({
         item: {
           ids: media.ids || {},
           title: media.title || media.name || normalized.title,
-          year: Number.parseInt(media.year, 10) || normalized.year || undefined
+          year: Number.parseInt(media.year, 10) || normalized.year || undefined,
+          runtime: Number.parseFloat(media.runtime || media.duration || '') || normalized.runtime || undefined
         },
         card,
         normalized: { ...normalized, catalog: match.collection },
@@ -310,36 +313,45 @@ export function createWatchlistService({
     return key ? target.collection + ':' + key : '';
   }
 
+  function localCardIdentity(card, collection) {
+    const normalized = normalizeLampaCard(card, cardContext.resolve(card));
+    const resolvedCollection = collection && collection !== 'unknown'
+      ? collection
+      : lampaFavoriteCollection(normalized);
+    return {
+      provider: { id: null, collection: resolvedCollection === 'unknown' ? '' : resolvedCollection },
+      externalIds: Object.fromEntries(Object.entries(normalized.ids || {})
+        .filter(([namespace, value]) => namespace !== 'simkl' && namespace !== 'simkl_id' && value !== null && typeof value !== 'undefined' && value !== '')
+        .map(([namespace, value]) => [namespace.toLowerCase(), String(value)])),
+      title: normalized.title,
+      year: normalized.year,
+      runtime: normalized.runtime,
+      mediaFormat: normalized.mediaFormat
+    };
+  }
+
   function findLaterCard(target) {
     const cards = favorites.get('wath');
-    const wantedId = target.card?.id;
     const expectedCollection = lampaFavoriteCollection(target.normalized || {});
-    const sameCollection = (item) => {
-      const actual = lampaFavoriteCollection(normalizeLampaCard(item, cardContext.resolve(item)));
-      return !expectedCollection || expectedCollection === 'unknown' || !actual || actual === 'unknown' || actual === expectedCollection;
+    const targetIdentity = {
+      provider: { id: null, collection: expectedCollection === 'unknown' ? '' : expectedCollection },
+      externalIds: Object.fromEntries(Object.entries(target.item?.ids || {})
+        .filter(([namespace, value]) => namespace !== 'simkl' && namespace !== 'simkl_id' && value !== null && typeof value !== 'undefined' && value !== '')
+        .map(([namespace, value]) => [namespace.toLowerCase(), String(value)])),
+      title: target.item?.title || target.card?.title || target.card?.name || '',
+      year: target.item?.year || target.normalized?.year || null,
+      runtime: target.item?.runtime || target.normalized?.runtime || null,
+      mediaFormat: target.normalized?.mediaFormat || 'unknown'
     };
-    if (wantedId !== null && typeof wantedId !== 'undefined') {
-      const exact = cards.filter((item) => String(item.id) === String(wantedId) &&
-        sameCollection(item) && (!target.item?.title || titleAndYearMatch({ title: target.item.title, year: target.item.year }, item)));
-      if (exact.length === 1) return exact[0];
-      if (exact.length > 1) return null;
-    }
-
-    const wantedIds = target.item?.ids || {};
-    const wantedYear = Number.parseInt(target.item?.year, 10) || null;
-    const wantedTitles = [target.item?.title, target.card?.title, target.card?.name]
-      .map((value) => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim())
-      .filter(Boolean);
-
-    const matches = cards.filter((item) => {
-      if (!sameCollection(item)) return false;
-      const ids = item?.ids || {};
-      const idMatch = externalIdsMatch(wantedIds, ids);
-      const titleMatch = titleAndYearMatch({ title: target.item?.title || target.card?.title, year: wantedYear }, item);
-      if (idMatch) return !target.item?.title || titleMatch;
-      return titleMatch;
-    });
-    return matches.length === 1 ? matches[0] : null;
+    const candidates = cards
+      .filter((item) => {
+        const actual = lampaFavoriteCollection(normalizeLampaCard(item, cardContext.resolve(item)));
+        return !expectedCollection || expectedCollection === 'unknown' || !actual || actual === 'unknown' || actual === expectedCollection;
+      })
+      .map((card) => ({ card, identity: localCardIdentity(card, expectedCollection) }));
+    const result = resolveMediaIdentity(targetIdentity, candidates.map((item) => item.identity));
+    if (result.state !== 'resolved') return null;
+    return candidates.find((item) => item.identity === result.candidate)?.card || null;
   }
 
   function saveLink(target) {
@@ -352,6 +364,7 @@ export function createWatchlistService({
       ids,
       title: target.item?.title || target.normalized?.title || '',
       year: target.item?.year || target.normalized?.year || null,
+      runtime: target.item?.runtime || target.normalized?.runtime || null,
       lampa_collection: lampaFavoriteCollection(target.normalized || {}),
       catalog: target.normalized?.catalog || 'unknown',
       lampa_id: target.card.id
@@ -422,7 +435,7 @@ export function createWatchlistService({
     normalized.mediaFormat = normalized.mediaFormat || mediaFormat;
     return {
       collection,
-      item: { ids: media.ids || {}, title: media.title || media.name || '', year: Number.parseInt(media.year, 10) || undefined },
+      item: { ids: media.ids || {}, title: media.title || media.name || '', year: Number.parseInt(media.year, 10) || undefined, runtime: Number.parseFloat(media.runtime || media.duration || '') || undefined },
       identity: candidateIdentity(entry, collection),
       normalized,
       card,
@@ -433,16 +446,38 @@ export function createWatchlistService({
   function findLinkForProviderEntry(entry, collection) {
     const media = mediaFromEntry(entry);
     if (!media) return null;
-    const targetSimklId = canonicalSimklId(media.ids || {});
+    const targetIdentity = candidateIdentity(entry, collection);
     const state = getState();
-    const matches = Object.entries(state.links).filter(([key, link]) => {
-      if (!link || link.collection !== collection) return false;
-      const linkSimklId = canonicalSimklId(link.ids || {});
-      if (targetSimklId && linkSimklId) return targetSimklId === linkSimklId;
-      return externalIdsMatch(link.ids || {}, media.ids || {}) &&
-        titleAndYearMatch({ title: link.title, year: link.year }, media);
-    });
-    return matches.length === 1 ? { key: matches[0][0], link: matches[0][1] } : null;
+    const keyedLinks = Object.entries(state.links).filter(([, link]) => link?.collection === collection);
+    const candidates = keyedLinks.map(([key, link]) => ({
+      key,
+      link,
+      identity: {
+        provider: { id: canonicalSimklId(link.ids || {}) || null, collection },
+        externalIds: Object.fromEntries(Object.entries(link.ids || {})
+          .filter(([namespace, value]) => namespace !== 'simkl' && namespace !== 'simkl_id' && value !== null && typeof value !== 'undefined' && value !== '')
+          .map(([namespace, value]) => [namespace.toLowerCase(), String(value)])),
+        title: link.title || '',
+        year: link.year || null,
+        runtime: link.runtime || null,
+        mediaFormat: link.lampa_collection === 'shows' ? 'tv' : 'movie'
+      }
+    }));
+    const targetSimklId = targetIdentity.provider.id;
+    let eligible = candidates;
+    let identityTarget = targetIdentity;
+    if (targetSimklId) {
+      const exact = candidates.filter((item) => item.identity.provider.id === targetSimklId);
+      if (exact.length === 1) return { key: exact[0].key, link: exact[0].link };
+      if (exact.length > 1) return null;
+      // Only legacy links without a canonical Simkl ID may use external-ID recovery.
+      eligible = candidates.filter((item) => !item.identity.provider.id);
+      identityTarget = { ...targetIdentity, provider: { id: null, collection } };
+    }
+    const result = resolveMediaIdentity(identityTarget, eligible.map((item) => item.identity));
+    if (result.state !== 'resolved') return null;
+    const found = eligible.find((item) => item.identity === result.candidate);
+    return found ? { key: found.key, link: found.link } : null;
   }
 
   function cardIdCollision(card) {
@@ -452,7 +487,9 @@ export function createWatchlistService({
       if (!existing || String(existing.id) !== String(card.id)) return false;
       const existingCollection = lampaFavoriteCollection(normalizeLampaCard(existing, cardContext.resolve(existing)));
       if (expectedCollection !== 'unknown' && existingCollection !== 'unknown' && expectedCollection !== existingCollection) return true;
-      return !titleAndYearMatch(card, existing);
+      const targetIdentity = localCardIdentity(card, expectedCollection);
+      const existingIdentity = localCardIdentity(existing, existingCollection);
+      return resolveMediaIdentity(targetIdentity, [existingIdentity]).state !== 'resolved';
     }) || null;
   }
 
@@ -560,7 +597,7 @@ export function createWatchlistService({
     if (!link) return { state: 'already-unlinked' };
     const target = {
       collection: link.collection,
-      item: { ids: link.ids || {}, title: link.title || '', year: link.year || null },
+      item: { ids: link.ids || {}, title: link.title || '', year: link.year || null, runtime: link.runtime || null },
       normalized: {
         ids: link.ids || {}, title: link.title || '', year: link.year || null,
         mediaFormat: link.lampa_collection === 'shows' ? 'tv' : 'movie',
@@ -824,3 +861,5 @@ export function createWatchlistService({
     removeFromLater
   });
 }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

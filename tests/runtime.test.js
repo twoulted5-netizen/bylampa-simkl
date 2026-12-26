@@ -4,9 +4,9 @@ import { createStorageAdapter, migrateLegacyStorage } from '../src/runtime/stora
 import { createRequestGovernor, ProviderCooldownError } from '../src/infrastructure/request-governor.js';
 import { normalizeLampaCard } from '../src/lampa/card-context.js';
 import { createFavoriteRemovalInterceptor } from '../src/lampa/favorite-removal-interceptor.js';
-import { simklCollectionFromLampa } from '../src/providers/simkl/identity.js';
+import { simklCollectionFromLampa, simklEntryIdentity } from '../src/providers/simkl/identity.js';
 import { SIMKL_CAPABILITIES } from '../src/providers/simkl/capabilities.js';
-import { resolveProviderIdentity } from '../src/sync/identity-resolver.js';
+import { resolveMediaIdentity } from '../src/shared/media-identity-resolver.js';
 import { setInstalledPluginName } from '../src/lampa/plugin-registration.js';
 import { accountStatusDescription, rateLimitDescription, SETTINGS_COMPONENT_ICON, settingsComponentName } from '../src/ui/settings-presentation.js';
 import { nextSimklQuotaResetAt } from '../src/infrastructure/simkl-rate-limit.js';
@@ -190,7 +190,7 @@ test('different canonical Simkl IDs never match through a shared TMDB ID', () =>
     year: 1995
   };
 
-  assert.equal(resolveProviderIdentity(target, [candidate]).state, 'not-found');
+  assert.equal(resolveMediaIdentity(target, [candidate]).state, 'not-found');
 });
 
 test('ambiguous shared external ID is not guessed', () => {
@@ -207,9 +207,148 @@ test('ambiguous shared external ID is not guessed', () => {
     year: 1995
   }));
 
-  assert.equal(resolveProviderIdentity(target, candidates).state, 'ambiguous');
+  assert.equal(resolveMediaIdentity(target, candidates).state, 'ambiguous');
 });
 
+
+test('shared identity resolver does not compare series runtime as if it were movie duration', () => {
+  const target = {
+    provider: { id: null, collection: 'shows' },
+    externalIds: { tmdb: '123' },
+    title: 'Example Series', year: 2020, runtime: 42, mediaFormat: 'tv'
+  };
+  const candidate = {
+    provider: { id: '456', collection: 'shows' },
+    externalIds: { tmdb: '123' },
+    title: 'Example Series', year: 2020, runtime: 1600, mediaFormat: 'tv'
+  };
+
+  const result = resolveMediaIdentity(target, [candidate]);
+  assert.equal(result.state, 'resolved');
+  assert.equal(result.candidate.provider.id, '456');
+});
+
+test('shared identity resolver selects the Beethoven feature by runtime in either sync direction', () => {
+  const target = {
+    provider: { id: null, collection: 'movies' },
+    externalIds: { tmdb: '15635' },
+    title: 'Beethoven',
+    year: 1991,
+    runtime: 87
+  };
+  const candidates = [
+    { provider: { id: '2934727', collection: 'movies' }, externalIds: { tmdb: '15635' }, title: 'Beethoven', year: 1991, runtime: 4 },
+    { provider: { id: '66374', collection: 'movies' }, externalIds: { tmdb: '15635' }, title: 'Beethoven', year: 1991, runtime: 87 }
+  ];
+
+  const result = resolveMediaIdentity(target, candidates);
+  assert.equal(result.state, 'resolved');
+  assert.equal(result.candidate.provider.id, '66374');
+  assert.equal(result.method, 'external-id-metadata');
+});
+
+test('shared identity resolver refuses duplicate records when runtime evidence is absent', () => {
+  const target = {
+    provider: { id: null, collection: 'movies' },
+    externalIds: { tmdb: '15635' },
+    title: 'Beethoven',
+    year: 1991
+  };
+  const candidates = ['2934727', '66374'].map((id) => ({
+    provider: { id, collection: 'movies' },
+    externalIds: { tmdb: '15635' },
+    title: 'Beethoven',
+    year: 1991
+  }));
+
+  assert.equal(resolveMediaIdentity(target, candidates).state, 'ambiguous');
+});
+
+test('shared identity resolver stays ambiguous when one duplicate lacks runtime evidence', () => {
+  const target = {
+    provider: { id: null, collection: 'movies' },
+    externalIds: { tmdb: '15635' },
+    title: 'Beethoven', year: 1991, runtime: 87, mediaFormat: 'movie'
+  };
+  const candidates = [
+    { provider: { id: '2934727', collection: 'movies' }, externalIds: { tmdb: '15635' }, title: 'Beethoven', year: 1991, runtime: 4, mediaFormat: 'movie' },
+    { provider: { id: '66374', collection: 'movies' }, externalIds: { tmdb: '15635' }, title: 'Beethoven', year: 1991, mediaFormat: 'movie' }
+  ];
+
+  const result = resolveMediaIdentity(target, candidates);
+  assert.equal(result.state, 'ambiguous');
+  assert.equal(result.method, 'external-id-metadata-runtime-incomplete');
+});
+
+test('TMDB resolver refuses duplicate Simkl records when their runtime evidence is missing', async () => {
+  const { createLampaMediaResolver } = await import('../src/lampa/media-resolver.js');
+  const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
+  let requestCount = 0;
+  const resolver = createLampaMediaResolver({
+    Lampa: { Api: { sources: { tmdb: { get(_path, _params, success) {
+      requestCount += 1;
+      success({ id: 15635, title: 'Beethoven', release_date: '1991-04-03', runtime: 87 });
+    } } } } },
+    cardContext: createCardContextAdapter()
+  });
+  const entry = { movie: { title: 'Beethoven', year: 1991, ids: { simkl: 2934727, tmdb: 15635 } } };
+  const candidates = [
+    entry,
+    { movie: { title: 'Beethoven', year: 1991, ids: { simkl: 66374, tmdb: 15635 } } }
+  ];
+
+  await assert.rejects(resolver.resolve(entry, 'movies', { candidates }),
+    (error) => error.code === 'AMBIGUOUS_SIMKL_IDENTITY');
+  assert.equal(requestCount, 0, 'ambiguous Simkl identity must be rejected before a TMDB lookup');
+});
+
+test('TMDB resolver enriches duplicate Simkl identities and rejects the wrong Beethoven cut', async () => {
+  const { createLampaMediaResolver } = await import('../src/lampa/media-resolver.js');
+  const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
+  const { createSimklLibraryRepository } = await import('../src/providers/simkl/library-repository.js');
+  const tmdbRequests = [];
+  const detailRequests = [];
+  const repository = createSimklLibraryRepository({
+    provider: {
+      getAccountId: () => '101',
+      async request(_method, path) {
+        detailRequests.push(path);
+        if (path === '/movies/2934727') return { runtime: 4 };
+        if (path === '/movies/66374') return { runtime: 87 };
+        throw new Error('Unexpected request: ' + path);
+      },
+      invalidateCache() {}
+    },
+    storage: createStorageAdapter(fakeStorage({}))
+  });
+  let enrichedCandidates = null;
+  const resolver = createLampaMediaResolver({
+    Lampa: { Api: { sources: { tmdb: { get(path, _params, success) {
+      tmdbRequests.push(path);
+      success({ id: 15635, title: 'Beethoven', original_title: 'Beethoven', release_date: '1991-04-03', runtime: 87 });
+    } } } } },
+    cardContext: createCardContextAdapter(),
+    enrichIdentityCandidates: async (...args) => {
+      enrichedCandidates = await repository.enrichIdentityCandidates(...args);
+      return enrichedCandidates;
+    }
+  });
+  const makeEntry = (simklId) => ({
+    status: 'plantowatch',
+    movie: { title: 'Beethoven', year: 1991, ids: { simkl: simklId, tmdb: 15635 } }
+  });
+  const short = makeEntry(2934727);
+  const feature = makeEntry(66374);
+  const candidates = [short, feature];
+
+  await assert.rejects(resolver.resolve(short, 'movies', { candidates }),
+    (error) => error.code === 'TMDB_IDENTITY_NOT_FOUND');
+  const resolved = await resolver.resolve(feature, 'movies', { candidates: enrichedCandidates });
+  assert.equal(resolved.id, 15635);
+  assert.equal(resolved.runtime, 87);
+  assert.deepEqual(detailRequests, ['/movies/2934727', '/movies/66374']);
+  assert.deepEqual(tmdbRequests, ['movie/15635', 'movie/15635']);
+});
 
 test('completion threshold migrates as percentage without unit conversion', () => {
   const native = fakeStorage({ bylampa_simkl_min_progress: 80 });
@@ -925,6 +1064,41 @@ test('Simkl library repository loads each collection once and caches an empty co
   assert.equal(native.data.get('lampa_sync_watchlist_cache_v1').activity_anime.all, 'a1');
 });
 
+test('Simkl library enriches only ambiguous identities through cached detail endpoints', async () => {
+  const { createSimklLibraryRepository } = await import('../src/providers/simkl/library-repository.js');
+  const calls = [];
+  const repository = createSimklLibraryRepository({
+    provider: {
+      getAccountId: () => '101',
+      async request(method, path, _body, options) {
+        calls.push({ method, path, options });
+        if (path === '/movies/2934727') return { title: 'Beethoven', year: 1991, runtime: 4 };
+        if (path === '/movies/66374') return { title: 'Beethoven', year: 1991, runtime: 87 };
+        throw new Error('Unexpected request: ' + path);
+      },
+      invalidateCache() {}
+    },
+    storage: createStorageAdapter(fakeStorage({}))
+  });
+  const entries = [
+    { status: 'plantowatch', movie: { title: 'Beethoven', year: 1991, ids: { simkl: 2934727, tmdb: 15635 } } },
+    { status: 'plantowatch', movie: { title: 'Beethoven', year: 1991, ids: { simkl: 66374, tmdb: 15635 } } }
+  ];
+  const target = {
+    provider: { id: null, collection: 'movies' },
+    externalIds: { tmdb: '15635' },
+    title: 'Beethoven', year: 1991, runtime: 87
+  };
+
+  const enriched = await repository.enrichIdentityCandidates('movies', entries, target);
+  const result = resolveMediaIdentity(target, enriched.map((entry) => simklEntryIdentity(entry, 'movies')));
+  assert.equal(result.state, 'resolved');
+  assert.equal(result.candidate.provider.id, '66374');
+  assert.deepEqual(enriched.map((entry) => entry.movie.runtime), [4, 87]);
+  assert.deepEqual(calls.map((call) => call.path), ['/movies/2934727', '/movies/66374']);
+  assert.ok(calls.every((call) => call.options.cacheTtlMs === 30 * 24 * 60 * 60 * 1000));
+});
+
 test('Simkl library delta replaces a changed canonical record and preserves unrelated entries', async () => {
   const { createSimklLibraryRepository } = await import('../src/providers/simkl/library-repository.js');
   const native = fakeStorage({
@@ -1106,6 +1280,67 @@ test('An unclassified movie with no Simkl match defaults new status writes to Mo
   assert.equal(after.status, 'plantowatch');
   assert.equal(writes.length, 1);
   assert.equal(writes[0].body.movies[0].ids.tmdb, '100');
+});
+
+test('Watchlist status resolution enriches duplicate Simkl identities and selects the matching cut', async () => {
+  const { createWatchlistService } = await import('../src/features/watchlist/watchlist-service.js');
+  const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
+  const { createSimklLibraryRepository } = await import('../src/providers/simkl/library-repository.js');
+  const detailCalls = [];
+  const repository = createSimklLibraryRepository({
+    provider: {
+      getAccountId: () => '101',
+      async request(_method, path) {
+        detailCalls.push(path);
+        if (path === '/movies/2934727') return { runtime: 4 };
+        if (path === '/movies/66374') return { runtime: 87 };
+        throw new Error('Unexpected request: ' + path);
+      },
+      invalidateCache() {}
+    },
+    storage: createStorageAdapter(fakeStorage({}))
+  });
+  const entries = [
+    { status: 'completed', movie: { title: 'Beethoven', year: 1991, ids: { simkl: 2934727, tmdb: 15635 } } },
+    { status: 'plantowatch', movie: { title: 'Beethoven', year: 1991, ids: { simkl: 66374, tmdb: 15635 } } }
+  ];
+  const card = {
+    id: 15635, source: 'tmdb', media_type: 'movie', title: 'Beethoven', year: 1991,
+    ids: { tmdb: 15635 }
+  };
+  const cardContext = createCardContextAdapter();
+  cardContext.remember(card, { catalog: 'movies', source: 'tmdb' });
+  const tmdbRequests = [];
+  const mediaResolver = (await import('../src/lampa/media-resolver.js')).createLampaMediaResolver({
+    Lampa: { Api: { sources: { tmdb: { get(path, _params, success) {
+      tmdbRequests.push(path);
+      success({ id: 15635, title: 'Beethoven', original_title: 'Beethoven', release_date: '1991-04-03', runtime: 87 });
+    } } } } },
+    cardContext
+  });
+  const library = {
+    ...repository,
+    getAccountId: () => '101',
+    getCollections: async () => ({ movies: entries, shows: [], anime: [] }),
+    getCachedCollections: () => ({ movies: entries, shows: [], anime: [] })
+  };
+  const service = createWatchlistService({
+    provider: { getAccountId: () => '101', request: async () => ({}) },
+    library,
+    storage: createStorageAdapter(fakeStorage({})),
+    favorites: { get: () => [], add() {}, remove() {}, on: () => () => {} },
+    cardContext,
+    statusService: { assertAllowed: () => true },
+    enrichCardIdentity: mediaResolver.enrichCardIdentity
+  });
+
+  const result = await service.getStatus(card);
+  assert.equal(result.state, 'resolved');
+  assert.equal(result.item.ids.simkl, 66374);
+  assert.equal(result.status, 'plantowatch');
+  assert.equal(result.item.runtime, 87);
+  assert.deepEqual(tmdbRequests, ['movie/15635']);
+  assert.deepEqual(detailCalls, ['/movies/2934727', '/movies/66374']);
 });
 
 test('Watchlist searches Anime before defaulting an unclassified movie card to Movies', async () => {
@@ -3407,3 +3642,5 @@ test('Later entry refresh is retained when playback is active and runs after pla
   assert.equal(libraryCalls[0].options.refreshActivities, true);
   feature.stop();
 });
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

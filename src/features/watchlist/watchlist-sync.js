@@ -1,3 +1,6 @@
+import { resolveMediaIdentity } from '../../shared/media-identity-resolver.js';
+import { simklEntryIdentity } from '../../providers/simkl/identity.js';
+
 const COLLECTIONS = ['shows', 'movies', 'anime'];
 const FOCUS_REFRESH_MS = 15 * 60 * 1000;
 const RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000, 240_000];
@@ -5,11 +8,6 @@ const INITIAL_SYNC_REVISION = 6;
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function normalizedTitle(value) {
-  return String(value || '').normalize('NFKC').toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
 function canonicalSimklId(ids) {
@@ -21,32 +19,24 @@ function mediaFromEntry(entry) {
   return entry?.movie || entry?.show || entry?.anime || null;
 }
 
-function externalIdsMatch(left, right) {
-  return Object.entries(left || {}).some(([namespace, value]) =>
-    namespace !== 'simkl' && namespace !== 'simkl_id' &&
-    value !== null && typeof value !== 'undefined' && value !== '' &&
-    right?.[namespace] !== null && typeof right?.[namespace] !== 'undefined' && right?.[namespace] !== '' &&
-    String(value).toLowerCase() === String(right[namespace]).toLowerCase()
-  );
-}
-
-function titleYearCompatible(link, media) {
-  const linkTitle = normalizedTitle(link?.title);
-  const mediaTitles = [media?.title, media?.name, media?.original_title, media?.original_name].map(normalizedTitle).filter(Boolean);
-  if (linkTitle && mediaTitles.length && !mediaTitles.includes(linkTitle)) return false;
-  const leftYear = Number.parseInt(link?.year, 10) || null;
-  const rightYear = Number.parseInt(media?.year, 10) || null;
-  return !(leftYear && rightYear && leftYear !== rightYear);
+function linkIdentity(link, collection) {
+  const ids = link?.ids || {};
+  return {
+    provider: { id: canonicalSimklId(ids) || null, collection },
+    externalIds: Object.fromEntries(Object.entries(ids)
+      .filter(([namespace, value]) => namespace !== 'simkl' && namespace !== 'simkl_id' && value !== null && typeof value !== 'undefined' && value !== '')
+      .map(([namespace, value]) => [namespace.toLowerCase(), String(value)])),
+    title: link?.title || '',
+    year: Number.parseInt(link?.year, 10) || null,
+    runtime: Number.parseFloat(link?.runtime || '') || null,
+    mediaFormat: link?.lampa_collection === 'shows' ? 'tv' : 'movie'
+  };
 }
 
 function linkMatchesEntry(link, entry, collection) {
   if (!link || link.collection !== collection) return false;
-  const media = mediaFromEntry(entry);
-  if (!media) return false;
-  const leftId = canonicalSimklId(link.ids || {});
-  const rightId = canonicalSimklId(media.ids || {});
-  if (leftId && rightId) return leftId === rightId;
-  return externalIdsMatch(link.ids || {}, media.ids || {}) && titleYearCompatible(link, media);
+  const result = resolveMediaIdentity(linkIdentity(link, collection), [simklEntryIdentity(entry, collection)]);
+  return result.state === 'resolved';
 }
 
 export function createWatchlistSyncFeature({
@@ -191,7 +181,7 @@ export function createWatchlistSyncFeature({
           const result = await watchlist.importFromProvider(
             entry,
             collection,
-            () => mediaResolver.resolve(entry, collection)
+            () => mediaResolver.resolve(entry, collection, { candidates: items })
           );
           if (result.state === 'imported') report.imported += 1;
           else if (result.state === 'already-present' || result.state === 'already-linked') report.alreadyPresent += 1;
@@ -484,3 +474,5 @@ export function createWatchlistSyncFeature({
     })
   });
 }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

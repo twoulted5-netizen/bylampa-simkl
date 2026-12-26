@@ -36,6 +36,7 @@ export function normalizeLampaCard(card, context = {}) {
   return Object.freeze({
     title: String(card.title || card.name || '').trim(),
     year: Number.parseInt(card.year || (card.release_date || card.first_air_date || '').slice(0, 4), 10) || null,
+    runtime: Number.parseFloat(card.runtime || card.duration || '') || null,
     source,
     catalog,
     mediaFormat,
@@ -109,3 +110,5 @@ export function attachCatalogContext(card, context) {
   card.lampa_sync_catalog = normalizeCatalog(context?.catalog);
   return card;
 }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

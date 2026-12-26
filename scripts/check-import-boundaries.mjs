@@ -12,6 +12,7 @@ const LAYERS = new Map([
   ['lampa', 'lampa'],
   ['ui', 'ui'],
   ['infrastructure', 'infrastructure'],
+  ['shared', 'shared'],
   ['index.js', 'runtime'],
   ['version.js', 'shared']
 ]);
@@ -114,3 +115,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.exitCode = 1;
   } else console.log(`Import boundaries OK (${result.graph.size} modules)`);
 }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

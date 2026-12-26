@@ -82,10 +82,17 @@ export function createRuntime({
   const activity = createLampaActivityAdapter({ Lampa });
   const cardContext = createCardContextAdapter();
   const playback = createPlaybackAdapter({ Lampa });
-  const mediaResolver = createLampaMediaResolver({ Lampa, cardContext, logger: runtimeLogger });
   const statusService = createStatusService(provider);
   const library = createSimklLibraryRepository({ provider, storage });
-  const watchlist = createWatchlistService({ provider, library, storage, favorites, cardContext, statusService, logger: runtimeLogger });
+  const mediaResolver = createLampaMediaResolver({
+    Lampa, cardContext, logger: runtimeLogger,
+    enrichIdentityCandidates: library.enrichIdentityCandidates
+  });
+  const watchlist = createWatchlistService({
+    provider, library, storage, favorites, cardContext, statusService,
+    enrichCardIdentity: mediaResolver.enrichCardIdentity,
+    logger: runtimeLogger
+  });
   const watchlistUI = createWatchlistUI({
     Lampa, root, watchlist, provider, favorites, cardContext, logger: runtimeLogger,
     createRemovalInterceptor: (onRemove) => createFavoriteRemovalInterceptor({
@@ -347,3 +354,5 @@ export function createRuntime({
     syncEngine
   });
 }
+
+[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
