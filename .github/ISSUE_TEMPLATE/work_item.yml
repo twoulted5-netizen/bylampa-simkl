@@ -1,0 +1,62 @@
+name: Technical task / research
+description: Track maintenance, investigation, refactoring or documentation work
+title: "[Task] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for implementation work that is not a user-facing feature, or for time-boxed research. Record the decision/result even when research concludes that no code change is needed.
+  - type: dropdown
+    id: work_type
+    attributes:
+      label: Work type
+      options:
+        - Investigation
+        - Refactoring
+        - Reliability / performance
+        - Documentation
+        - Testing
+        - Maintenance
+    validations:
+      required: true
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+      description: What question must be answered or result delivered?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context and evidence
+      description: Link relevant code, commits, user reports and prior decisions.
+    validations:
+      required: true
+  - type: textarea
+    id: boundaries
+    attributes:
+      label: Scope and constraints
+      description: State what must not change, especially sync semantics, API usage and stored user state.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Definition of done
+      description: List concrete deliverables and observable acceptance criteria.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification plan
+      description: Tests, diagnostics, release channel and whether real-Lampa validation is required.
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        **Initial tracking state:** Triage · **Priority:** P2 · **Next action:** refine acceptance criteria.

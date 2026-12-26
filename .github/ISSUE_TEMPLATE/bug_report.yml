@@ -1,0 +1,56 @@
+name: Bug report
+description: Report a reproducible Lampa Sync defect
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before creating a report, check whether an open Issue already describes the same defect. Do not include access tokens, Client IDs, personal data, or private account exports.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Version and environment
+      description: Include plugin version, production/test channel, Lampa client and relevant platform.
+      placeholder: "Lampa Sync 0.1.2, production, ByLampa desktop ..."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Give the shortest deterministic sequence.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or evidence
+      description: Redact tokens, Client IDs, personal data and account identifiers.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: What must be true for this defect to be considered fixed?
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        **Initial tracking state:** Triage · **Priority:** P2 · **Next action:** reproduce and classify.

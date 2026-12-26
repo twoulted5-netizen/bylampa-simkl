@@ -53,6 +53,7 @@ export function createWatchlistSyncFeature({
   watchlist,
   favorites,
   mediaResolver,
+  activity = null,
   playback,
   storage,
   logger = null,
@@ -66,6 +67,7 @@ export function createWatchlistSyncFeature({
   if (!watchlist || typeof watchlist.importFromProvider !== 'function') throw new TypeError('Watchlist service is required');
   if (!favorites || typeof favorites.get !== 'function') throw new TypeError('Lampa Favorites adapter is required');
   if (!mediaResolver || typeof mediaResolver.resolve !== 'function') throw new TypeError('Lampa media resolver is required');
+  if (activity && typeof activity.onChange !== 'function') throw new TypeError('Lampa activity adapter is invalid');
   if (!playback || typeof playback.onEvent !== 'function') throw new TypeError('Shared playback adapter is required');
   if (!storage || typeof storage.get !== 'function') throw new TypeError('Storage adapter is required');
 
@@ -73,15 +75,31 @@ export function createWatchlistSyncFeature({
   let playerActive = false;
   let pendingPoll = false;
   let pollPromise = null;
+  let trailingPollOptions = null;
   let startupTimer = null;
   let resumeTimer = null;
   let unsubscribePlayback = null;
+  let unsubscribeActivity = null;
   let visibilityHandler = null;
   let lastPollAt = 0;
   let lastReport = null;
 
   function log(level, event, details = {}) {
     logger?.[level]?.('watchlist_sync.' + event, details);
+  }
+
+  function queuePollOptions(options = {}) {
+    if (!trailingPollOptions) trailingPollOptions = { forceFull: false, refreshActivities: false };
+    trailingPollOptions.forceFull = trailingPollOptions.forceFull || options.forceFull === true;
+    trailingPollOptions.refreshActivities = trailingPollOptions.refreshActivities || options.refreshActivities === true;
+  }
+
+  function schedulePoll(options = {}, delayMs = 0) {
+    if (resumeTimer !== null) clearTimer(resumeTimer);
+    resumeTimer = setTimer(() => {
+      resumeTimer = null;
+      return poll(options);
+    }, delayMs);
   }
 
   function accountId() {
@@ -111,7 +129,6 @@ export function createWatchlistSyncFeature({
       imported: 0,
       alreadyPresent: 0,
       removed: 0,
-      suppressed: 0,
       collisions: [],
       unresolved: [],
       failures: []
@@ -136,7 +153,7 @@ export function createWatchlistSyncFeature({
           }
         } else if (matched.status !== 'plantowatch') {
           try {
-            const result = await watchlist.removeFromProvider(matched, collection, { onlyImported: true });
+            const result = await watchlist.removeFromProvider(matched, collection);
             if (result.state === 'removed' || result.state === 'already-absent') report.removed += 1;
             else if (result.state === 'collision') report.collisions.push({ collection, key, reason: 'local-id-collision' });
           } catch (error) {
@@ -152,20 +169,14 @@ export function createWatchlistSyncFeature({
 
       for (const entry of items) {
         if (entry?.status !== 'plantowatch') continue;
-        if (watchlist.isSuppressed(collection, entry)) {
-          report.suppressed += 1;
-          continue;
-        }
         try {
           const result = await watchlist.importFromProvider(
             entry,
             collection,
-            () => mediaResolver.resolve(entry, collection),
-            { imported: true }
+            () => mediaResolver.resolve(entry, collection)
           );
           if (result.state === 'imported') report.imported += 1;
           else if (result.state === 'already-present' || result.state === 'already-linked') report.alreadyPresent += 1;
-          else if (result.state === 'suppressed') report.suppressed += 1;
           else if (result.state === 'collision') {
             report.collisions.push({
               collection,
@@ -192,27 +203,40 @@ export function createWatchlistSyncFeature({
     return report;
   }
 
-  async function poll({ forceFull = false } = {}) {
+  async function poll({ forceFull = false, refreshActivities = false } = {}) {
     if (!started && !forceFull) return { state: 'stopped' };
     if (!accountId()) return { state: 'disconnected' };
     if (playerActive) {
       pendingPoll = true;
+      if (forceFull || refreshActivities) queuePollOptions({ forceFull, refreshActivities });
       return { state: 'deferred-playback' };
     }
-    if (pollPromise) return pollPromise;
+    if (pollPromise) {
+      if (forceFull || refreshActivities) queuePollOptions({ forceFull, refreshActivities });
+      return pollPromise;
+    }
 
     const task = (async () => {
-      const items = await library.getCollections(COLLECTIONS, { forceFull });
+      const items = await library.getCollections(COLLECTIONS, { forceFull, refreshActivities });
       if (!accountId()) return { state: 'account-changed' };
       const report = await reconcileCollections(items);
       lastPollAt = now();
       lastReport = report;
+      if (report.imported || report.removed) {
+        try { activity?.refreshWatchLater?.(); }
+        catch (error) {
+          log('warn', 'later_view_refresh_failed', {
+            message: String(error?.message || 'unknown').slice(0, 180)
+          });
+        }
+      }
       saveCheckpoint({
         last_remote_sync_at: new Date(lastPollAt).toISOString(),
         last_remote_sync_account: accountId()
       });
       log(report.failures.length ? 'warn' : 'info', 'poll_complete', {
         forceFull,
+        refreshActivities,
         imported: report.imported,
         removed: report.removed,
         collisions: report.collisions.length,
@@ -244,6 +268,11 @@ export function createWatchlistSyncFeature({
       };
     } finally {
       if (pollPromise === task) pollPromise = null;
+      if (trailingPollOptions && started && !playerActive && resumeTimer === null) {
+        const options = trailingPollOptions;
+        trailingPollOptions = null;
+        schedulePoll(options);
+      }
     }
   }
 
@@ -356,12 +385,11 @@ export function createWatchlistSyncFeature({
     }
     if (event.type === 'player:destroy' || event.type === 'player:close' || event.type === 'player:external') {
       playerActive = false;
-      if (pendingPoll) {
-        if (resumeTimer !== null) clearTimer(resumeTimer);
-        resumeTimer = setTimer(() => {
-          resumeTimer = null;
-          poll();
-        }, 1000);
+      if (pendingPoll || trailingPollOptions) {
+        pendingPoll = false;
+        const options = trailingPollOptions || {};
+        trailingPollOptions = null;
+        schedulePoll(options, 1000);
       }
     }
   }
@@ -376,10 +404,15 @@ export function createWatchlistSyncFeature({
     if (started) return;
     started = true;
     unsubscribePlayback = playback.onEvent(onPlaybackEvent);
+    unsubscribeActivity = activity?.onChange?.((change) => {
+      if (!change?.watchLaterActive) return;
+      log('info', 'later_view_opened', { refreshActivities: true, initial: change.initial === true });
+      return poll({ refreshActivities: true });
+    }) || null;
     playback.start();
     startupTimer = setTimer(() => {
       startupTimer = null;
-      poll();
+      if (!lastPollAt) poll();
     }, 5000);
     if (root?.document?.addEventListener) {
       visibilityHandler = onVisibilityChange;
@@ -399,6 +432,9 @@ export function createWatchlistSyncFeature({
     visibilityHandler = null;
     unsubscribePlayback?.();
     unsubscribePlayback = null;
+    unsubscribeActivity?.();
+    unsubscribeActivity = null;
+    trailingPollOptions = null;
     started = false;
   }
 
@@ -412,6 +448,7 @@ export function createWatchlistSyncFeature({
       started,
       playerActive,
       pendingPoll,
+      queuedPoll: trailingPollOptions ? { ...trailingPollOptions } : null,
       lastPollAt,
       polling: Boolean(pollPromise),
       lastReport

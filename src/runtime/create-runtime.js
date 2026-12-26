@@ -11,6 +11,8 @@ import { createSimklAuthAdapter } from '../providers/simkl/auth.js';
 import { createSimklProviderAdapter } from '../providers/simkl/adapter.js';
 import { createSimklAccountService } from '../providers/simkl/account.js';
 import { createFavoritesAdapter } from '../lampa/favorites-adapter.js';
+import { createFavoriteRemovalInterceptor } from '../lampa/favorite-removal-interceptor.js';
+import { createLampaActivityAdapter } from '../lampa/activity-adapter.js';
 import { createPlaybackAdapter } from '../lampa/playback-adapter.js';
 import { createLampaMediaResolver } from '../lampa/media-resolver.js';
 import { createCardContextAdapter } from '../lampa/card-context.js';
@@ -77,18 +79,25 @@ export function createRuntime({
   const provider = createSimklProviderAdapter({ http, auth, governor });
   const account = createSimklAccountService({ auth, provider });
   const favorites = createFavoritesAdapter(Lampa);
+  const activity = createLampaActivityAdapter({ Lampa });
   const cardContext = createCardContextAdapter();
   const playback = createPlaybackAdapter({ Lampa });
   const mediaResolver = createLampaMediaResolver({ Lampa, cardContext, logger: runtimeLogger });
   const statusService = createStatusService(provider);
   const library = createSimklLibraryRepository({ provider, storage });
   const watchlist = createWatchlistService({ provider, library, storage, favorites, cardContext, statusService, logger: runtimeLogger });
-  const watchlistUI = createWatchlistUI({ Lampa, root, watchlist, provider, cardContext, logger: runtimeLogger });
+  const watchlistUI = createWatchlistUI({
+    Lampa, root, watchlist, provider, favorites, cardContext, logger: runtimeLogger,
+    createRemovalInterceptor: (onRemove) => createFavoriteRemovalInterceptor({
+      Lampa, favorites, isEnabled: () => Boolean(provider.getAccountId()), onRemove
+    })
+  });
   const watchlistSync = createWatchlistSyncFeature({
-    library, watchlist, favorites, mediaResolver, playback, storage, logger: runtimeLogger, root
+    library, watchlist, favorites, mediaResolver, activity, playback, storage, logger: runtimeLogger, root
   });
   const scrobbling = createScrobblingFeature({
-    Lampa, provider, library, storage, cardContext, playback, logger: runtimeLogger
+    Lampa, provider, library, storage, cardContext, playback, logger: runtimeLogger,
+    onScrobbleStop: () => watchlistSync.poll({ refreshActivities: true })
   });
   const syncEngine = createSyncEngine({ provider, modules: [scrobbling, watchlist, watchlistSync, watchlistUI], logger: runtimeLogger });
 
