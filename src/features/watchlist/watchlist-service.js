@@ -271,14 +271,23 @@ export function createWatchlistService({
 
     if (!hint) {
       if (externalKey(normalized.ids)) {
+        // Search all Simkl collections first: a Lampa movie-format card may
+        // still be an Anime Movie. Only choose a default collection after no
+        // existing Simkl identity was found anywhere.
+        const format = String(normalized.mediaFormat || '').toLowerCase();
+        const fallbackCollection = ['movie', 'film'].includes(format) ? 'movies'
+          : ['tv', 'show', 'series'].includes(format) ? 'shows' : null;
+        const fallbackNormalized = fallbackCollection
+          ? { ...normalized, catalog: fallbackCollection }
+          : normalized;
         return {
           state: 'not-found',
-          collection: null,
+          collection: fallbackCollection,
           status: null,
-          identity: normalizedTarget(normalized, null),
+          identity: normalizedTarget(fallbackNormalized, fallbackCollection),
           item: { ids: normalized.ids, title: normalized.title, year: normalized.year || undefined },
           card,
-          normalized,
+          normalized: fallbackNormalized,
           context
         };
       }
@@ -804,6 +813,7 @@ export function createWatchlistService({
     setStatus,
     setStatuses,
     removeFromSimkl,
+    isMutating: () => mutationDepth > 0,
     getLocalState: getState,
     saveLocalState: saveState,
     findLinkForProviderEntry,
