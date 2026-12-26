@@ -2,6 +2,7 @@ export function createFavoriteRemovalInterceptor({
   Lampa,
   favorites,
   isEnabled = () => true,
+  isInternalMutation = () => false,
   onRemove
 } = {}) {
   const api = Lampa?.Favorite;
@@ -23,7 +24,7 @@ export function createFavoriteRemovalInterceptor({
   }
 
   function intercept(where, card) {
-    if (where !== 'wath' || !isEnabled() || !isInLater(card)) return false;
+    if (where !== 'wath' || !isEnabled() || isInternalMutation() || !isInLater(card)) return false;
     try {
       onRemove(card);
     } catch {}
@@ -53,7 +54,7 @@ export function createFavoriteRemovalInterceptor({
         return originals.remove.apply(this, arguments);
       },
       clear: function (where, card) {
-        if (where !== 'wath' || !isEnabled()) {
+        if (where !== 'wath' || !isEnabled() || isInternalMutation()) {
           return originals.clear.apply(this, arguments);
         }
 
