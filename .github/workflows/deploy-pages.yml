@@ -72,21 +72,30 @@ jobs:
         id: test-manifest
         run: |
           set -euo pipefail
+          source_ref="$(cat _test-artifact/test-channel.ref)"
           source_sha="$(cat _test-artifact/test-channel.sha)"
           version="$(cat _test-artifact/test-channel.version)"
           if ! [[ "${source_sha}" =~ ^[0-9a-f]{64}$ ]]; then
             echo "Invalid test source SHA: ${source_sha}" >&2
             exit 1
           fi
+          echo "source_ref=${source_ref}" >> "$GITHUB_OUTPUT"
           echo "source_sha=${source_sha}" >> "$GITHUB_OUTPUT"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Check out test source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event_name == 'workflow_run' && steps.test-manifest.outputs.source_sha || 'refactor/settings-provider-boundaries' }}
+          ref: ${{ github.event_name == 'workflow_run' && steps.test-manifest.outputs.source_ref || 'refactor/settings-provider-boundaries' }}
           path: test
           persist-credentials: false
+
+      - name: Verify checked out test source
+        if: ${{ github.event_name == 'workflow_run' }}
+        env:
+          TEST_SOURCE_SHA: ${{ steps.test-manifest.outputs.source_sha }}
+        working-directory: test
+        run: test "$(git rev-parse HEAD)" = "${TEST_SOURCE_SHA}"
 
       - name: Install test dependencies and verify
         if: ${{ github.event_name != 'workflow_run' }}
