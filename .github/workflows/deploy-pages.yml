@@ -18,10 +18,6 @@ on:
     types:
       - completed
 
-env:
-  TEST_REF: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'refactor/settings-provider-boundaries' }}
-  TEST_BUILD_SHA: ${{ github.event.workflow_run.head_sha || '' }}
-
 permissions:
   actions: read
   contents: read
@@ -34,7 +30,7 @@ concurrency:
 
 jobs:
   build-and-deploy:
-    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'refactor/settings-provider-boundaries') }}
+    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch == 'refactor/settings-provider-boundaries' || startsWith(github.event.workflow_run.head_branch, 'feature/'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -51,13 +47,6 @@ jobs:
           path: production
           persist-credentials: false
 
-      - name: Check out test source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ env.TEST_REF }}
-          path: test
-          persist-credentials: false
-
       - name: Show build toolchain
         run: |
           node --version
@@ -68,6 +57,36 @@ jobs:
         run: |
           npm ci
           npm run check
+
+      - name: Download verified test-channel artifact
+        if: ${{ github.event_name == 'workflow_run' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: lampa-sync-test
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: _test-artifact
+
+      - name: Read verified test artifact manifest
+        if: ${{ github.event_name == 'workflow_run' }}
+        id: test-manifest
+        run: |
+          set -euo pipefail
+          source_sha="$(cat _test-artifact/test-channel.sha)"
+          version="$(cat _test-artifact/test-channel.version)"
+          if ! [[ "${source_sha}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Invalid test source SHA: ${source_sha}" >&2
+            exit 1
+          fi
+          echo "source_sha=${source_sha}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Check out test source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && steps.test-manifest.outputs.source_sha || 'refactor/settings-provider-boundaries' }}
+          path: test
+          persist-credentials: false
 
       - name: Install test dependencies and verify
         if: ${{ github.event_name != 'workflow_run' }}
@@ -84,18 +103,9 @@ jobs:
           LAMPA_SYNC_OUTPUT: dist/Lampa-Sync-test.js
         run: npm run build
 
-      - name: Download verified test-channel artifact
-        if: ${{ github.event_name == 'workflow_run' }}
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: lampa-sync-test
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: _test-artifact
-
       - name: Prepare both permanent Pages URLs
         env:
-          TEST_BUILD_SHA: ${{ env.TEST_BUILD_SHA }}
+          TEST_SOURCE_SHA: ${{ steps.test-manifest.outputs.source_sha || '' }}
         run: |
           set -euo pipefail
           rm -rf _site
@@ -111,7 +121,7 @@ jobs:
             test -s _test-artifact/Lampa-Sync-test.js
             artifact_sha="$(cat _test-artifact/test-channel.sha)"
             artifact_version="$(cat _test-artifact/test-channel.version)"
-            test "${artifact_sha}" = "${TEST_BUILD_SHA}"
+            test "${artifact_sha}" = "${TEST_SOURCE_SHA}"
             test "${artifact_version}" = "${test_version}"
             cp _test-artifact/Lampa-Sync-test.js _site/Lampa-Sync-test.js
           else
