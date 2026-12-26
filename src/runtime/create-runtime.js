@@ -89,7 +89,8 @@ export function createRuntime({
   const watchlistUI = createWatchlistUI({
     Lampa, root, watchlist, provider, favorites, cardContext, logger: runtimeLogger,
     createRemovalInterceptor: (onRemove) => createFavoriteRemovalInterceptor({
-      Lampa, favorites, isEnabled: () => Boolean(provider.getAccountId()), onRemove
+      Lampa, favorites, isEnabled: () => Boolean(provider.getAccountId()),
+      isInternalMutation: () => watchlist.isMutating(), onRemove
     })
   });
   const watchlistSync = createWatchlistSyncFeature({
