@@ -10,12 +10,14 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/build-test-channel.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   build-test-channel:
+    if: github.ref_name == 'refactor/settings-provider-boundaries'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
