@@ -43,7 +43,12 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          node scripts/check-version-bump.mjs "origin/$BASE_REF"
+          changed_files="$(git diff --name-only "origin/$BASE_REF...HEAD")"
+          if printf '%s\n' "$changed_files" | grep -Eq '^(src/|scripts/|dist/|package\.json$|package-lock\.json$)'; then
+            node scripts/check-version-bump.mjs "origin/$BASE_REF"
+          else
+            echo "Only workflow/documentation files changed; plugin version bump is not required."
+          fi
 
       - name: Run tests and build verification
         run: npm run check
