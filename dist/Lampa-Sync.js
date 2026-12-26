@@ -1,7 +1,7 @@
 /*
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
- * @version 0.1.4-alpha.1
+ * @version 0.1.4-alpha.2
  */
 (() => {
   // src/runtime/logger.js
@@ -256,7 +256,7 @@
   // package.json
   var package_default = {
     name: "lampa-sync",
-    version: "0.1.4-alpha.1",
+    version: "0.1.4-alpha.2",
     private: true,
     description: "Modular Lampa client with provider adapters and synchronization modules",
     type: "module",
@@ -1035,6 +1035,7 @@
     Lampa,
     favorites,
     isEnabled = () => true,
+    isInternalMutation = () => false,
     onRemove
   } = {}) {
     const api = Lampa == null ? void 0 : Lampa.Favorite;
@@ -1055,7 +1056,7 @@
       }
     }
     function intercept(where, card) {
-      if (where !== "wath" || !isEnabled() || !isInLater(card)) return false;
+      if (where !== "wath" || !isEnabled() || isInternalMutation() || !isInLater(card)) return false;
       try {
         onRemove(card);
       } catch {
@@ -1082,7 +1083,7 @@
           return originals.remove.apply(this, arguments);
         },
         clear: function(where, card) {
-          if (where !== "wath" || !isEnabled()) {
+          if (where !== "wath" || !isEnabled() || isInternalMutation()) {
             return originals.clear.apply(this, arguments);
           }
           if (card) {
@@ -2825,14 +2826,17 @@
       }
       if (!hint) {
         if (externalKey(normalized.ids)) {
+          const format = String(normalized.mediaFormat || "").toLowerCase();
+          const fallbackCollection = ["movie", "film"].includes(format) ? "movies" : ["tv", "show", "series"].includes(format) ? "shows" : null;
+          const fallbackNormalized = fallbackCollection ? { ...normalized, catalog: fallbackCollection } : normalized;
           return {
             state: "not-found",
-            collection: null,
+            collection: fallbackCollection,
             status: null,
-            identity: normalizedTarget(normalized, null),
+            identity: normalizedTarget(fallbackNormalized, fallbackCollection),
             item: { ids: normalized.ids, title: normalized.title, year: normalized.year || void 0 },
             card,
-            normalized,
+            normalized: fallbackNormalized,
             context
           };
         }
@@ -3358,6 +3362,7 @@
       setStatus,
       setStatuses,
       removeFromSimkl,
+      isMutating: () => mutationDepth > 0,
       getLocalState: getState,
       saveLocalState: saveState,
       findLinkForProviderEntry,
@@ -3372,6 +3377,7 @@
   // src/features/watchlist/watchlist-sync.js
   var COLLECTIONS3 = ["shows", "movies", "anime"];
   var FOCUS_REFRESH_MS = 15 * 60 * 1e3;
+  var RETRY_DELAYS_MS = [15e3, 3e4, 6e4, 12e4, 24e4];
   var INITIAL_SYNC_REVISION = 6;
   function normalizedTitle3(value) {
     return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -3440,6 +3446,7 @@
     let visibilityHandler = null;
     let lastPollAt = 0;
     let lastReport = null;
+    let retryAttempt = 0;
     function log(level, event, details = {}) {
       var _a;
       (_a = logger == null ? void 0 : logger[level]) == null ? void 0 : _a.call(logger, "watchlist_sync." + event, details);
@@ -3558,6 +3565,7 @@
     async function poll({ forceFull = false, refreshActivities = false } = {}) {
       if (!started && !forceFull) return { state: "stopped" };
       if (!accountId()) return { state: "disconnected" };
+      if (refreshActivities) retryAttempt = 0;
       if (playerActive) {
         pendingPoll = true;
         if (forceFull || refreshActivities) queuePollOptions({ forceFull, refreshActivities });
@@ -3596,17 +3604,15 @@
           unresolved: report.unresolved.length,
           failures: report.failures.length
         });
-        if (report.collisions.length || report.unresolved.length || report.failures.length) {
-          pendingPoll = true;
-        } else {
-          pendingPoll = false;
-        }
+        pendingPoll = report.unresolved.length > 0 || report.failures.length > 0;
+        if (!pendingPoll) retryAttempt = 0;
         return { state: "complete", ...report };
       })();
       pollPromise = task;
       try {
         return await task;
       } catch (error) {
+        pendingPoll = true;
         log("warn", "poll_failed", {
           status: Number(error == null ? void 0 : error.status) || 0,
           code: String((error == null ? void 0 : error.apiCode) || (error == null ? void 0 : error.code) || ""),
@@ -3624,6 +3630,10 @@
           const options = trailingPollOptions;
           trailingPollOptions = null;
           schedulePoll(options);
+        } else if (pendingPoll && started && !playerActive && resumeTimer === null && retryAttempt < RETRY_DELAYS_MS.length) {
+          const delay = RETRY_DELAYS_MS[retryAttempt++];
+          log("warn", "poll_retry_scheduled", { attempt: retryAttempt, delayMs: delay });
+          schedulePoll({}, delay);
         }
       }
     }
@@ -5148,6 +5158,7 @@
         Lampa,
         favorites,
         isEnabled: () => Boolean(provider.getAccountId()),
+        isInternalMutation: () => watchlist.isMutating(),
         onRemove
       })
     });
