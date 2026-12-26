@@ -1039,6 +1039,99 @@ test('Simkl library in-flight work is scoped by account ID', async () => {
   assert.equal(native.data.get('lampa_sync_watchlist_cache_v1').account_id, '202');
 });
 
+test('Watchlist infers Movies collection from media_type when Lampa omits catalog context', async () => {
+  const { createWatchlistService } = await import('../src/features/watchlist/watchlist-service.js');
+  const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
+  const card = { id: 100, source: 'tmdb', media_type: 'movie', title: 'The Accountant 2', year: 2025, ids: { tmdb: 100 } };
+  const movie = { status: 'plantowatch', movie: { title: 'The Accountant 2', year: 2025, ids: { simkl: 200, tmdb: 100 } } };
+  const service = createWatchlistService({
+    provider: { getAccountId: () => '101', request: async () => ({}) },
+    library: {
+      getAccountId: () => '101',
+      getCollections: async (collections) => ({
+        movies: collections.includes('movies') ? [movie] : undefined,
+        shows: collections.includes('shows') ? [] : undefined,
+        anime: collections.includes('anime') ? [] : undefined
+      }),
+      getCachedCollections: () => ({ movies: [movie], shows: [], anime: [] }),
+      invalidate() {}
+    },
+    storage: createStorageAdapter(fakeStorage({})),
+    favorites: { get: () => [], add() {}, remove() {}, on: () => () => {} },
+    cardContext: createCardContextAdapter(),
+    statusService: { assertAllowed: () => true }
+  });
+
+  const result = await service.getStatus(card);
+  assert.equal(result.state, 'resolved');
+  assert.equal(result.collection, 'movies');
+  assert.equal(result.status, 'plantowatch');
+});
+
+test('An unclassified movie with no Simkl match defaults new status writes to Movies', async () => {
+  const { createWatchlistService } = await import('../src/features/watchlist/watchlist-service.js');
+  const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
+  const card = { id: 100, source: 'tmdb', media_type: 'movie', title: 'The Accountant 2', year: 2025, ids: { tmdb: 100 } };
+  let movieEntry = null;
+  const writes = [];
+  const favorites = { get: () => [card], add() {}, remove() {}, on: () => () => {} };
+  const library = {
+    getAccountId: () => '101',
+    async getCollections() { return { movies: movieEntry ? [movieEntry] : [], shows: [], anime: [] }; },
+    getCachedCollections() { return { movies: movieEntry ? [movieEntry] : [], shows: [], anime: [] }; },
+    invalidate() {}
+  };
+  const service = createWatchlistService({
+    provider: {
+      getAccountId: () => '101',
+      async request(method, path, body) {
+        writes.push({ method, path, body });
+        movieEntry = { status: body.to, movie: { title: 'The Accountant 2', year: 2025, ids: { simkl: 200, tmdb: 100 } } };
+        return { added: { movies: 1 } };
+      }
+    },
+    library,
+    storage: createStorageAdapter(fakeStorage({})),
+    favorites,
+    cardContext: createCardContextAdapter(),
+    statusService: { assertAllowed(identity) { assert.equal(identity.provider.collection, 'movies'); } }
+  });
+
+  const before = await service.getStatus(card);
+  assert.equal(before.state, 'not-found');
+  assert.equal(before.collection, 'movies');
+  const after = await service.setStatus(card, 'plantowatch');
+  assert.equal(after.state, 'resolved');
+  assert.equal(after.collection, 'movies');
+  assert.equal(after.status, 'plantowatch');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].body.movies[0].ids.tmdb, '100');
+});
+
+test('Watchlist searches Anime before defaulting an unclassified movie card to Movies', async () => {
+  const { createWatchlistService } = await import('../src/features/watchlist/watchlist-service.js');
+  const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
+  const card = { id: 14092, source: 'tmdb', media_type: 'movie', title: 'Ghost in the Shell', year: 1995, ids: { tmdb: 14092 } };
+  const animeEntry = { status: 'completed', anime_type: 'movie', show: { title: 'Ghost in the Shell', year: 1995, ids: { simkl: 37585, tmdb: 14092 } } };
+  const service = createWatchlistService({
+    provider: { getAccountId: () => '101', request: async () => ({}) },
+    library: {
+      getAccountId: () => '101',
+      getCollections: async () => ({ movies: [], shows: [], anime: [animeEntry] }),
+      getCachedCollections: () => ({ movies: [], shows: [], anime: [animeEntry] }),
+      invalidate() {}
+    },
+    storage: createStorageAdapter(fakeStorage({})),
+    favorites: { get: () => [], add() {}, remove() {}, on: () => () => {} },
+    cardContext: createCardContextAdapter(),
+    statusService: { assertAllowed: () => true }
+  });
+  const result = await service.getStatus(card);
+  assert.equal(result.state, 'resolved');
+  assert.equal(result.collection, 'anime');
+  assert.equal(result.status, 'completed');
+});
+
 test('Watchlist resolves an Anime Movie from Simkl Anime, reads status and saves its link', async () => {
   const { createWatchlistService } = await import('../src/features/watchlist/watchlist-service.js');
   const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
@@ -1222,6 +1315,68 @@ test('Watchlist updates Simkl and adds/removes the same card in Lampa Watch Late
   service.stop();
 });
 
+test('Plugin-owned status reconciliation bypasses the manual Later removal interceptor', async () => {
+  const { createWatchlistService } = await import('../src/features/watchlist/watchlist-service.js');
+  const { createFavoritesAdapter } = await import('../src/lampa/favorites-adapter.js');
+  const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
+  const card = { id: 100, source: 'tmdb', media_type: 'movie', title: 'The Accountant', year: 2016, ids: { tmdb: 100 } };
+  let later = [card];
+  let providerStatus = 'plantowatch';
+  let intercepted = 0;
+  const Favorite = {
+    get({ type }) { return type === 'wath' ? later : []; },
+    check(item) { return { wath: later.some((entry) => String(entry.id) === String(item.id)) }; },
+    toggle() { throw new Error('unexpected native toggle'); },
+    remove(type, item) {
+      assert.equal(type, 'wath');
+      later = later.filter((entry) => String(entry.id) !== String(item.id));
+      return true;
+    },
+    clear() { later = []; return true; }
+  };
+  const Lampa = { Favorite };
+  const favorites = createFavoritesAdapter(Lampa);
+  const cardContext = createCardContextAdapter();
+  cardContext.remember(card, { catalog: 'movies', source: 'tmdb' });
+  const entry = { status: providerStatus, movie: { title: 'The Accountant', year: 2016, ids: { simkl: 600, tmdb: 100 } } };
+  const library = {
+    getAccountId: () => '101',
+    async getCollections() { return { movies: [entry], shows: [], anime: [] }; },
+    getCachedCollections() { return { movies: [entry], shows: [], anime: [] }; },
+    invalidate() {}
+  };
+  const service = createWatchlistService({
+    provider: {
+      getAccountId: () => '101',
+      async request(method, path, body) {
+        assert.equal(method, 'POST');
+        assert.equal(path, '/sync/add-to-list');
+        providerStatus = body.to;
+        entry.status = providerStatus;
+        return { added: { movies: 1 } };
+      }
+    },
+    library,
+    storage: createStorageAdapter(fakeStorage({})),
+    favorites,
+    cardContext,
+    statusService: { assertAllowed() { return true; } }
+  });
+  const interceptor = createFavoriteRemovalInterceptor({
+    Lampa, favorites, isEnabled: () => true,
+    isInternalMutation: () => service.isMutating(),
+    onRemove: () => { intercepted += 1; }
+  });
+  interceptor.start();
+
+  const result = await service.setStatus(card, 'completed');
+
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(later, [], 'the linked Later card must be removed after Simkl leaves Plan to Watch');
+  assert.equal(intercepted, 0, 'the sync-owned Favorite.remove must not be treated as a manual user action');
+  interceptor.stop();
+});
+
 test('Manual Watch Later removal never persists a local suppression exception', async () => {
   const { createWatchlistService } = await import('../src/features/watchlist/watchlist-service.js');
   const { createCardContextAdapter } = await import('../src/lampa/card-context.js');
@@ -1295,6 +1450,7 @@ test('Favorite removal interceptor catches toggle, direct remove, and bulk clear
   const later = [first, second];
   const nativeCalls = [];
   const queued = [];
+  let internalMutation = false;
   const favorite = {
     check(card) { return { wath: later.some((item) => String(item.id) === String(card.id)) }; },
     toggle(where, card) { nativeCalls.push(['toggle', where, card.id]); return 'native-toggle'; },
@@ -1304,7 +1460,9 @@ test('Favorite removal interceptor catches toggle, direct remove, and bulk clear
   const Lampa = { Favorite: favorite };
   const favorites = { get(type) { assert.equal(type, 'wath'); return later; } };
   const interceptor = createFavoriteRemovalInterceptor({
-    Lampa, favorites, isEnabled: () => true, onRemove: (card) => queued.push(card.id)
+    Lampa, favorites, isEnabled: () => true,
+    isInternalMutation: () => internalMutation,
+    onRemove: (card) => queued.push(card.id)
   });
 
   assert.equal(interceptor.start(), true);
@@ -1315,6 +1473,12 @@ test('Favorite removal interceptor catches toggle, direct remove, and bulk clear
   assert.equal(favorite.toggle('wath', { id: 3 }), 'native-toggle');
   assert.deepEqual(queued, [1, 1, 1, 2]);
   assert.deepEqual(nativeCalls, [['toggle', 'like', 1], ['toggle', 'wath', 3]]);
+
+  internalMutation = true;
+  assert.equal(favorite.remove('wath', first), 'native-remove');
+  internalMutation = false;
+  assert.deepEqual(queued, [1, 1, 1, 2], 'plugin-owned removal must not open the manual-removal flow');
+  assert.deepEqual(nativeCalls.at(-1), ['remove', 'wath', 1]);
 
   assert.equal(interceptor.stop(), true);
   assert.equal(favorite.toggle('wath', first), 'native-toggle');
@@ -3033,6 +3197,67 @@ test('Opening Lampa Later triggers a fresh reconciliation and refreshes the visi
   assert.equal(listRefreshes, 1);
   feature.stop();
   assert.equal(activityListener, null);
+});
+
+test('Later reconciliation retries a transient Beethoven resolver failure with bounded backoff', async () => {
+  const { createWatchlistSyncFeature } = await import('../src/features/watchlist/watchlist-sync.js');
+  const playback = createFakePlayback();
+  const timers = new Map();
+  let timerId = 0;
+  let activityListener = null;
+  let resolveCalls = 0;
+  let importCalls = 0;
+  const card = { id: 100, media_type: 'movie', title: 'Beethoven', year: 1991, ids: { tmdb: 100 } };
+  const entry = { status: 'plantowatch', movie: { title: 'Beethoven', year: 1991, ids: { simkl: 500, tmdb: 100 } } };
+  const saved = { account_id: '101', links: {}, initial_sync_completed_at: '' };
+  const feature = createWatchlistSyncFeature({
+    library: {
+      getAccountId: () => '101',
+      async getCollections() { return { movies: [entry], shows: [], anime: [] }; }
+    },
+    watchlist: {
+      getLocalState: () => structuredClone(saved),
+      saveLocalState() {},
+      async importFromProvider(_item, _collection, resolve) {
+        importCalls += 1;
+        const resolved = await resolve();
+        return { state: 'imported', card: resolved };
+      }
+    },
+    favorites: { get: () => [] },
+    mediaResolver: {
+      async resolve() {
+        resolveCalls += 1;
+        if (resolveCalls === 1) throw new Error('TMDB temporarily unavailable');
+        return card;
+      }
+    },
+    activity: {
+      onChange(listener) { activityListener = listener; return () => { activityListener = null; }; },
+      refreshWatchLater() {}
+    },
+    playback,
+    storage: createStorageAdapter(fakeStorage({})),
+    setTimer(fn, delay) { const id = ++timerId; timers.set(id, { fn, delay }); return id; },
+    clearTimer(id) { timers.delete(id); }
+  });
+  feature.start();
+
+  const first = await activityListener({ watchLaterActive: true });
+  assert.equal(first.state, 'complete');
+  assert.equal(first.failures.length, 1);
+  assert.equal(feature.getState().pendingPoll, true);
+  const retry = [...timers.entries()].find(([, timer]) => timer.delay === 15_000);
+  assert.ok(retry, 'a transient resolver failure must schedule the first bounded retry');
+  timers.delete(retry[0]);
+  retry[1].fn();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(resolveCalls, 2);
+  assert.equal(importCalls, 2);
+  assert.equal(feature.getState().pendingPoll, false);
+  feature.stop();
 });
 
 test('Confirmed Simkl scrobble stop notifies Later sync after API success', async () => {
