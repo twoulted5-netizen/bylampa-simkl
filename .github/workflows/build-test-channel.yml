@@ -47,13 +47,15 @@ jobs:
           ref: ${{ env.SOURCE_REF }}
           persist-credentials: false
 
+      - name: Show build toolchain
+        run: |
+          node --version
+          npm --version
+
       - name: Verify checked out source
         run: |
           actual_sha="$(git rev-parse HEAD)"
           test "${actual_sha}" = "${SOURCE_SHA}"
-        run: |
-          node --version
-          npm --version
 
       - name: Install dependencies and verify
         run: |
