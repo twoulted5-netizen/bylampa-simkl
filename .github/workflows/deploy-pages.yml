@@ -4,19 +4,26 @@ on:
   push:
     branches:
       - main
-      - refactor/settings-provider-boundaries
     paths:
       - "src/**"
       - "scripts/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/deploy-pages.yml"
+      - ".github/workflows/build-test-channel.yml"
   workflow_dispatch:
+  workflow_run:
+    workflows:
+      - Build Lampa Sync test channel
+    types:
+      - completed
 
 env:
-  TEST_REF: ${{ github.ref_name == 'main' && 'refactor/settings-provider-boundaries' || github.ref_name }}
+  TEST_REF: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'refactor/settings-provider-boundaries' }}
+  TEST_BUILD_SHA: ${{ github.event.workflow_run.head_sha || '' }}
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -27,6 +34,7 @@ concurrency:
 
 jobs:
   build-and-deploy:
+    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'refactor/settings-provider-boundaries') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -62,40 +70,62 @@ jobs:
           npm run check
 
       - name: Install test dependencies and verify
+        if: ${{ github.event_name != 'workflow_run' }}
         working-directory: test
         run: |
           npm ci
           npm run check
 
       - name: Build separate test-channel bundle
+        if: ${{ github.event_name != 'workflow_run' }}
         working-directory: test
         env:
           LAMPA_SYNC_PLUGIN_NAME: Lampa Sync Test
           LAMPA_SYNC_OUTPUT: dist/Lampa-Sync-test.js
         run: npm run build
 
+      - name: Download verified test-channel artifact
+        if: ${{ github.event_name == 'workflow_run' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: lampa-sync-test
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: _test-artifact
+
       - name: Prepare both permanent Pages URLs
+        env:
+          TEST_BUILD_SHA: ${{ env.TEST_BUILD_SHA }}
         run: |
           set -euo pipefail
           rm -rf _site
           mkdir -p _site
           test -s production/dist/Lampa-Sync.js
-          test -s test/dist/Lampa-Sync-test.js
           cp production/dist/Lampa-Sync.js _site/Lampa-Sync.js
-          cp test/dist/Lampa-Sync-test.js _site/Lampa-Sync-test.js
+          test_version="$(node -p "require('./test/package.json').version")"
+          if ! [[ "${test_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
+            echo "Test channel must use <release>-alpha.<number>; got ${test_version}" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            test -s _test-artifact/Lampa-Sync-test.js
+            artifact_sha="$(cat _test-artifact/test-channel.sha)"
+            artifact_version="$(cat _test-artifact/test-channel.version)"
+            test "${artifact_sha}" = "${TEST_BUILD_SHA}"
+            test "${artifact_version}" = "${test_version}"
+            cp _test-artifact/Lampa-Sync-test.js _site/Lampa-Sync-test.js
+          else
+            test -s test/dist/Lampa-Sync-test.js
+            cp test/dist/Lampa-Sync-test.js _site/Lampa-Sync-test.js
+          fi
           touch _site/.nojekyll
           node --check _site/Lampa-Sync.js
           node --check _site/Lampa-Sync-test.js
           grep -Fq '@name Lampa Sync' _site/Lampa-Sync.js
           grep -Fq '@name Lampa Sync Test' _site/Lampa-Sync-test.js
           production_version="$(node -p "require('./production/package.json').version")"
-          test_version="$(node -p "require('./test/package.json').version")"
           grep -Fq "@version ${production_version}" _site/Lampa-Sync.js
           grep -Fq "@version ${test_version}" _site/Lampa-Sync-test.js
-          if ! [[ "${test_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
-            echo "Test channel must use <release>-alpha.<number>; got ${test_version}" >&2
-            exit 1
-          fi
           sha256sum _site/Lampa-Sync.js _site/Lampa-Sync-test.js
 
       - name: Configure GitHub Pages
