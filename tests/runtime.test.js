@@ -3199,6 +3199,53 @@ test('Opening Lampa Later triggers a fresh reconciliation and refreshes the visi
   assert.equal(activityListener, null);
 });
 
+test('Later stays synchronized with a low-frequency refresh while its screen remains open', async () => {
+  const { createWatchlistSyncFeature } = await import('../src/features/watchlist/watchlist-sync.js');
+  const playback = createFakePlayback();
+  const timers = new Map();
+  let timerId = 0;
+  let activityListener = null;
+  let collectionReads = 0;
+  const saved = { account_id: '101', links: {}, initial_sync_completed_at: '' };
+  const feature = createWatchlistSyncFeature({
+    library: {
+      getAccountId: () => '101',
+      async getCollections() { collectionReads += 1; return { movies: [], shows: [], anime: [] }; }
+    },
+    watchlist: {
+      getLocalState: () => structuredClone(saved),
+      saveLocalState() {},
+      async importFromProvider() { return { state: 'already-present' }; }
+    },
+    favorites: { get: () => [] },
+    mediaResolver: { resolve: async () => null },
+    activity: {
+      onChange(listener) { activityListener = listener; return () => { activityListener = null; }; }
+    },
+    playback,
+    storage: createStorageAdapter(fakeStorage({})),
+    focusIntervalMs: 60_000,
+    setTimer(fn, delay) { const id = ++timerId; timers.set(id, { fn, delay }); return id; },
+    clearTimer(id) { timers.delete(id); }
+  });
+  feature.start();
+
+  await activityListener({ watchLaterActive: true });
+  assert.equal(collectionReads, 1);
+  assert.equal(feature.getState().laterViewActive, true);
+  let refresh = [...timers.entries()].find(([, timer]) => timer.delay === 60_000);
+  assert.ok(refresh, 'an active Later screen should schedule a throttled refresh');
+  timers.delete(refresh[0]);
+  await refresh[1].fn();
+  assert.equal(collectionReads, 2);
+  assert.ok([...timers.values()].some((timer) => timer.delay === 60_000), 'refresh should reschedule while Later remains active');
+
+  await activityListener({ watchLaterActive: false });
+  assert.equal(feature.getState().laterViewActive, false);
+  assert.equal([...timers.values()].some((timer) => timer.delay === 60_000), false, 'leaving Later must stop the active-view refresh timer');
+  feature.stop();
+});
+
 test('Later reconciliation retries a transient Beethoven resolver failure with bounded backoff', async () => {
   const { createWatchlistSyncFeature } = await import('../src/features/watchlist/watchlist-sync.js');
   const playback = createFakePlayback();
