@@ -1,7 +1,7 @@
 /*
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
- * @version 0.1.4-alpha.2
+ * @version 0.1.4-alpha.3
  */
 (() => {
   // src/runtime/logger.js
@@ -256,7 +256,7 @@
   // package.json
   var package_default = {
     name: "lampa-sync",
-    version: "0.1.4-alpha.2",
+    version: "0.1.4-alpha.3",
     private: true,
     description: "Modular Lampa client with provider adapters and synchronization modules",
     type: "module",
@@ -3441,6 +3441,8 @@
     let trailingPollOptions = null;
     let startupTimer = null;
     let resumeTimer = null;
+    let laterRefreshTimer = null;
+    let laterViewActive = false;
     let unsubscribePlayback = null;
     let unsubscribeActivity = null;
     let visibilityHandler = null;
@@ -3462,6 +3464,20 @@
         resumeTimer = null;
         return poll(options);
       }, delayMs);
+    }
+    function scheduleLaterRefresh() {
+      if (laterRefreshTimer !== null) clearTimer(laterRefreshTimer);
+      laterRefreshTimer = null;
+      if (!started || !laterViewActive) return;
+      laterRefreshTimer = setTimer(async () => {
+        var _a;
+        laterRefreshTimer = null;
+        if (!started || !laterViewActive) return;
+        if (!((_a = root == null ? void 0 : root.document) == null ? void 0 : _a.hidden) && accountId()) {
+          await poll({ refreshActivities: true });
+        }
+        scheduleLaterRefresh();
+      }, focusIntervalMs);
     }
     function accountId() {
       try {
@@ -3761,7 +3777,9 @@
       started = true;
       unsubscribePlayback = playback.onEvent(onPlaybackEvent);
       unsubscribeActivity = ((_a = activity == null ? void 0 : activity.onChange) == null ? void 0 : _a.call(activity, (change) => {
-        if (!(change == null ? void 0 : change.watchLaterActive)) return;
+        laterViewActive = (change == null ? void 0 : change.watchLaterActive) === true;
+        scheduleLaterRefresh();
+        if (!laterViewActive) return;
         log("info", "later_view_opened", { refreshActivities: true, initial: change.initial === true });
         return poll({ refreshActivities: true });
       })) || null;
@@ -3780,8 +3798,11 @@
       if (!started) return;
       if (startupTimer !== null) clearTimer(startupTimer);
       if (resumeTimer !== null) clearTimer(resumeTimer);
+      if (laterRefreshTimer !== null) clearTimer(laterRefreshTimer);
       startupTimer = null;
       resumeTimer = null;
+      laterRefreshTimer = null;
+      laterViewActive = false;
       if (((_a = root == null ? void 0 : root.document) == null ? void 0 : _a.removeEventListener) && visibilityHandler) {
         root.document.removeEventListener("visibilitychange", visibilityHandler);
       }
@@ -3802,6 +3823,7 @@
       getState: () => ({
         started,
         playerActive,
+        laterViewActive,
         pendingPoll,
         queuedPoll: trailingPollOptions ? { ...trailingPollOptions } : null,
         lastPollAt,
