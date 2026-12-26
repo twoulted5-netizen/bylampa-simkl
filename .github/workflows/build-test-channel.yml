@@ -10,29 +10,52 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/build-test-channel.yml"
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
   workflow_dispatch:
+
+env:
+  SOURCE_REF: ${{ github.head_ref || github.ref_name }}
+  SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
 permissions:
   contents: read
 
 jobs:
   build-test-channel:
-    if: github.ref_name == 'refactor/settings-provider-boundaries'
+    if: ${{ (github.event_name != 'workflow_dispatch' || github.ref_name == 'refactor/settings-provider-boundaries') && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'feature/')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Configure Git SHA-256 object format
         run: git config --global init.defaultObjectFormat sha256
 
+      - name: Show test source reference
+        run: |
+          echo "Event: $GITHUB_EVENT_NAME"
+          echo "Source ref: $SOURCE_REF"
+          echo "Source SHA: $SOURCE_SHA"
+
       - name: Check out test source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ env.SOURCE_REF }}
           persist-credentials: false
 
       - name: Show build toolchain
         run: |
           node --version
           npm --version
+
+      - name: Verify checked out source
+        run: |
+          actual_sha="$(git rev-parse HEAD)"
+          test "${actual_sha}" = "${SOURCE_SHA}"
 
       - name: Install dependencies and verify
         run: |
@@ -43,6 +66,7 @@ jobs:
         env:
           LAMPA_SYNC_PLUGIN_NAME: Lampa Sync Test
           LAMPA_SYNC_OUTPUT: dist/Lampa-Sync-test.js
+          SOURCE_SHA: ${{ env.SOURCE_SHA }}
         run: |
           set -euo pipefail
           npm run build
@@ -55,7 +79,8 @@ jobs:
           node --check dist/Lampa-Sync-test.js
           grep -Fq '@name Lampa Sync Test' dist/Lampa-Sync-test.js
           grep -Fq "@version ${version}" dist/Lampa-Sync-test.js
-          printf '%s\n' "${GITHUB_SHA}" > dist/test-channel.sha
+          printf '%s\n' "${SOURCE_REF}" > dist/test-channel.ref
+          printf '%s\n' "${SOURCE_SHA}" > dist/test-channel.sha
           printf '%s\n' "${version}" > dist/test-channel.version
           sha256sum dist/Lampa-Sync-test.js
 
@@ -65,6 +90,7 @@ jobs:
           name: lampa-sync-test
           path: |
             dist/Lampa-Sync-test.js
+            dist/test-channel.ref
             dist/test-channel.sha
             dist/test-channel.version
           retention-days: 1
