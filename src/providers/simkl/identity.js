@@ -44,5 +44,3 @@ export function simklIdentityFromLampa(card, resolvedCollection) {
     catalog: card.catalog || 'unknown'
   };
 }
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]

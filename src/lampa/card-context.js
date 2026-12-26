@@ -110,5 +110,3 @@ export function attachCatalogContext(card, context) {
   card.lampa_sync_catalog = normalizeCatalog(context?.catalog);
   return card;
 }
-
-[executed on device: dc-agent (ab7f56f5-56c5-4ecb-91dc-9e8ba30589cf)]
