@@ -1,5 +1,6 @@
 const COLLECTIONS = ['shows', 'movies', 'anime'];
 const FOCUS_REFRESH_MS = 15 * 60 * 1000;
+const RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000, 240_000];
 const INITIAL_SYNC_REVISION = 6;
 
 function isObject(value) {
@@ -83,6 +84,7 @@ export function createWatchlistSyncFeature({
   let visibilityHandler = null;
   let lastPollAt = 0;
   let lastReport = null;
+  let retryAttempt = 0;
 
   function log(level, event, details = {}) {
     logger?.[level]?.('watchlist_sync.' + event, details);
@@ -206,6 +208,7 @@ export function createWatchlistSyncFeature({
   async function poll({ forceFull = false, refreshActivities = false } = {}) {
     if (!started && !forceFull) return { state: 'stopped' };
     if (!accountId()) return { state: 'disconnected' };
+    if (refreshActivities) retryAttempt = 0;
     if (playerActive) {
       pendingPoll = true;
       if (forceFull || refreshActivities) queuePollOptions({ forceFull, refreshActivities });
@@ -243,11 +246,10 @@ export function createWatchlistSyncFeature({
         unresolved: report.unresolved.length,
         failures: report.failures.length
       });
-      if (report.collisions.length || report.unresolved.length || report.failures.length) {
-        pendingPoll = true;
-      } else {
-        pendingPoll = false;
-      }
+      // Collisions require an identity decision; transient resolver/API failures
+      // are retried with bounded backoff instead of waiting for another UI event.
+      pendingPoll = report.unresolved.length > 0 || report.failures.length > 0;
+      if (!pendingPoll) retryAttempt = 0;
       return { state: 'complete', ...report };
     })();
 
@@ -255,6 +257,7 @@ export function createWatchlistSyncFeature({
     try {
       return await task;
     } catch (error) {
+      pendingPoll = true;
       log('warn', 'poll_failed', {
         status: Number(error?.status) || 0,
         code: String(error?.apiCode || error?.code || ''),
@@ -272,6 +275,10 @@ export function createWatchlistSyncFeature({
         const options = trailingPollOptions;
         trailingPollOptions = null;
         schedulePoll(options);
+      } else if (pendingPoll && started && !playerActive && resumeTimer === null && retryAttempt < RETRY_DELAYS_MS.length) {
+        const delay = RETRY_DELAYS_MS[retryAttempt++];
+        log('warn', 'poll_retry_scheduled', { attempt: retryAttempt, delayMs: delay });
+        schedulePoll({}, delay);
       }
     }
   }
