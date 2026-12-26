@@ -129,7 +129,6 @@ export function createWatchlistSyncFeature({
       imported: 0,
       alreadyPresent: 0,
       removed: 0,
-      suppressed: 0,
       collisions: [],
       unresolved: [],
       failures: []
@@ -154,7 +153,7 @@ export function createWatchlistSyncFeature({
           }
         } else if (matched.status !== 'plantowatch') {
           try {
-            const result = await watchlist.removeFromProvider(matched, collection, { onlyImported: true });
+            const result = await watchlist.removeFromProvider(matched, collection);
             if (result.state === 'removed' || result.state === 'already-absent') report.removed += 1;
             else if (result.state === 'collision') report.collisions.push({ collection, key, reason: 'local-id-collision' });
           } catch (error) {
@@ -170,20 +169,14 @@ export function createWatchlistSyncFeature({
 
       for (const entry of items) {
         if (entry?.status !== 'plantowatch') continue;
-        if (watchlist.isSuppressed(collection, entry)) {
-          report.suppressed += 1;
-          continue;
-        }
         try {
           const result = await watchlist.importFromProvider(
             entry,
             collection,
-            () => mediaResolver.resolve(entry, collection),
-            { imported: true }
+            () => mediaResolver.resolve(entry, collection)
           );
           if (result.state === 'imported') report.imported += 1;
           else if (result.state === 'already-present' || result.state === 'already-linked') report.alreadyPresent += 1;
-          else if (result.state === 'suppressed') report.suppressed += 1;
           else if (result.state === 'collision') {
             report.collisions.push({
               collection,

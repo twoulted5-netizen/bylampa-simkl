@@ -122,11 +122,31 @@ export function createWatchlistService({
     const value = storage.get(stateKey, null);
     if (isObject(value) && String(value.account_id || '') === accountId) {
       if (!isObject(value.links)) value.links = {};
-      if (!Array.isArray(value.suppressed)) value.suppressed = [];
+      // Older builds persisted local suppression and ownership exceptions.
+      // Neither participates in synchronization: Simkl status is authoritative.
+      let legacyStateCleaned = false;
+      if (Object.prototype.hasOwnProperty.call(value, 'suppressed')) {
+        delete value.suppressed;
+        legacyStateCleaned = true;
+      }
+      Object.values(value.links).forEach((link) => {
+        if (link && typeof link === 'object' && Object.prototype.hasOwnProperty.call(link, 'imported')) {
+          delete link.imported;
+          legacyStateCleaned = true;
+        }
+      });
       if (typeof value.initial_sync_completed_at !== 'string') value.initial_sync_completed_at = '';
+      if (legacyStateCleaned) {
+        try { saveState(value); }
+        catch (error) {
+          log('warn', 'legacy_local_exceptions_cleanup_failed', {
+            message: String(error.message || 'unknown').slice(0, 160)
+          });
+        }
+      }
       return value;
     }
-    return { account_id: accountId, links: {}, suppressed: [], initial_sync_completed_at: '' };
+    return { account_id: accountId, links: {}, initial_sync_completed_at: '' };
   }
 
   function saveState(state) {
@@ -168,9 +188,9 @@ export function createWatchlistService({
       };
     } else if (!collection) {
       const ids = normalized.ids || {};
-      if (ids.mal || ids.anidb || ids.anilist || ids.kitsu || ids.animeplanet || ids.anisearch) {
+      if (ids.mal || ids.anidb || ids.anilist || ids.kitsu || ids.animeplanet || ids.anisearch || normalized.catalog === 'anime') {
         collection = 'anime';
-        normalized.catalog = 'anime';
+        normalized = { ...normalized, catalog: 'anime' };
       }
     }
     return { normalized, context, collection, linked };
@@ -199,14 +219,19 @@ export function createWatchlistService({
 
     const matches = [];
     const ambiguous = [];
+    const identityConflicts = [];
     for (const collection of collections) {
       const target = normalizedTarget(normalized, collection);
       const result = resolveCandidate(target, collection, itemsByCollection[collection]);
       if (result.state === 'resolved') matches.push(result);
       else if (result.state === 'ambiguous') ambiguous.push({ collection, candidates: result.candidates || [] });
+      else if (result.state === 'not-found' &&
+        (result.method === 'external-id-year-mismatch' || result.method === 'external-id-title-year')) {
+        identityConflicts.push({ collection, method: result.method });
+      }
     }
 
-    if (matches.length === 1 && ambiguous.length === 0) {
+    if (matches.length === 1 && ambiguous.length === 0 && identityConflicts.length === 0) {
       const match = matches[0];
       const media = mediaFromEntry(match.entry);
       const resolvedTarget = {
@@ -234,11 +259,29 @@ export function createWatchlistService({
       return resolvedTarget;
     }
 
-    if (matches.length > 1 || ambiguous.length > 0) {
-      return { state: 'ambiguous', reason: 'multiple_provider_records', candidates: matches.concat(ambiguous), normalized, context };
+    if (matches.length > 1 || ambiguous.length > 0 || identityConflicts.length > 0) {
+      return {
+        state: 'ambiguous',
+        reason: identityConflicts.length ? 'external_identity_conflict' : 'multiple_provider_records',
+        candidates: matches.concat(ambiguous, identityConflicts),
+        normalized,
+        context
+      };
     }
 
     if (!hint) {
+      if (externalKey(normalized.ids)) {
+        return {
+          state: 'not-found',
+          collection: null,
+          status: null,
+          identity: normalizedTarget(normalized, null),
+          item: { ids: normalized.ids, title: normalized.title, year: normalized.year || undefined },
+          card,
+          normalized,
+          context
+        };
+      }
       return { state: 'unresolved', reason: 'lampa_catalog_context_missing', normalized, context };
     }
 
@@ -290,12 +333,11 @@ export function createWatchlistService({
     return matches.length === 1 ? matches[0] : null;
   }
 
-  function saveLink(target, imported = false) {
+  function saveLink(target) {
     const key = linkKey(target);
     if (!key || target.card?.id === null || typeof target.card?.id === 'undefined') return false;
     const state = getState();
     const ids = { ...(target.item?.ids || {}) };
-    const existingLink = state.links[key];
     state.links[key] = {
       collection: target.collection,
       ids,
@@ -303,14 +345,8 @@ export function createWatchlistService({
       year: target.item?.year || target.normalized?.year || null,
       lampa_collection: lampaFavoriteCollection(target.normalized || {}),
       catalog: target.normalized?.catalog || 'unknown',
-      lampa_id: target.card.id,
-      imported: Boolean(imported || existingLink?.imported)
+      lampa_id: target.card.id
     };
-    state.suppressed = state.suppressed.filter((entry) => {
-      if (!entry || entry.collection !== target.collection) return true;
-      if (canonicalSimklId(entry.ids) && canonicalSimklId(ids)) return canonicalSimklId(entry.ids) !== canonicalSimklId(ids);
-      return !externalIdsMatch(entry.ids, ids) || !titleAndYearMatch({ title: target.item?.title, year: target.item?.year }, entry);
-    });
     saveState(state);
     return true;
   }
@@ -347,7 +383,7 @@ export function createWatchlistService({
       }
       const confirmed = findLaterCard(target);
       if (!confirmed) throw new Error('Lampa did not confirm Watch Later insertion');
-      saveLink(target, false);
+      saveLink(target);
       return { changed: !existing, card: confirmed };
     }
 
@@ -400,19 +436,6 @@ export function createWatchlistService({
     return matches.length === 1 ? { key: matches[0][0], link: matches[0][1] } : null;
   }
 
-  function isSuppressed(collection, entry) {
-    const media = mediaFromEntry(entry);
-    if (!media) return false;
-    const targetSimklId = canonicalSimklId(media.ids || {});
-    return getState().suppressed.some((suppression) => {
-      if (!suppression || suppression.collection !== collection) return false;
-      const suppressedSimklId = canonicalSimklId(suppression.ids || {});
-      if (targetSimklId && suppressedSimklId) return targetSimklId === suppressedSimklId;
-      return externalIdsMatch(suppression.ids || {}, media.ids || {}) &&
-        (!suppression.title || titleAndYearMatch(suppression, media));
-    });
-  }
-
   function cardIdCollision(card) {
     if (!card || card.id === null || typeof card.id === 'undefined') return null;
     const expectedCollection = lampaFavoriteCollection(normalizeLampaCard(card, cardContext.resolve(card)));
@@ -435,8 +458,7 @@ export function createWatchlistService({
     throw new Error(shouldExist ? 'Lampa did not confirm Watch Later insertion' : 'Lampa did not confirm Watch Later removal');
   }
 
-  async function importFromProvider(entry, collection, cardOrResolver, { imported = true } = {}) {
-    if (isSuppressed(collection, entry)) return { state: 'suppressed' };
+  async function importFromProvider(entry, collection, cardOrResolver) {
     const linked = findLinkForProviderEntry(entry, collection);
     const target = targetFromProviderEntry(entry, collection);
 
@@ -452,7 +474,7 @@ export function createWatchlistService({
 
     const existing = findLaterCard(target);
     if (existing) {
-      saveLink({ ...target, card: existing }, linked?.link?.imported === true);
+      saveLink({ ...target, card: existing });
       return { state: 'already-present', card: existing };
     }
 
@@ -469,7 +491,7 @@ export function createWatchlistService({
     finally { mutationDepth -= 1; }
 
     const confirmed = await waitForLaterCard(resolvedTarget, true);
-    saveLink({ ...resolvedTarget, card: confirmed }, imported);
+    saveLink({ ...resolvedTarget, card: confirmed });
     return { state: 'imported', card: confirmed };
   }
 
@@ -489,25 +511,13 @@ export function createWatchlistService({
     catch (error) { consumeLocalMutation('remove', existing); throw error; }
     finally { mutationDepth -= 1; }
     await waitForLaterCard(target, false);
-    const state = getState();
-    const suppressedIds = normalized.ids || {};
-    state.suppressed.push({
-      collection: collection || 'unknown',
-      ids: suppressedIds,
-      title: normalized.title || '',
-      year: normalized.year || null
-    });
-    Object.keys(state.links).forEach((key) => {
-      if (String(state.links[key]?.lampa_id) === String(card.id)) delete state.links[key];
-    });
-    saveState(state);
+    removeLink(target, existing);
     return { state: 'removed', card: existing };
   }
 
-  async function removeFromProvider(entry, collection, { onlyImported = false } = {}) {
+  async function removeFromProvider(entry, collection) {
     const linked = findLinkForProviderEntry(entry, collection);
     if (!linked) return { state: 'unlinked' };
-    if (onlyImported && linked.link.imported !== true) return { state: 'user-owned' };
     const target = targetFromProviderEntry(entry, collection);
     target.item = { ids: linked.link.ids || target.item.ids, title: linked.link.title || target.item.title, year: linked.link.year || target.item.year };
     target.card = { id: linked.link.lampa_id, media_type: linked.link.lampa_collection === 'shows' ? 'tv' : 'movie' };
@@ -539,11 +549,6 @@ export function createWatchlistService({
     const state = getState();
     const link = state.links[linkKeyValue];
     if (!link) return { state: 'already-unlinked' };
-    if (link.imported !== true) {
-      delete state.links[linkKeyValue];
-      saveState(state);
-      return { state: 'user-owned' };
-    }
     const target = {
       collection: link.collection,
       item: { ids: link.ids || {}, title: link.title || '', year: link.year || null },
@@ -577,7 +582,7 @@ export function createWatchlistService({
   async function getStatus(card) {
     const target = await resolveCard(card);
     if (target.state === 'ambiguous' || target.state === 'unresolved') return target;
-    if (target.state === 'resolved' && target.card) saveLink(target, false);
+    if (target.state === 'resolved' && target.card) saveLink(target);
     return target;
   }
 
@@ -765,22 +770,14 @@ export function createWatchlistService({
     if (ownMutation || mutationDepth || event.method !== 'id') return;
     if (!card || !provider.getAccountId()) return;
     try {
-      const { normalized, collection, linked } = normalizeCard(card);
       const state = getState();
-      const ids = linked?.ids || normalized.ids || {};
-      const resolvedCollection = linked?.collection || collection || 'unknown';
-      const removedLinks = [];
-      Object.keys(state.links).forEach((key) => {
-        const link = state.links[key];
-        if (!link || String(link.lampa_id) !== String(card.id)) return;
-        state.suppressed.push({ collection: link.collection, ids: link.ids || {}, title: link.title || '', year: link.year || null });
-        removedLinks.push(key);
-      });
+      const removedLinks = Object.keys(state.links).filter((key) =>
+        String(state.links[key]?.lampa_id) === String(card.id)
+      );
       removedLinks.forEach((key) => { delete state.links[key]; });
-      state.suppressed.push({ collection: resolvedCollection, ids, title: normalized.title || '', year: normalized.year || null });
-      saveState(state);
+      if (removedLinks.length) saveState(state);
     } catch (error) {
-      log('warn', 'favorite_remove_suppression_failed', {
+      log('warn', 'favorite_remove_link_cleanup_failed', {
         message: String(error.message || 'unknown').slice(0, 160)
       });
     }
@@ -809,7 +806,6 @@ export function createWatchlistService({
     removeFromSimkl,
     getLocalState: getState,
     saveLocalState: saveState,
-    isSuppressed,
     findLinkForProviderEntry,
     findLaterCard,
     importFromProvider,

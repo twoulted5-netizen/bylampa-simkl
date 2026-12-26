@@ -1,7 +1,7 @@
 /*
  * @name Lampa Sync
  * @description Lampa client integration for Simkl AUTH V2, playback scrobbling and Watchlist synchronization.
- * @version 0.1.3
+ * @version 0.1.4-alpha.1
  */
 (() => {
   // src/runtime/logger.js
@@ -256,7 +256,7 @@
   // package.json
   var package_default = {
     name: "lampa-sync",
-    version: "0.1.3",
+    version: "0.1.4-alpha.1",
     private: true,
     description: "Modular Lampa client with provider adapters and synchronization modules",
     type: "module",
@@ -1030,6 +1030,91 @@
     });
   }
 
+  // src/lampa/favorite-removal-interceptor.js
+  function createFavoriteRemovalInterceptor({
+    Lampa,
+    favorites,
+    isEnabled = () => true,
+    onRemove
+  } = {}) {
+    const api = Lampa == null ? void 0 : Lampa.Favorite;
+    let originals = null;
+    let wrappers = null;
+    function isInLater(card) {
+      var _a;
+      if (!card || card.id === null || typeof card.id === "undefined") return false;
+      try {
+        const state = (_a = api.check) == null ? void 0 : _a.call(api, card);
+        if (state && typeof state.wath !== "undefined") return Boolean(state.wath);
+      } catch {
+      }
+      try {
+        return favorites.get("wath").some((item) => item && String(item.id) === String(card.id));
+      } catch {
+        return false;
+      }
+    }
+    function intercept(where, card) {
+      if (where !== "wath" || !isEnabled() || !isInLater(card)) return false;
+      try {
+        onRemove(card);
+      } catch {
+      }
+      return true;
+    }
+    function start() {
+      if (wrappers) return false;
+      if (!api || typeof onRemove !== "function" || typeof api.toggle !== "function" || typeof api.remove !== "function" || typeof api.clear !== "function") {
+        return false;
+      }
+      originals = {
+        toggle: api.toggle,
+        remove: api.remove,
+        clear: api.clear
+      };
+      wrappers = {
+        toggle: function(where, card) {
+          if (intercept(where, card)) return false;
+          return originals.toggle.apply(this, arguments);
+        },
+        remove: function(where, card) {
+          if (intercept(where, card)) return false;
+          return originals.remove.apply(this, arguments);
+        },
+        clear: function(where, card) {
+          if (where !== "wath" || !isEnabled()) {
+            return originals.clear.apply(this, arguments);
+          }
+          if (card) {
+            if (intercept(where, card)) return false;
+            return originals.clear.apply(this, arguments);
+          }
+          let cards = [];
+          try {
+            cards = favorites.get("wath").slice();
+          } catch {
+          }
+          cards.forEach((item) => intercept("wath", item));
+          return false;
+        }
+      };
+      api.toggle = wrappers.toggle;
+      api.remove = wrappers.remove;
+      api.clear = wrappers.clear;
+      return true;
+    }
+    function stop() {
+      if (!wrappers) return false;
+      if (api.toggle === wrappers.toggle) api.toggle = originals.toggle;
+      if (api.remove === wrappers.remove) api.remove = originals.remove;
+      if (api.clear === wrappers.clear) api.clear = originals.clear;
+      wrappers = null;
+      originals = null;
+      return true;
+    }
+    return Object.freeze({ start, stop, isInLater });
+  }
+
   // src/lampa/activity-adapter.js
   function createLampaActivityAdapter({ Lampa, intervalMs = 1e3 } = {}) {
     function isWatchLaterActive() {
@@ -1442,7 +1527,7 @@
   function normalizeLampaCard(card, context = {}) {
     if (!card || typeof card !== "object") throw new TypeError("Lampa card must be an object");
     const mediaFormat = String(card.media_type || card.type || context.mediaFormat || "unknown").toLowerCase();
-    const catalog = normalizeCatalog(context.catalog || card.lampa_sync_catalog || card.catalog);
+    const catalog = normalizeCatalog(context.catalog || card.lampa_sync_catalog || card.catalog || card.category || (String(card.type || "").toLowerCase() === "anime" ? "anime" : ""));
     const source = String(context.source || card.source || card._source || "unknown");
     return Object.freeze({
       title: String(card.title || card.name || "").trim(),
@@ -2605,11 +2690,30 @@
       const value = storage.get(stateKey, null);
       if (isObject6(value) && String(value.account_id || "") === accountId) {
         if (!isObject6(value.links)) value.links = {};
-        if (!Array.isArray(value.suppressed)) value.suppressed = [];
+        let legacyStateCleaned = false;
+        if (Object.prototype.hasOwnProperty.call(value, "suppressed")) {
+          delete value.suppressed;
+          legacyStateCleaned = true;
+        }
+        Object.values(value.links).forEach((link) => {
+          if (link && typeof link === "object" && Object.prototype.hasOwnProperty.call(link, "imported")) {
+            delete link.imported;
+            legacyStateCleaned = true;
+          }
+        });
         if (typeof value.initial_sync_completed_at !== "string") value.initial_sync_completed_at = "";
+        if (legacyStateCleaned) {
+          try {
+            saveState(value);
+          } catch (error) {
+            log("warn", "legacy_local_exceptions_cleanup_failed", {
+              message: String(error.message || "unknown").slice(0, 160)
+            });
+          }
+        }
         return value;
       }
-      return { account_id: accountId, links: {}, suppressed: [], initial_sync_completed_at: "" };
+      return { account_id: accountId, links: {}, initial_sync_completed_at: "" };
     }
     function saveState(state) {
       state.account_id = library.getAccountId();
@@ -2647,9 +2751,9 @@
         };
       } else if (!collection) {
         const ids = normalized.ids || {};
-        if (ids.mal || ids.anidb || ids.anilist || ids.kitsu || ids.animeplanet || ids.anisearch) {
+        if (ids.mal || ids.anidb || ids.anilist || ids.kitsu || ids.animeplanet || ids.anisearch || normalized.catalog === "anime") {
           collection = "anime";
-          normalized.catalog = "anime";
+          normalized = { ...normalized, catalog: "anime" };
         }
       }
       return { normalized, context, collection, linked };
@@ -2673,13 +2777,17 @@
       const itemsByCollection = load ? await library.getCollections(collections) : library.getCachedCollections();
       const matches = [];
       const ambiguous = [];
+      const identityConflicts = [];
       for (const collection of collections) {
         const target = normalizedTarget(normalized, collection);
         const result = resolveCandidate(target, collection, itemsByCollection[collection]);
         if (result.state === "resolved") matches.push(result);
         else if (result.state === "ambiguous") ambiguous.push({ collection, candidates: result.candidates || [] });
+        else if (result.state === "not-found" && (result.method === "external-id-year-mismatch" || result.method === "external-id-title-year")) {
+          identityConflicts.push({ collection, method: result.method });
+        }
       }
-      if (matches.length === 1 && ambiguous.length === 0) {
+      if (matches.length === 1 && ambiguous.length === 0 && identityConflicts.length === 0) {
         const match = matches[0];
         const media = mediaFromEntry(match.entry);
         const resolvedTarget = {
@@ -2706,10 +2814,28 @@
         }
         return resolvedTarget;
       }
-      if (matches.length > 1 || ambiguous.length > 0) {
-        return { state: "ambiguous", reason: "multiple_provider_records", candidates: matches.concat(ambiguous), normalized, context };
+      if (matches.length > 1 || ambiguous.length > 0 || identityConflicts.length > 0) {
+        return {
+          state: "ambiguous",
+          reason: identityConflicts.length ? "external_identity_conflict" : "multiple_provider_records",
+          candidates: matches.concat(ambiguous, identityConflicts),
+          normalized,
+          context
+        };
       }
       if (!hint) {
+        if (externalKey(normalized.ids)) {
+          return {
+            state: "not-found",
+            collection: null,
+            status: null,
+            identity: normalizedTarget(normalized, null),
+            item: { ids: normalized.ids, title: normalized.title, year: normalized.year || void 0 },
+            card,
+            normalized,
+            context
+          };
+        }
         return { state: "unresolved", reason: "lampa_catalog_context_missing", normalized, context };
       }
       return {
@@ -2760,13 +2886,12 @@
       });
       return matches.length === 1 ? matches[0] : null;
     }
-    function saveLink(target, imported = false) {
+    function saveLink(target) {
       var _a, _b, _c, _d, _e, _f, _g, _h;
       const key = linkKey(target);
       if (!key || ((_a = target.card) == null ? void 0 : _a.id) === null || typeof ((_b = target.card) == null ? void 0 : _b.id) === "undefined") return false;
       const state = getState();
       const ids = { ...((_c = target.item) == null ? void 0 : _c.ids) || {} };
-      const existingLink = state.links[key];
       state.links[key] = {
         collection: target.collection,
         ids,
@@ -2774,15 +2899,8 @@
         year: ((_f = target.item) == null ? void 0 : _f.year) || ((_g = target.normalized) == null ? void 0 : _g.year) || null,
         lampa_collection: lampaFavoriteCollection(target.normalized || {}),
         catalog: ((_h = target.normalized) == null ? void 0 : _h.catalog) || "unknown",
-        lampa_id: target.card.id,
-        imported: Boolean(imported || (existingLink == null ? void 0 : existingLink.imported))
+        lampa_id: target.card.id
       };
-      state.suppressed = state.suppressed.filter((entry) => {
-        var _a2, _b2;
-        if (!entry || entry.collection !== target.collection) return true;
-        if (canonicalSimklId(entry.ids) && canonicalSimklId(ids)) return canonicalSimklId(entry.ids) !== canonicalSimklId(ids);
-        return !externalIdsMatch(entry.ids, ids) || !titleAndYearMatch({ title: (_a2 = target.item) == null ? void 0 : _a2.title, year: (_b2 = target.item) == null ? void 0 : _b2.year }, entry);
-      });
       saveState(state);
       return true;
     }
@@ -2820,7 +2938,7 @@
         }
         const confirmed = findLaterCard(target);
         if (!confirmed) throw new Error("Lampa did not confirm Watch Later insertion");
-        saveLink(target, false);
+        saveLink(target);
         return { changed: !existing, card: confirmed };
       }
       if (existing) {
@@ -2871,17 +2989,6 @@
       });
       return matches.length === 1 ? { key: matches[0][0], link: matches[0][1] } : null;
     }
-    function isSuppressed(collection, entry) {
-      const media = mediaFromEntry(entry);
-      if (!media) return false;
-      const targetSimklId = canonicalSimklId(media.ids || {});
-      return getState().suppressed.some((suppression) => {
-        if (!suppression || suppression.collection !== collection) return false;
-        const suppressedSimklId = canonicalSimklId(suppression.ids || {});
-        if (targetSimklId && suppressedSimklId) return targetSimklId === suppressedSimklId;
-        return externalIdsMatch(suppression.ids || {}, media.ids || {}) && (!suppression.title || titleAndYearMatch(suppression, media));
-      });
-    }
     function cardIdCollision(card) {
       if (!card || card.id === null || typeof card.id === "undefined") return null;
       const expectedCollection = lampaFavoriteCollection(normalizeLampaCard(card, cardContext.resolve(card)));
@@ -2902,9 +3009,7 @@
       }
       throw new Error(shouldExist ? "Lampa did not confirm Watch Later insertion" : "Lampa did not confirm Watch Later removal");
     }
-    async function importFromProvider(entry, collection, cardOrResolver, { imported = true } = {}) {
-      var _a;
-      if (isSuppressed(collection, entry)) return { state: "suppressed" };
+    async function importFromProvider(entry, collection, cardOrResolver) {
       const linked = findLinkForProviderEntry(entry, collection);
       const target = targetFromProviderEntry(entry, collection);
       if (linked) {
@@ -2918,7 +3023,7 @@
       }
       const existing = findLaterCard(target);
       if (existing) {
-        saveLink({ ...target, card: existing }, ((_a = linked == null ? void 0 : linked.link) == null ? void 0 : _a.imported) === true);
+        saveLink({ ...target, card: existing });
         return { state: "already-present", card: existing };
       }
       const card = typeof cardOrResolver === "function" ? await cardOrResolver() : cardOrResolver;
@@ -2937,7 +3042,7 @@
         mutationDepth -= 1;
       }
       const confirmed = await waitForLaterCard(resolvedTarget, true);
-      saveLink({ ...resolvedTarget, card: confirmed }, imported);
+      saveLink({ ...resolvedTarget, card: confirmed });
       return { state: "imported", card: confirmed };
     }
     async function removeFromLater(card) {
@@ -2961,25 +3066,12 @@
         mutationDepth -= 1;
       }
       await waitForLaterCard(target, false);
-      const state = getState();
-      const suppressedIds = normalized.ids || {};
-      state.suppressed.push({
-        collection: collection || "unknown",
-        ids: suppressedIds,
-        title: normalized.title || "",
-        year: normalized.year || null
-      });
-      Object.keys(state.links).forEach((key) => {
-        var _a;
-        if (String((_a = state.links[key]) == null ? void 0 : _a.lampa_id) === String(card.id)) delete state.links[key];
-      });
-      saveState(state);
+      removeLink(target, existing);
       return { state: "removed", card: existing };
     }
-    async function removeFromProvider(entry, collection, { onlyImported = false } = {}) {
+    async function removeFromProvider(entry, collection) {
       const linked = findLinkForProviderEntry(entry, collection);
       if (!linked) return { state: "unlinked" };
-      if (onlyImported && linked.link.imported !== true) return { state: "user-owned" };
       const target = targetFromProviderEntry(entry, collection);
       target.item = { ids: linked.link.ids || target.item.ids, title: linked.link.title || target.item.title, year: linked.link.year || target.item.year };
       target.card = { id: linked.link.lampa_id, media_type: linked.link.lampa_collection === "shows" ? "tv" : "movie" };
@@ -3014,11 +3106,6 @@
       const state = getState();
       const link = state.links[linkKeyValue];
       if (!link) return { state: "already-unlinked" };
-      if (link.imported !== true) {
-        delete state.links[linkKeyValue];
-        saveState(state);
-        return { state: "user-owned" };
-      }
       const target = {
         collection: link.collection,
         item: { ids: link.ids || {}, title: link.title || "", year: link.year || null },
@@ -3058,7 +3145,7 @@
     async function getStatus(card) {
       const target = await resolveCard(card);
       if (target.state === "ambiguous" || target.state === "unresolved") return target;
-      if (target.state === "resolved" && target.card) saveLink(target, false);
+      if (target.state === "resolved" && target.card) saveLink(target);
       return target;
     }
     async function setStatus(card, status) {
@@ -3235,24 +3322,19 @@
       if (ownMutation || mutationDepth || event.method !== "id") return;
       if (!card || !provider.getAccountId()) return;
       try {
-        const { normalized, collection, linked } = normalizeCard(card);
         const state = getState();
-        const ids = (linked == null ? void 0 : linked.ids) || normalized.ids || {};
-        const resolvedCollection = (linked == null ? void 0 : linked.collection) || collection || "unknown";
-        const removedLinks = [];
-        Object.keys(state.links).forEach((key) => {
-          const link = state.links[key];
-          if (!link || String(link.lampa_id) !== String(card.id)) return;
-          state.suppressed.push({ collection: link.collection, ids: link.ids || {}, title: link.title || "", year: link.year || null });
-          removedLinks.push(key);
-        });
+        const removedLinks = Object.keys(state.links).filter(
+          (key) => {
+            var _a;
+            return String((_a = state.links[key]) == null ? void 0 : _a.lampa_id) === String(card.id);
+          }
+        );
         removedLinks.forEach((key) => {
           delete state.links[key];
         });
-        state.suppressed.push({ collection: resolvedCollection, ids, title: normalized.title || "", year: normalized.year || null });
-        saveState(state);
+        if (removedLinks.length) saveState(state);
       } catch (error) {
-        log("warn", "favorite_remove_suppression_failed", {
+        log("warn", "favorite_remove_link_cleanup_failed", {
           message: String(error.message || "unknown").slice(0, 160)
         });
       }
@@ -3278,7 +3360,6 @@
       removeFromSimkl,
       getLocalState: getState,
       saveLocalState: saveState,
-      isSuppressed,
       findLinkForProviderEntry,
       findLaterCard,
       importFromProvider,
@@ -3401,7 +3482,6 @@
         imported: 0,
         alreadyPresent: 0,
         removed: 0,
-        suppressed: 0,
         collisions: [],
         unresolved: [],
         failures: []
@@ -3427,7 +3507,7 @@
             }
           } else if (matched.status !== "plantowatch") {
             try {
-              const result = await watchlist.removeFromProvider(matched, collection, { onlyImported: true });
+              const result = await watchlist.removeFromProvider(matched, collection);
               if (result.state === "removed" || result.state === "already-absent") report.removed += 1;
               else if (result.state === "collision") report.collisions.push({ collection, key, reason: "local-id-collision" });
             } catch (error) {
@@ -3442,20 +3522,14 @@
         }
         for (const entry of items) {
           if ((entry == null ? void 0 : entry.status) !== "plantowatch") continue;
-          if (watchlist.isSuppressed(collection, entry)) {
-            report.suppressed += 1;
-            continue;
-          }
           try {
             const result = await watchlist.importFromProvider(
               entry,
               collection,
-              () => mediaResolver.resolve(entry, collection),
-              { imported: true }
+              () => mediaResolver.resolve(entry, collection)
             );
             if (result.state === "imported") report.imported += 1;
             else if (result.state === "already-present" || result.state === "already-linked") report.alreadyPresent += 1;
-            else if (result.state === "suppressed") report.suppressed += 1;
             else if (result.state === "collision") {
               report.collisions.push({
                 collection,
@@ -3761,7 +3835,8 @@
       dropped: "Dropped",
       remove: "Remove from Simkl",
       removeTitle: "Remove from Simkl?",
-      removeDescription: "This removes the title from your entire Simkl library, including watch history and all lists. Lampa data stays untouched.",
+      removeLaterTitle: "Remove from Lampa Watch Later?",
+      removeDescription: "This permanently removes the title from your Simkl library, including watch history, ratings, memos, and lists. The linked Lampa Later card will also be removed.",
       cancel: "Cancel",
       confirm: "Remove",
       changed: "Simkl status updated: ",
@@ -3786,7 +3861,8 @@
       dropped: "\u0411\u0440\u043E\u0448\u0435\u043D\u043E",
       remove: "\u0423\u0434\u0430\u043B\u0438\u0442\u044C \u0438\u0437 Simkl",
       removeTitle: "\u0423\u0434\u0430\u043B\u0438\u0442\u044C \u0438\u0437 Simkl?",
-      removeDescription: "\u0417\u0430\u043F\u0438\u0441\u044C \u0431\u0443\u0434\u0435\u0442 \u0443\u0434\u0430\u043B\u0435\u043D\u0430 \u0438\u0437 \u0432\u0441\u0435\u0439 \u0431\u0438\u0431\u043B\u0438\u043E\u0442\u0435\u043A\u0438 Simkl, \u0432\u043A\u043B\u044E\u0447\u0430\u044F \u0438\u0441\u0442\u043E\u0440\u0438\u044E \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u043E\u0432 \u0438 \u0432\u0441\u0435 \u0441\u043F\u0438\u0441\u043A\u0438. \u0414\u0430\u043D\u043D\u044B\u0435 Lampa \u043E\u0441\u0442\u0430\u043D\u0443\u0442\u0441\u044F \u043D\u0435\u0442\u0440\u043E\u043D\u0443\u0442\u044B\u043C\u0438.",
+      removeLaterTitle: "\u0423\u0431\u0440\u0430\u0442\u044C \u0438\u0437 Lampa Later?",
+      removeDescription: "\u0417\u0430\u043F\u0438\u0441\u044C \u0431\u0443\u0434\u0435\u0442 \u043F\u043E\u043B\u043D\u043E\u0441\u0442\u044C\u044E \u0443\u0434\u0430\u043B\u0435\u043D\u0430 \u0438\u0437 \u0431\u0438\u0431\u043B\u0438\u043E\u0442\u0435\u043A\u0438 Simkl, \u0432\u043A\u043B\u044E\u0447\u0430\u044F \u0438\u0441\u0442\u043E\u0440\u0438\u044E \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u043E\u0432, \u043E\u0446\u0435\u043D\u043A\u0438, \u0437\u0430\u043C\u0435\u0442\u043A\u0438 \u0438 \u0441\u043F\u0438\u0441\u043A\u0438. \u0421\u0432\u044F\u0437\u0430\u043D\u043D\u0430\u044F \u043A\u0430\u0440\u0442\u043E\u0447\u043A\u0430 \u0442\u0430\u043A\u0436\u0435 \u0431\u0443\u0434\u0435\u0442 \u0443\u0434\u0430\u043B\u0435\u043D\u0430 \u0438\u0437 Lampa Later.",
       cancel: "\u041E\u0442\u043C\u0435\u043D\u0430",
       confirm: "\u0423\u0434\u0430\u043B\u0438\u0442\u044C",
       changed: "\u0421\u0442\u0430\u0442\u0443\u0441 Simkl \u0438\u0437\u043C\u0435\u043D\u0451\u043D: ",
@@ -3798,10 +3874,10 @@
     }
   };
   var STATUS_ORDER = ["watching", "plantowatch", "completed", "hold", "dropped"];
-  function createWatchlistUI({ Lampa, root = typeof window !== "undefined" ? window : null, watchlist, provider, cardContext, logger = null } = {}) {
+  function createWatchlistUI({ Lampa, root = typeof window !== "undefined" ? window : null, watchlist, provider, favorites, createRemovalInterceptor, cardContext, logger = null } = {}) {
     var _a;
-    if (!watchlist || !provider || !cardContext) {
-      throw new TypeError("Watchlist service, provider, and card context are required");
+    if (!watchlist || !provider || !favorites || typeof createRemovalInterceptor !== "function" || !cardContext) {
+      throw new TypeError("Watchlist service, provider, Favorites, and card context are required");
     }
     if (!((_a = Lampa == null ? void 0 : Lampa.Listener) == null ? void 0 : _a.follow)) {
       return Object.freeze({
@@ -3840,6 +3916,151 @@
       var _a2;
       return (_a2 = logger == null ? void 0 : logger[level]) == null ? void 0 : _a2.call(logger, "watchlist.ui." + event, details);
     };
+    const removalQueue = [];
+    const queuedRemovalKeys = /* @__PURE__ */ new Set();
+    let removalQueueRunning = false;
+    function cardQueueKey(card) {
+      var _a2;
+      const ids = Object.keys((card == null ? void 0 : card.ids) || {}).sort().map((key) => key + "=" + String(card.ids[key])).join("|");
+      return [
+        (_a2 = card == null ? void 0 : card.id) != null ? _a2 : "",
+        (card == null ? void 0 : card.media_type) || (card == null ? void 0 : card.type) || "",
+        (card == null ? void 0 : card.source) || "",
+        (card == null ? void 0 : card.year) || (card == null ? void 0 : card.release_date) || (card == null ? void 0 : card.first_air_date) || "",
+        ids,
+        (card == null ? void 0 : card.title) || (card == null ? void 0 : card.name) || ""
+      ].join(":");
+    }
+    function queueRemoval(card) {
+      if (!card || !provider.getAccountId()) return;
+      const key = cardQueueKey(card);
+      if (queuedRemovalKeys.has(key)) return;
+      queuedRemovalKeys.add(key);
+      removalQueue.push({ card, key });
+      void drainRemovalQueue();
+    }
+    async function drainRemovalQueue() {
+      if (removalQueueRunning) return;
+      removalQueueRunning = true;
+      try {
+        while (removalQueue.length) {
+          const entry = removalQueue.shift();
+          try {
+            await handleManualRemoval(entry.card);
+          } catch (error) {
+            notify(tr("updateFailed") + String((error == null ? void 0 : error.message) || error).slice(0, 180));
+            log("warn", "manual_removal_failed", {
+              code: (error == null ? void 0 : error.code) || "",
+              message: String((error == null ? void 0 : error.message) || error).slice(0, 180)
+            });
+          } finally {
+            queuedRemovalKeys.delete(entry.key);
+          }
+        }
+      } finally {
+        removalQueueRunning = false;
+        if (removalQueue.length) void drainRemovalQueue();
+      }
+    }
+    async function handleManualRemoval(card) {
+      if (!provider.getAccountId()) {
+        notify(tr("disconnected"));
+        return;
+      }
+      let target;
+      try {
+        target = await watchlist.getStatus(card);
+      } catch (error) {
+        notify(tr("readFailed") + String((error == null ? void 0 : error.message) || error).slice(0, 180));
+        log("warn", "manual_status_read_failed", {
+          code: (error == null ? void 0 : error.code) || "",
+          message: String((error == null ? void 0 : error.message) || error).slice(0, 180)
+        });
+        return;
+      }
+      if (target.state === "ambiguous") {
+        notify(tr("ambiguous"));
+        return;
+      }
+      if (target.state === "unresolved") {
+        notify(tr("unknown"));
+        return;
+      }
+      if (target.state === "resolved" && target.status === "plantowatch") {
+        await chooseRemovalAction(card, target);
+        return;
+      }
+      try {
+        await watchlist.removeFromLater(card);
+        notify(tr("laterRemoved"));
+      } catch (error) {
+        notify(tr("laterRemoveFailed") + String((error == null ? void 0 : error.message) || error).slice(0, 180));
+        log("warn", "manual_later_remove_failed", {
+          code: (error == null ? void 0 : error.code) || "",
+          message: String((error == null ? void 0 : error.message) || error).slice(0, 180)
+        });
+      }
+    }
+    function chooseRemovalAction(card, target) {
+      return new Promise((resolve) => {
+        var _a2, _b;
+        let finished = false;
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          resolve();
+        };
+        const allowed = ((_a2 = provider.capabilities.statuses) == null ? void 0 : _a2[target.collection]) || [];
+        const statuses = STATUS_ORDER.filter(
+          (status) => status !== "plantowatch" && status !== target.status && allowed.includes(status)
+        );
+        const items = statuses.map((status) => ({
+          template: "selectbox_icon",
+          icon: simklStatusSvg(status),
+          title: label(status),
+          onSelect: async () => {
+            try {
+              await watchlist.setStatus(card, status);
+              notify(tr("changed") + label(status) + ". " + tr("laterRemoved"));
+            } catch (error) {
+              notify(tr("updateFailed") + String((error == null ? void 0 : error.message) || error).slice(0, 180));
+              log("warn", "manual_status_change_failed", {
+                code: (error == null ? void 0 : error.code) || "",
+                message: String((error == null ? void 0 : error.message) || error).slice(0, 180)
+              });
+            } finally {
+              finish();
+            }
+          }
+        }));
+        items.push({
+          title: tr("cancel"),
+          onSelect: () => {
+            finish();
+          }
+        });
+        items.push({ title: "", separator: true });
+        items.push({
+          template: "selectbox_icon",
+          icon: simklStatusSvg("remove"),
+          title: tr("remove"),
+          onSelect: async () => {
+            await confirmRemove(card);
+            finish();
+          }
+        });
+        if (typeof ((_b = Lampa.Select) == null ? void 0 : _b.show) !== "function") {
+          notify(tr("unknown"));
+          finish();
+          return;
+        }
+        Lampa.Select.show({
+          title: tr("removeLaterTitle"),
+          items,
+          onBack: finish
+        });
+      });
+    }
     function label(status) {
       return {
         watching: tr("watching"),
@@ -3988,40 +4209,61 @@
         log("warn", "status_menu_failed", { message: String(error.message || error).slice(0, 180) });
       }
     }
-    function confirmRemove(card, button, previousStatus) {
-      var _a2;
-      if (!((_a2 = Lampa.Modal) == null ? void 0 : _a2.open)) {
-        notify(tr("removeTitle"));
-        return;
-      }
-      const content = $('<div style="line-height:1.5;padding:.5em 0"></div>').text(tr("removeDescription"));
-      Lampa.Modal.open({
-        title: tr("removeTitle"),
-        html: content,
-        size: "medium",
-        mask: true,
-        buttons: [
-          { name: tr("cancel"), onSelect: () => {
+    function confirmRemove(card, button = null, previousStatus = null) {
+      return new Promise((resolve) => {
+        var _a2;
+        let finished = false;
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          resolve();
+        };
+        if (!((_a2 = Lampa.Modal) == null ? void 0 : _a2.open) || !$) {
+          notify(tr("removeTitle"));
+          finish();
+          return;
+        }
+        const content = $('<div style="line-height:1.5;padding:.5em 0"></div>').text(tr("removeDescription"));
+        Lampa.Modal.open({
+          title: tr("removeTitle"),
+          html: content,
+          size: "medium",
+          mask: true,
+          onBack: () => {
             var _a3, _b;
-            return (_b = (_a3 = Lampa.Modal).close) == null ? void 0 : _b.call(_a3);
-          } },
-          {
-            name: tr("confirm"),
-            onSelect: async () => {
+            (_b = (_a3 = Lampa.Modal).close) == null ? void 0 : _b.call(_a3);
+            finish();
+          },
+          buttons: [
+            { name: tr("cancel"), onSelect: () => {
               var _a3, _b;
               (_b = (_a3 = Lampa.Modal).close) == null ? void 0 : _b.call(_a3);
-              render(button, null, "loading");
-              try {
-                await watchlist.removeFromSimkl(card);
-                render(button, null, "ready");
-                notify(tr("remove") + ".");
-              } catch (error) {
-                render(button, previousStatus, "error");
-                notify(tr("removeFailed") + String(error.message || error).slice(0, 180));
+              finish();
+            } },
+            {
+              name: tr("confirm"),
+              onSelect: async () => {
+                var _a3, _b;
+                (_b = (_a3 = Lampa.Modal).close) == null ? void 0 : _b.call(_a3);
+                if (button) render(button, null, "loading");
+                try {
+                  await watchlist.removeFromSimkl(card);
+                  if (button) render(button, null, "ready");
+                  notify(tr("remove") + ". " + tr("laterRemoved"));
+                } catch (error) {
+                  if (button) render(button, previousStatus, "error");
+                  notify(tr("removeFailed") + String(error.message || error).slice(0, 180));
+                  log("warn", "library_remove_failed", {
+                    code: (error == null ? void 0 : error.code) || "",
+                    message: String((error == null ? void 0 : error.message) || error).slice(0, 180)
+                  });
+                } finally {
+                  finish();
+                }
               }
             }
-          }
-        ]
+          ]
+        });
       });
     }
     function onFull(event) {
@@ -4053,21 +4295,32 @@
       }
     }
     let listenerRegistered = false;
+    let removalInterceptor = null;
     function start() {
-      var _a2;
+      var _a2, _b;
       if (!((_a2 = Lampa == null ? void 0 : Lampa.Listener) == null ? void 0 : _a2.follow) || listenerRegistered) return;
+      removalInterceptor = createRemovalInterceptor(queueRemoval);
+      const removalInterception = ((_b = removalInterceptor == null ? void 0 : removalInterceptor.start) == null ? void 0 : _b.call(removalInterceptor)) === true;
+      if (!removalInterception) {
+        log("error", "removal_interception_unavailable", { reason: "Lampa Favorite API is incomplete" });
+      }
       Lampa.Listener.follow("full", onFull);
       listenerRegistered = true;
-      log("info", "initialized", { provider: "simkl" });
+      log("info", "initialized", { provider: "simkl", removalInterception });
     }
     function stop() {
       var _a2, _b;
-      if (!listenerRegistered) return;
-      try {
-        (_b = (_a2 = Lampa.Listener).remove) == null ? void 0 : _b.call(_a2, "full", onFull);
-      } catch {
+      if (listenerRegistered) {
+        try {
+          (_b = (_a2 = Lampa.Listener).remove) == null ? void 0 : _b.call(_a2, "full", onFull);
+        } catch {
+        }
+        listenerRegistered = false;
       }
-      listenerRegistered = false;
+      removalInterceptor == null ? void 0 : removalInterceptor.stop();
+      removalInterceptor = null;
+      removalQueue.length = 0;
+      queuedRemovalKeys.clear();
     }
     function rememberCatalogResults(cards, catalog, source = "unknown") {
       if (!Array.isArray(cards) || !catalog) return 0;
@@ -4883,7 +5136,21 @@
     const statusService = createStatusService(provider);
     const library = createSimklLibraryRepository({ provider, storage });
     const watchlist = createWatchlistService({ provider, library, storage, favorites, cardContext, statusService, logger: runtimeLogger });
-    const watchlistUI = createWatchlistUI({ Lampa, root, watchlist, provider, cardContext, logger: runtimeLogger });
+    const watchlistUI = createWatchlistUI({
+      Lampa,
+      root,
+      watchlist,
+      provider,
+      favorites,
+      cardContext,
+      logger: runtimeLogger,
+      createRemovalInterceptor: (onRemove) => createFavoriteRemovalInterceptor({
+        Lampa,
+        favorites,
+        isEnabled: () => Boolean(provider.getAccountId()),
+        onRemove
+      })
+    });
     const watchlistSync = createWatchlistSyncFeature({
       library,
       watchlist,
